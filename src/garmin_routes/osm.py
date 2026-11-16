@@ -54,7 +54,8 @@ class OverpassClient:
         self,
         endpoints: Sequence[str] = OVERPASS_ENDPOINTS,
         user_agent: str = USER_AGENT,
-        timeout_s: float = 180.0,
+        # timeout_s: float = 180.0,
+        timeout_s: int = 90,
         max_attempts: int = 3,
         backoff_min_s: float = 1.0,
         backoff_max_s: float = 16.0,
@@ -77,7 +78,8 @@ class OverpassClient:
         last_exc: Exception | None = None
 
         try:
-            ox.settings.requests_timeout = self._timeout_s
+            # ox.settings.requests_timeout = self._timeout_s
+            ox.settings.requests_timeout = int(self._timeout_s)
             ox.settings.http_user_agent = self._user_agent
 
             for endpoint in self._endpoints:

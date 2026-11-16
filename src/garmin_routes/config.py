@@ -54,7 +54,6 @@ QUIET_HIGHWAY_WEIGHTS: dict[str, float] = {
 DEFAULT_OVERPASS_ENDPOINTS: tuple[str, ...] = (
     "https://overpass.private.coffee/api/interpreter",
     "https://overpass-api.de/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 )
 
 
