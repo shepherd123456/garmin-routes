@@ -30,7 +30,7 @@ class OverpassClient:
     ) -> None:
         self._endpoints = tuple(endpoints)
         self._session = session or requests.Session()
-        self._session.headers.setdefault("User-Agent", user_agent)
+        self._session.headers["User-Agent"] = user_agent
         self._timeout_s = timeout_s
 
     def fetch_walkable_area(self, center: Coordinate, radius_m: int) -> dict[str, Any]:

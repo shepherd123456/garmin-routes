@@ -28,7 +28,7 @@ class NominatimGeocoder:
         timeout_s: float = 30.0,
     ) -> None:
         self._session = session or requests.Session()
-        self._session.headers.setdefault("User-Agent", user_agent)
+        self._session.headers["User-Agent"] = user_agent
         self._url = url
         self._country_codes = country_codes
         self._rate_limit_s = rate_limit_s
