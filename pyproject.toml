@@ -1,16 +1,16 @@
 [project]
 name = "new-app"
 version = "0.1.0"
-description = "Add your description here"
+description = "GPX route generator for Garmin devices using OpenStreetMap Overpass data"
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
-    "flash>=1.0.3",
+    "networkx>=3.4",
     "requests>=2.34.2",
 ]
 
 [project.scripts]
-new-app = "new_app:main"
+new-app = "new_app.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
