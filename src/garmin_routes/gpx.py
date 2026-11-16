@@ -1,11 +1,12 @@
-"""GPX 1.1 file writer."""
+"""GPX 1.1 file writer using gpxpy."""
 from __future__ import annotations
 
 import datetime as dt
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from new_app.models import Route
+import gpxpy.gpx
+
+from garmin_routes.models import Route
 
 GPX_NS = "http://www.topografix.com/GPX/1/1"
 
@@ -13,41 +14,40 @@ GPX_NS = "http://www.topografix.com/GPX/1/1"
 class GpxExporter:
     """Serializes Route instances into GPX 1.1 XML files."""
 
-    def __init__(self, creator: str = "new-app") -> None:
+    def __init__(self, creator: str = "garmin-routes") -> None:
         self._creator = creator
 
     def write(self, path: Path | str, name: str, route: Route) -> Path:
         """Write route waypoints and track points to a GPX file."""
         out_path = Path(path)
-        ET.register_namespace("", GPX_NS)
 
-        gpx = ET.Element(f"{{{GPX_NS}}}gpx", {"version": "1.1", "creator": self._creator})
-        meta = ET.SubElement(gpx, f"{{{GPX_NS}}}metadata")
-        ET.SubElement(meta, f"{{{GPX_NS}}}name").text = name
-        ET.SubElement(meta, f"{{{GPX_NS}}}time").text = (
-            dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        )
+        gpx = gpxpy.gpx.GPX()
+        gpx.creator = self._creator
+        gpx.name = name
+        gpx.time = dt.datetime.now(dt.timezone.utc)
 
         for wp in route.waypoints:
-            wpt = ET.SubElement(
-                gpx,
-                f"{{{GPX_NS}}}wpt",
-                {"lat": f"{wp.coord.lat:.6f}", "lon": f"{wp.coord.lon:.6f}"},
+            gpx.waypoints.append(
+                gpxpy.gpx.GPXWaypoint(
+                    latitude=round(wp.coord.lat, 6),
+                    longitude=round(wp.coord.lon, 6),
+                    name=wp.name,
+                )
             )
-            ET.SubElement(wpt, f"{{{GPX_NS}}}name").text = wp.name
 
-        trk = ET.SubElement(gpx, f"{{{GPX_NS}}}trk")
-        ET.SubElement(trk, f"{{{GPX_NS}}}name").text = name
-        seg = ET.SubElement(trk, f"{{{GPX_NS}}}trkseg")
+        track = gpxpy.gpx.GPXTrack(name=name)
+        gpx.tracks.append(track)
+        segment = gpxpy.gpx.GPXTrackSegment()
+        track.segments.append(segment)
+
         for pt in route.track:
-            ET.SubElement(
-                seg,
-                f"{{{GPX_NS}}}trkpt",
-                {"lat": f"{pt.lat:.6f}", "lon": f"{pt.lon:.6f}"},
+            segment.points.append(
+                gpxpy.gpx.GPXTrackPoint(
+                    latitude=round(pt.lat, 6),
+                    longitude=round(pt.lon, 6),
+                )
             )
 
-        tree = ET.ElementTree(gpx)
-        ET.indent(tree, space="  ")
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        tree.write(out_path, encoding="utf-8", xml_declaration=True)
+        out_path.write_text(gpx.to_xml(version="1.1"), encoding="utf-8")
         return out_path

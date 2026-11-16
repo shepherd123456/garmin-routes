@@ -1,6 +1,7 @@
 """Configuration constants and routing modes."""
 from __future__ import annotations
 
+import os
 from enum import StrEnum
 
 
@@ -50,10 +51,23 @@ QUIET_HIGHWAY_WEIGHTS: dict[str, float] = {
     "corridor": 1.5,
 }
 
-OVERPASS_ENDPOINTS: tuple[str, ...] = (
+DEFAULT_OVERPASS_ENDPOINTS: tuple[str, ...] = (
+    "https://overpass.private.coffee/api/interpreter",
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 )
 
+
+def get_overpass_endpoints(raw: str | None = None) -> tuple[str, ...]:
+    """Return Overpass API endpoints from configuration or defaults."""
+    value = os.getenv("GARMIN_ROUTES_OVERPASS_ENDPOINTS") if raw is None else raw
+    if not value:
+        return DEFAULT_OVERPASS_ENDPOINTS
+    endpoints = tuple(item.strip() for item in value.split(",") if item.strip())
+    return endpoints or DEFAULT_OVERPASS_ENDPOINTS
+
+
+OVERPASS_ENDPOINTS: tuple[str, ...] = get_overpass_endpoints()
+
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
-USER_AGENT = "new-app/0.1.0 (personal GPX tool)"
+USER_AGENT = "garmin-routes/0.1.0 (personal GPX tool)"
