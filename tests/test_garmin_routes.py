@@ -1,59 +1,74 @@
-"""Offline unit tests for the new_app package."""
+"""Offline unit tests for the garmin_routes package."""
 from __future__ import annotations
 
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest.mock import patch
 
-from new_app.config import RouteMode
-from new_app.geocoding import NominatimGeocoder
-from new_app.geometry import simplify_rdp
-from new_app.gpx import GPX_NS, GpxExporter
-from new_app.models import Coordinate, Waypoint
-from new_app.osm import OsmGraphLoader
-from new_app.routing import RoutePlanner
+import networkx as nx
+import osmnx as ox
+import requests
+from click.testing import CliRunner
+
+from garmin_routes.cli import main
+from garmin_routes.config import RouteMode
+from garmin_routes.exceptions import OverpassError
+from garmin_routes.geocoding import NominatimGeocoder
+from garmin_routes.geometry import haversine, simplify_rdp
+from garmin_routes.gpx import GPX_NS, GpxExporter
+from garmin_routes.models import Coordinate, Waypoint
+from garmin_routes.osm import OsmGraphLoader, OverpassClient, normalize_overpass_url
+from garmin_routes.routing import RoutePlanner
 
 
-def _fake_overpass_data(n: int = 15, step: float = 0.0009, lat0: float = 49.5938, lon0: float = 17.2509):
+def _synthetic_walk_graph(
+    n: int = 15,
+    step: float = 0.0009,
+    lat0: float = 49.5938,
+    lon0: float = 17.2509,
+) -> tuple[nx.MultiDiGraph, object]:
     def pos(i: int, j: int) -> Coordinate:
         return Coordinate(
             lat=lat0 + (i - n // 2) * step,
             lon=lon0 + (j - n // 2) * step * 1.55,
         )
 
-    elements = []
-    wid = 1
+    graph = nx.MultiDiGraph(crs="epsg:4326")
+    for i in range(n):
+        for j in range(n):
+            coord = pos(i, j)
+            graph.add_node(i * 100 + j + 1, x=coord.lon, y=coord.lat)
 
-    def add_way(cells: list[tuple[int, int]], highway: str) -> None:
-        nonlocal wid
-        wid += 1
-        elements.append(
-            {
-                "type": "way",
-                "id": wid,
-                "nodes": [i * 100 + j + 1 for i, j in cells],
-                "geometry": [{"lat": pos(i, j).lat, "lon": pos(i, j).lon} for i, j in cells],
-                "tags": {"highway": highway},
-            }
-        )
+    def add_bidirectional_edge(u: int, v: int, c_u: Coordinate, c_v: Coordinate, highway: str) -> None:
+        length_m = haversine(c_u, c_v)
+        graph.add_edge(u, v, length=length_m, highway=highway)
+        graph.add_edge(v, u, length=length_m, highway=highway)
 
     for i in range(n):
-        add_way([(i, j) for j in range(n)], "primary" if i == 7 else "residential")
-    for j in range(n):
-        add_way([(i, j) for i in range(n)], "footway" if j == 3 else "residential")
+        highway = "primary" if i == 7 else "residential"
+        for j in range(n - 1):
+            u = i * 100 + j + 1
+            v = i * 100 + (j + 1) + 1
+            add_bidirectional_edge(u, v, pos(i, j), pos(i, j + 1), highway)
 
-    return {"elements": elements}, pos
+    for j in range(n):
+        highway = "footway" if j == 3 else "residential"
+        for i in range(n - 1):
+            u = i * 100 + j + 1
+            v = (i + 1) * 100 + j + 1
+            add_bidirectional_edge(u, v, pos(i, j), pos(i + 1, j), highway)
+
+    return graph, pos
 
 
 class RoutePlannerTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.data, self.pos = _fake_overpass_data()
-        self.loader = OsmGraphLoader()
+        self.graph, self.pos = _synthetic_walk_graph()
 
     def test_loop_route_and_gpx_export(self) -> None:
-        graph = self.loader.parse(self.data)
-        planner = RoutePlanner(graph)
+        planner = RoutePlanner(self.graph)
         waypoints = [
             Waypoint("A", self.pos(2, 3)),
             Waypoint("B", self.pos(12, 11)),
@@ -78,7 +93,7 @@ class RoutePlannerTests(unittest.TestCase):
         self.assertEqual(simplified[-1], route.track[-1])
 
     def test_target_km_budget(self) -> None:
-        planner = RoutePlanner(self.loader.parse(self.data))
+        planner = RoutePlanner(self.graph)
         waypoints = [
             Waypoint("A", self.pos(2, 3)),
             Waypoint("B", self.pos(12, 11)),
@@ -94,7 +109,7 @@ class RoutePlannerTests(unittest.TestCase):
 
     def test_quiet_avoids_primary_road(self) -> None:
         def primary_share(mode: RouteMode) -> float:
-            planner = RoutePlanner(self.loader.parse(self.data))
+            planner = RoutePlanner(self.graph.copy())
             route = planner.build_route(
                 self.pos(7, 1),
                 [Waypoint("X", self.pos(7, 13))],
@@ -108,6 +123,96 @@ class RoutePlannerTests(unittest.TestCase):
     def test_geocoder_parses_coordinates(self) -> None:
         geocoder = NominatimGeocoder()
         self.assertEqual(geocoder.geocode("49.59, 17.26"), Coordinate(49.59, 17.26))
+
+    def test_graphml_cache_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_file = Path(tmpdir) / "map.graphml"
+            client = OverpassClient(endpoints=("https://example.invalid/api/interpreter",))
+
+            with patch.object(client, "fetch_walkable_graph", return_value=self.graph) as mock_fetch:
+                loader = OsmGraphLoader(client=client)
+                first = loader.load(self.pos(7, 7), 1000, cache_path=cache_file)
+                second = loader.load(self.pos(7, 7), 1000, cache_path=cache_file)
+
+            self.assertEqual(mock_fetch.call_count, 1)
+            self.assertTrue(cache_file.exists())
+            self.assertEqual(first.number_of_nodes(), second.number_of_nodes())
+            self.assertEqual(first.number_of_edges(), second.number_of_edges())
+
+    def test_overpass_retry_and_endpoint_fallback(self) -> None:
+        self.assertEqual(
+            normalize_overpass_url("https://overpass.private.coffee/api/interpreter"),
+            "https://overpass.private.coffee/api",
+        )
+        self.assertEqual(
+            normalize_overpass_url("https://overpass-api.de/api"),
+            "https://overpass-api.de/api",
+        )
+
+        resp_429 = requests.Response()
+        resp_429.status_code = 429
+        err_429 = requests.exceptions.HTTPError("429 Too Many Requests", response=resp_429)
+
+        seen_urls: list[str] = []
+        original_url = ox.settings.overpass_url
+
+        def fake_graph_from_point(center_point, dist, network_type):  # noqa: ANN001, ANN202
+            seen_urls.append(ox.settings.overpass_url)
+            if len(seen_urls) <= 2:
+                raise err_429
+            return self.graph
+
+        client = OverpassClient(
+            endpoints=(
+                "https://first.example/api/interpreter",
+                "https://second.example/api/interpreter",
+            ),
+            max_attempts=2,
+            backoff_min_s=0.0,
+            backoff_max_s=0.0,
+        )
+
+        with patch("garmin_routes.osm.ox.graph_from_point", side_effect=fake_graph_from_point):
+            loaded = client.fetch_walkable_graph(self.pos(7, 7), 1000)
+
+        self.assertIs(loaded, self.graph)
+        self.assertEqual(
+            seen_urls,
+            [
+                "https://first.example/api",
+                "https://first.example/api",
+                "https://second.example/api",
+            ],
+        )
+        self.assertEqual(ox.settings.overpass_url, original_url)
+
+    def test_overpass_raises_when_all_endpoints_fail(self) -> None:
+        client = OverpassClient(
+            endpoints=("https://first.example/api/interpreter",),
+            max_attempts=2,
+            backoff_min_s=0.0,
+            backoff_max_s=0.0,
+        )
+        with patch(
+            "garmin_routes.osm.ox.graph_from_point",
+            side_effect=RuntimeError("Server returned status code 503"),
+        ) as mock_gfp:
+            with self.assertRaises(OverpassError):
+                client.fetch_walkable_graph(self.pos(7, 7), 1000)
+        self.assertEqual(mock_gfp.call_count, 2)
+
+    def test_cli_validation_and_help(self) -> None:
+        runner = CliRunner()
+
+        help_result = runner.invoke(main, ["--help"])
+        self.assertEqual(help_result.exit_code, 0)
+        self.assertIn("--preset", help_result.output)
+
+        missing_wp = runner.invoke(main, [])
+        self.assertNotEqual(missing_wp.exit_code, 0)
+
+        conflict = runner.invoke(main, ["--preset", "centrum", "--keep-order", "--target-km", "5"])
+        self.assertNotEqual(conflict.exit_code, 0)
 
 
 if __name__ == "__main__":

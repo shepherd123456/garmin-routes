@@ -1,15 +1,17 @@
-"""Route planning logic built on top of NetworkX graphs."""
+"""Route planning logic built on top of OSMnx and NetworkX graphs."""
 from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 import networkx as nx
+import osmnx as ox
 
-from new_app.config import QUIET_HIGHWAY_WEIGHTS, RouteMode
-from new_app.exceptions import RoutingError
-from new_app.geometry import haversine, path_length_m, simplify_rdp
-from new_app.models import Coordinate, Route, Waypoint
+from garmin_routes.config import QUIET_HIGHWAY_WEIGHTS, RouteMode
+from garmin_routes.exceptions import RoutingError
+from garmin_routes.geometry import haversine, path_length_m, simplify_rdp
+from garmin_routes.models import Coordinate, Route, Waypoint
 
 logger = logging.getLogger(__name__)
 
@@ -19,11 +21,13 @@ class RoutePlanner:
 
     def __init__(
         self,
-        graph: nx.Graph,
+        graph: nx.MultiDiGraph | nx.Graph,
         quiet_weights: Mapping[str, float] = QUIET_HIGHWAY_WEIGHTS,
         max_snap_distance_m: float = 300.0,
     ) -> None:
         self._graph = graph
+        if "crs" not in self._graph.graph:
+            self._graph.graph["crs"] = "epsg:4326"
         self._quiet_weights = quiet_weights
         self._max_snap_distance_m = max_snap_distance_m
 
@@ -32,46 +36,93 @@ class RoutePlanner:
         if self._graph.number_of_nodes() == 0:
             raise RoutingError("Graf neobsahuje zadne uzly.")
 
-        best_node = None
-        best_dist = float("inf")
-        for node_id, data in self._graph.nodes(data=True):
-            dist = haversine(coord, Coordinate(lat=data["y"], lon=data["x"]))
-            if dist < best_dist:
-                best_node, best_dist = node_id, dist
-
-        assert best_node is not None
-        return best_node, best_dist
+        node_id, dist = ox.nearest_nodes(
+            self._graph,
+            coord.lon,
+            coord.lat,
+            return_dist=True,
+        )
+        resolved_id = node_id.item() if hasattr(node_id, "item") else node_id
+        return resolved_id, float(dist)
 
     def _node_coord(self, node_id: int) -> Coordinate:
         data = self._graph.nodes[node_id]
-        return Coordinate(lat=data["y"], lon=data["x"])
+        return Coordinate(lat=float(data["y"]), lon=float(data["x"]))
+
+    def _highway_multiplier(self, highway: str | Sequence[str] | None) -> float:
+        if isinstance(highway, (list, tuple)):
+            if not highway:
+                return 1.1
+            return max(self._quiet_weights.get(str(h), 1.1) for h in highway)
+        if highway is None:
+            return 1.1
+        return self._quiet_weights.get(str(highway), 1.1)
 
     def _apply_edge_costs(self, mode: RouteMode) -> None:
         for _, _, data in self._graph.edges(data=True):
             multiplier = (
                 1.0
                 if mode == RouteMode.SHORTEST
-                else self._quiet_weights.get(data.get("highway", ""), 1.1)
+                else self._highway_multiplier(data.get("highway"))
             )
-            data["cost"] = data["length"] * multiplier
+            data["cost"] = float(data["length"]) * multiplier
+
+    def _best_edge_data(self, u: int, v: int, weight: str) -> dict[str, Any]:
+        edge_data = self._graph.get_edge_data(u, v)
+        if not edge_data:
+            return {}
+        if self._graph.is_multigraph():
+            return min(
+                edge_data.values(),
+                key=lambda d: float(d.get(weight, d.get("length", float("inf")))),
+            )
+        return edge_data
+
+    def _segment_coords(self, u: int, v: int, weight: str) -> list[Coordinate]:
+        data = self._best_edge_data(u, v, weight)
+        geom = data.get("geometry")
+        if geom is not None and hasattr(geom, "coords"):
+            pts = [Coordinate(lat=float(lat), lon=float(lon)) for lon, lat in geom.coords]
+            if len(pts) >= 2:
+                u_coord = self._node_coord(u)
+                if haversine(u_coord, pts[-1]) < haversine(u_coord, pts[0]):
+                    pts.reverse()
+                return pts
+        return [self._node_coord(u), self._node_coord(v)]
 
     def _route_through(self, node_ids: Sequence[int], weight: str = "cost") -> list[Coordinate]:
         points: list[Coordinate] = []
         for a, b in zip(node_ids, node_ids[1:]):
             if a == b:
                 continue
-            for node_id in nx.shortest_path(self._graph, a, b, weight=weight):
-                coord = self._node_coord(node_id)
-                if not points or points[-1] != coord:
-                    points.append(coord)
+            path = ox.shortest_path(self._graph, a, b, weight=weight)
+            if path is None:
+                raise RoutingError(f"Nelze najit trasu mezi uzly {a} a {b}.")
+            for u, v in zip(path, path[1:]):
+                for coord in self._segment_coords(u, v, weight):
+                    if not points or points[-1] != coord:
+                        points.append(coord)
         return points
 
-    def _select_waypoints(self, start_node: int, wp_nodes: Sequence[int], target_m: float) -> list[int]:
+    def _select_waypoints(
+        self,
+        start_node: int,
+        wp_nodes: Sequence[int],
+        target_m: float,
+    ) -> list[int]:
         def path_len(a: int, b: int) -> float:
-            try:
-                return float(nx.shortest_path_length(self._graph, a, b, weight="length"))
-            except nx.NetworkXNoPath:
+            if a == b:
+                return 0.0
+            path = ox.shortest_path(self._graph, a, b, weight="length")
+            if not path:
                 return float("inf")
+            total = 0.0
+            for u, v in zip(path, path[1:]):
+                data = self._best_edge_data(u, v, "length")
+                if not data:
+                    return float("inf")
+                total += float(data.get("length", 0.0))
+            return total
 
         remaining = list(wp_nodes)
         chosen: list[int] = []
@@ -80,7 +131,11 @@ class RoutePlanner:
 
         while remaining:
             remaining.sort(key=lambda n: path_len(cur, n))
-            fit = [n for n in remaining if used_m + path_len(cur, n) + path_len(n, start_node) <= target_m]
+            fit = [
+                n
+                for n in remaining
+                if used_m + path_len(cur, n) + path_len(n, start_node) <= target_m
+            ]
             if not fit:
                 break
             nxt = fit[0]
