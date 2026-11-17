@@ -1,7 +1,9 @@
-"""Offline unit tests for running loop generation, Overpass fixes, and local extracts."""
+"""Offline unit tests for running loop generation, tile caching, map export, and routing speed."""
 from __future__ import annotations
 
 import csv
+import json
+import os
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -15,15 +17,16 @@ import requests
 import shapely
 from click.testing import CliRunner
 
-from garmin_routes.config import LoopProfile
+from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
 from garmin_routes.exceptions import OverpassError
-from garmin_routes.extract import LoopMapLoader, OsmExtractReader
+from garmin_routes.extract import LoopMapLoader, OsmExtractReader, OsmTileStore
 from garmin_routes.geocoding import NominatimGeocoder
 from garmin_routes.geometry import haversine
 from garmin_routes.gpx import GPX_NS
-from garmin_routes.loops import LoopPlanner
+from garmin_routes.loops import LoopCandidate, LoopPlanner
 from garmin_routes.loops_cli import main as loops_main
-from garmin_routes.models import Coordinate
+from garmin_routes.map_export import write_loops_map
+from garmin_routes.models import Coordinate, Route, Waypoint
 from garmin_routes.osm import OverpassClient, enrich_graph_attributes, make_cache_key
 
 
@@ -84,6 +87,9 @@ class LoopsAndExtractTests(unittest.TestCase):
         self.graph, self.green_gdf, self.start = _synthetic_loop_grid()
         enrich_graph_attributes(self.graph, self.green_gdf)
 
+    def test_cz_size_hint_updated(self) -> None:
+        self.assertEqual(GEOFABRIK_REGIONS["cz"], ("europe/czech-republic", "~950 MB"))
+
     def test_loop_length_closure_and_profile_behavior(self) -> None:
         planner = LoopPlanner(self.graph)
         target_km = 2.4
@@ -115,6 +121,70 @@ class LoopsAndExtractTests(unittest.TestCase):
 
         self.assertGreater(best_nature.green_share_pct, best_far.green_share_pct)
         self.assertGreater(best_far.max_distance_from_start_km, best_nature.max_distance_from_start_km)
+
+    def test_csr_dijkstra_multi_target_closure_and_tolerance(self) -> None:
+        planner = LoopPlanner(self.graph)
+        targets = [1.8, 2.4]
+        tolerance = 0.07
+
+        results = planner.build_loops(
+            start=self.start,
+            targets_km=targets,
+            profiles=[LoopProfile.NATURE, LoopProfile.MIXED, LoopProfile.FAR],
+            variants=2,
+            tolerance=tolerance,
+            min_reach_ratio=0.12,
+        )
+        self.assertGreater(len(results), 0)
+        for res in results:
+            self.assertEqual(res.route.track[0], res.route.track[-1])
+            self.assertLess(haversine(res.route.track[0], self.start), 10.0)
+            self.assertLessEqual(abs(res.length_km - res.target_km) / res.target_km, tolerance)
+
+    def test_min_reach_ratio_rejects_zigzag_blobs_and_logs(self) -> None:
+        cands = [
+            LoopCandidate(
+                profile=LoopProfile.NATURE,
+                target_km=10.0,
+                route=Route(track=[self.start, self.start], waypoints=[], length_m=10_000.0),
+                length_km=10.0,
+                green_share_pct=90.0,
+                unpaved_share_pct=80.0,
+                max_distance_from_start_km=0.5,  # reach ratio = 0.05 < 0.12
+                overlap_pct=0.0,
+                score=0.8,
+                unique_edges=frozenset({(0, 1)}),
+            ),
+            LoopCandidate(
+                profile=LoopProfile.NATURE,
+                target_km=10.0,
+                route=Route(track=[self.start, self.start], waypoints=[], length_m=10_000.0),
+                length_km=10.0,
+                green_share_pct=70.0,
+                unpaved_share_pct=60.0,
+                max_distance_from_start_km=2.0,  # reach ratio = 0.20 >= 0.12
+                overlap_pct=0.0,
+                score=0.6,
+                unique_edges=frozenset({(1, 2)}),
+            ),
+        ]
+        kept, rejected = LoopPlanner._filter_by_reach_ratio(cands, 0.12)
+        self.assertEqual(rejected, 1)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0].max_distance_from_start_km, 2.0)
+
+        planner = LoopPlanner(self.graph)
+        with self.assertLogs("garmin_routes.loops", level="INFO") as logs:
+            strict_results = planner.build_loops(
+                start=self.start,
+                targets_km=[2.4],
+                profiles=[LoopProfile.NATURE],
+                variants=2,
+                tolerance=0.07,
+                min_reach_ratio=0.90,
+            )
+        self.assertEqual(strict_results, [])
+        self.assertTrue(any("rejected" in msg.lower() for msg in logs.output))
 
     def test_cache_key_changes_with_start_and_radius(self) -> None:
         c1 = Coordinate(49.5938, 17.2509)
@@ -161,7 +231,6 @@ class LoopsAndExtractTests(unittest.TestCase):
             with self.assertRaises(OverpassError) as ctx:
                 client.fetch_walkable_graph(self.start, 1000)
 
-        # ReadTimeout must NOT be retried on the same host (1 call per host = 2 total)
         self.assertEqual(
             seen_urls,
             ["https://first.example/api", "https://second.example/api"],
@@ -170,10 +239,13 @@ class LoopsAndExtractTests(unittest.TestCase):
         self.assertIn("first.example", str(ctx.exception))
         self.assertIn("second.example", str(ctx.exception))
 
-    def test_loops_cli_writes_gpx_and_summary_csv(self) -> None:
+    def test_loops_cli_writes_gpx_csv_and_folium_map_with_no_open(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             out_dir = Path(tmpdir) / "routes"
-            with patch("garmin_routes.loops_cli.LoopMapLoader") as mock_loader_cls:
+            with (
+                patch("garmin_routes.loops_cli.LoopMapLoader") as mock_loader_cls,
+                patch("garmin_routes.loops_cli.webbrowser.open") as mock_open,
+            ):
                 mock_loader_cls.return_value.load.return_value = (self.graph, self.green_gdf)
                 runner = CliRunner()
                 result = runner.invoke(
@@ -191,11 +263,14 @@ class LoopsAndExtractTests(unittest.TestCase):
                         "nature,far",
                         "--variants",
                         "1",
+                        "--no-open",
                         "--out-dir",
                         str(out_dir),
                     ],
                 )
             self.assertEqual(result.exit_code, 0, msg=result.output)
+            mock_open.assert_not_called()
+
             summary_csv = out_dir / "summary.csv"
             self.assertTrue(summary_csv.exists())
             with summary_csv.open(encoding="utf-8") as fh:
@@ -209,17 +284,77 @@ class LoopsAndExtractTests(unittest.TestCase):
                 self.assertIsNotNone(root.find("g:metadata/g:desc", ns))
                 self.assertEqual(len(root.findall("g:wpt", ns)), 1)
 
-    def test_extract_reader_tiny_osm_xml(self) -> None:
+            index_html = out_dir / "index.html"
+            self.assertTrue(index_html.exists())
+            html_text = index_html.read_text(encoding="utf-8")
+            self.assertIn("Start / Finish", html_text)
+            self.assertIn("nature", html_text)
+            self.assertIn("far", html_text)
+            self.assertIn("Unpaved:", html_text)
+            self.assertIn("Overlap:", html_text)
+
+    def test_loops_cli_opens_browser_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "routes"
+            with (
+                patch("garmin_routes.loops_cli.LoopMapLoader") as mock_loader_cls,
+                patch("garmin_routes.loops_cli.webbrowser.open") as mock_open,
+            ):
+                mock_loader_cls.return_value.load.return_value = (self.graph, self.green_gdf)
+                runner = CliRunner()
+                result = runner.invoke(
+                    loops_main,
+                    [
+                        "--start",
+                        f"{self.start.lat},{self.start.lon}",
+                        "--min-km",
+                        "2.4",
+                        "--max-km",
+                        "2.4",
+                        "--steps",
+                        "1",
+                        "--profiles",
+                        "nature",
+                        "--variants",
+                        "1",
+                        "--out-dir",
+                        str(out_dir),
+                    ],
+                )
+            self.assertEqual(result.exit_code, 0, msg=result.output)
+            mock_open.assert_called_once()
+            opened_url = mock_open.call_args.args[0]
+            self.assertTrue(opened_url.startswith("file://"))
+            self.assertTrue(opened_url.endswith("index.html"))
+
+    def test_write_loops_map_standalone(self) -> None:
+        planner = LoopPlanner(self.graph)
+        results = planner.build_loops(
+            start=self.start,
+            targets_km=[2.4],
+            profiles=[LoopProfile.NATURE, LoopProfile.MIXED, LoopProfile.FAR],
+            variants=1,
+            tolerance=0.07,
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_html = write_loops_map(Path(tmpdir) / "index.html", self.start, results)
+            self.assertTrue(out_html.exists())
+            content = out_html.read_text(encoding="utf-8")
+            self.assertIn("leaflet", content.lower())
+            self.assertIn("nature", content)
+
+    def test_extract_reader_and_tile_store_build_once_and_refresh(self) -> None:
+        # Crosses a 0.25-degree latitude boundary (49.75) to test cross-tile deduplication
         osm_xml = """<?xml version="1.0" encoding="UTF-8"?>
 <osm version="0.6" generator="test">
-  <node id="1" lat="49.5930" lon="17.2500"/>
-  <node id="2" lat="49.5930" lon="17.2520"/>
-  <node id="3" lat="49.5945" lon="17.2520"/>
-  <node id="4" lat="49.5945" lon="17.2500"/>
-  <node id="5" lat="49.5925" lon="17.2495"/>
-  <node id="6" lat="49.5925" lon="17.2525"/>
-  <node id="7" lat="49.5950" lon="17.2525"/>
-  <node id="8" lat="49.5950" lon="17.2495"/>
+  <node id="1" lat="49.7490" lon="17.2500"/>
+  <node id="2" lat="49.7510" lon="17.2520"/>
+  <node id="3" lat="49.7520" lon="17.2520"/>
+  <node id="4" lat="49.7490" lon="17.2520"/>
+  <node id="5" lat="49.7485" lon="17.2495"/>
+  <node id="6" lat="49.7485" lon="17.2525"/>
+  <node id="7" lat="49.7525" lon="17.2525"/>
+  <node id="8" lat="49.7525" lon="17.2495"/>
   <way id="10">
     <nd ref="1"/>
     <nd ref="2"/>
@@ -239,10 +374,12 @@ class LoopsAndExtractTests(unittest.TestCase):
   </way>
 </osm>
 """
-        center = Coordinate(49.5938, 17.2510)
+        center = Coordinate(49.7500, 17.2510)
         with tempfile.TemporaryDirectory() as tmpdir:
-            osm_path = Path(tmpdir) / "tiny.osm"
-            cache_dir = Path(tmpdir) / "cache"
+            root = Path(tmpdir)
+            osm_path = root / "tiny.osm"
+            cache_dir = root / "cache"
+            data_dir = root / "data"
             osm_path.write_text(osm_xml, encoding="utf-8")
 
             graph, green_gdf = OsmExtractReader().load(osm_path, center, radius_m=1000)
@@ -250,17 +387,60 @@ class LoopsAndExtractTests(unittest.TestCase):
             self.assertGreater(graph.number_of_edges(), 0)
             self.assertGreater(len(green_gdf), 0)
 
-            loader = LoopMapLoader(cache_dir=cache_dir)
-            loaded_graph, loaded_green = loader.load(
-                center=center,
-                radius_m=1000,
-                source="extract",
-                osm_file=osm_path,
-            )
+            loader = LoopMapLoader(cache_dir=cache_dir, data_dir=data_dir)
+            tile_store = OsmTileStore(data_dir=data_dir)
+
+            with patch.object(OsmTileStore, "build", wraps=tile_store.build) as mock_build:
+                loaded_graph, loaded_green = loader.load(
+                    center=center,
+                    radius_m=1000,
+                    source="extract",
+                    osm_file=osm_path,
+                )
+                self.assertEqual(mock_build.call_count, 1)
+
+                # Second load at nearby start uses existing tiles without rebuilding
+                loaded_graph_2, _ = loader.load(
+                    center=Coordinate(49.7505, 17.2515),
+                    radius_m=1000,
+                    source="extract",
+                    osm_file=osm_path,
+                )
+                self.assertEqual(mock_build.call_count, 1)
+
+                # Refresh rebuilds tiles
+                loader.load(
+                    center=center,
+                    radius_m=1000,
+                    source="extract",
+                    osm_file=osm_path,
+                    refresh_data=True,
+                )
+                self.assertEqual(mock_build.call_count, 2)
+
+                # Changing file mtime/size triggers automatic rebuild
+                stat = osm_path.stat()
+                os.utime(osm_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+                loader.load(
+                    center=center,
+                    radius_m=1000,
+                    source="extract",
+                    osm_file=osm_path,
+                )
+                self.assertEqual(mock_build.call_count, 3)
+
             self.assertGreater(len(loaded_green), 0)
+            self.assertEqual(loaded_graph.number_of_nodes(), loaded_graph_2.number_of_nodes())
             sample_edges = list(loaded_graph.edges(data=True))
             self.assertTrue(any(d.get("green_share", 0.0) > 0.9 for _, _, d in sample_edges))
             self.assertTrue(any(d.get("unpaved") is True for _, _, d in sample_edges))
+
+            tile_dir = tile_store.tile_dir_for(osm_path)
+            manifest = json.loads((tile_dir / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["way_count"], 1)
+            self.assertEqual(manifest["green_count"], 1)
+            self.assertTrue(list(tile_dir.glob("ways_*.parquet")))
+            self.assertTrue(list(tile_dir.glob("green_*.parquet")))
 
 
 if __name__ == "__main__":

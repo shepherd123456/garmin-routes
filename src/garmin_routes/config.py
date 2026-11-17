@@ -109,7 +109,7 @@ GEOFABRIK_BASE_URL = "https://download.geofabrik.de"
 
 # Mapping of ISO 3166-1 alpha-2 country code -> (Geofabrik extract path, approx download size)
 GEOFABRIK_REGIONS: dict[str, tuple[str, str]] = {
-    "cz": ("europe/czech-republic", "~680 MB"),
+    "cz": ("europe/czech-republic", "~950 MB"),
     "sk": ("europe/slovakia", "~240 MB"),
     "pl": ("europe/poland", "~1.9 GB"),
     "at": ("europe/austria", "~730 MB"),

@@ -1,9 +1,11 @@
-"""Local OSM extract (Geofabrik PBF / OSM XML) reader and map loader."""
+"""Local OSM extract (Geofabrik PBF / OSM XML) reader, tile cache, and map loader."""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -12,13 +14,19 @@ import networkx as nx
 import osmium
 import osmnx as ox
 import platformdirs
+import pyarrow as pa
+import pyarrow.parquet as pq
 import requests
 import shapely
+from rich.console import Console
 from rich.progress import (
     BarColumn,
     DownloadColumn,
+    MofNCompleteColumn,
     Progress,
+    SpinnerColumn,
     TextColumn,
+    TimeElapsedColumn,
     TimeRemainingColumn,
     TransferSpeedColumn,
 )
@@ -47,6 +55,11 @@ from garmin_routes.osm import (
 
 logger = logging.getLogger(__name__)
 
+TILE_DEG = 0.25
+_TILE_CACHE_VERSION = 1
+_WAY_BUFFER_LIMIT = 100_000
+_GREEN_BUFFER_LIMIT = 40_000
+
 _NON_WALKABLE_HIGHWAYS = frozenset(
     {
         "motorway",
@@ -65,6 +78,40 @@ _FOOT_ALLOWED = frozenset({"yes", "designated", "permissive", "official", "desti
 _GREEN_TAG_SETS: dict[str, frozenset[str]] = {
     k: frozenset(v) for k, v in GREEN_TAGS.items()
 }
+_KEEP_WAY_KEYS: tuple[str, ...] = (
+    "highway",
+    "surface",
+    "tracktype",
+    "smoothness",
+    "sac_scale",
+    "footway",
+    "sidewalk",
+    "name",
+)
+
+_WAYS_ARROW_SCHEMA = pa.schema(
+    [
+        pa.field("way_id", pa.int64()),
+        pa.field("node_ids", pa.list_(pa.int64())),
+        pa.field("lons", pa.list_(pa.float64())),
+        pa.field("lats", pa.list_(pa.float64())),
+        pa.field("highway", pa.string()),
+        pa.field("surface", pa.string()),
+        pa.field("tracktype", pa.string()),
+        pa.field("smoothness", pa.string()),
+        pa.field("sac_scale", pa.string()),
+        pa.field("footway", pa.string()),
+        pa.field("sidewalk", pa.string()),
+        pa.field("name", pa.string()),
+    ]
+)
+
+_GREEN_PARTS_SCHEMA = pa.schema(
+    [
+        pa.field("poly_id", pa.int64()),
+        pa.field("wkb", pa.binary()),
+    ]
+)
 
 
 def get_data_dir(data_dir: Path | str | None = None) -> Path:
@@ -178,77 +225,450 @@ def _is_green_tags(tags: dict[str, str]) -> bool:
     return False
 
 
-class _OsmExtractHandler(osmium.SimpleHandler):
-    """Extracts walkable ways and green area polygons within a bounding box."""
+def _tile_indices(lat: float, lon: float, tile_deg: float = TILE_DEG) -> tuple[int, int]:
+    return math.floor(lat / tile_deg), math.floor(lon / tile_deg)
+
+
+def _tiles_for_bbox(
+    min_lat: float,
+    max_lat: float,
+    min_lon: float,
+    max_lon: float,
+    tile_deg: float = TILE_DEG,
+) -> list[tuple[int, int]]:
+    ty0, tx0 = _tile_indices(min_lat, min_lon, tile_deg)
+    ty1, tx1 = _tile_indices(max_lat, max_lon, tile_deg)
+    return [(ty, tx) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
+
+
+def _extract_area_polygons(area_obj: Any) -> list[shapely.Polygon]:
+    polys: list[shapely.Polygon] = []
+    for outer in area_obj.outer_rings():
+        outer_coords = [(float(n.lon), float(n.lat)) for n in outer]
+        if len(outer_coords) < 4:
+            continue
+        inners: list[list[tuple[float, float]]] = []
+        for inner in area_obj.inner_rings(outer):
+            inner_coords = [(float(n.lon), float(n.lat)) for n in inner]
+            if len(inner_coords) >= 4:
+                inners.append(inner_coords)
+        poly = shapely.Polygon(outer_coords, inners)
+        if not poly.is_valid:
+            poly = shapely.make_valid(poly)
+        if isinstance(poly, shapely.Polygon) and not poly.is_empty:
+            polys.append(poly)
+        elif isinstance(poly, shapely.MultiPolygon):
+            polys.extend(
+                p for p in poly.geoms if isinstance(p, shapely.Polygon) and not p.is_empty
+            )
+    return polys
+
+
+def _build_graph_from_ways(
+    ways: list[tuple[list[tuple[int, float, float]], dict[str, str]]],
+    center: Coordinate,
+    pad_m: float,
+) -> nx.MultiDiGraph:
+    node_counts: Counter[int] = Counter()
+    for nodes, _ in ways:
+        node_counts[nodes[0][0]] += 2
+        node_counts[nodes[-1][0]] += 2
+        for nid, _, _ in nodes[1:-1]:
+            node_counts[nid] += 1
+
+    graph = nx.MultiDiGraph(crs="epsg:4326")
+    for nodes, tags in ways:
+        split_indices = [0]
+        for idx in range(1, len(nodes) - 1):
+            if node_counts[nodes[idx][0]] > 1:
+                split_indices.append(idx)
+        split_indices.append(len(nodes) - 1)
+
+        edge_attrs = {k: tags[k] for k in _KEEP_WAY_KEYS if tags.get(k) is not None}
+
+        for i0, i1 in zip(split_indices, split_indices[1:]):
+            seg = nodes[i0 : i1 + 1]
+            u_id, u_lon, u_lat = seg[0]
+            v_id, v_lon, v_lat = seg[-1]
+            if u_id == v_id and len(seg) < 3:
+                continue
+
+            seg_coords = [Coordinate(lat=lat, lon=lon) for _, lon, lat in seg]
+            if (
+                haversine(center, seg_coords[0]) > pad_m
+                and haversine(center, seg_coords[-1]) > pad_m
+            ):
+                continue
+
+            length_m = sum(haversine(a, b) for a, b in zip(seg_coords, seg_coords[1:]))
+            geom_fwd = shapely.LineString([(lon, lat) for _, lon, lat in seg])
+            geom_rev = shapely.LineString([(lon, lat) for _, lon, lat in reversed(seg)])
+
+            graph.add_node(u_id, x=u_lon, y=u_lat)
+            graph.add_node(v_id, x=v_lon, y=v_lat)
+            graph.add_edge(u_id, v_id, length=length_m, geometry=geom_fwd, **edge_attrs)
+            graph.add_edge(v_id, u_id, length=length_m, geometry=geom_rev, **edge_attrs)
+
+    return graph
+
+
+class OsmTileStore:
+    """Builds and reads persistent 0.25-degree Parquet/GeoParquet tiles for an OSM extract."""
 
     def __init__(
         self,
-        min_lat: float,
-        max_lat: float,
-        min_lon: float,
-        max_lon: float,
+        data_dir: Path | str | None = None,
+        tile_deg: float = TILE_DEG,
     ) -> None:
-        super().__init__()
-        self._min_lat = min_lat
-        self._max_lat = max_lat
-        self._min_lon = min_lon
-        self._max_lon = max_lon
-        self.ways: list[tuple[list[tuple[int, float, float]], dict[str, str]]] = []
-        self.green_polys: list[shapely.Polygon] = []
+        self._data_dir = get_data_dir(data_dir)
+        self._tile_deg = tile_deg
 
-    def _in_bbox(self, lon: float, lat: float) -> bool:
-        return self._min_lon <= lon <= self._max_lon and self._min_lat <= lat <= self._max_lat
+    def tile_dir_for(self, osm_path: Path, slug: str | None = None) -> Path:
+        """Return the persistent tile directory for a given OSM extract."""
+        if slug:
+            safe_slug = slug.strip("/").replace("/", "_")
+        else:
+            digest = hashlib.sha1(str(osm_path.resolve()).encode("utf-8")).hexdigest()[:10]
+            safe_slug = f"{osm_path.stem}_{digest}"
+        return self._data_dir / "tiles" / safe_slug
 
-    def _ring_intersects_bbox(self, coords: list[tuple[float, float]]) -> bool:
-        lons = [c[0] for c in coords]
-        lats = [c[1] for c in coords]
-        return not (
-            max(lons) < self._min_lon
-            or min(lons) > self._max_lon
-            or max(lats) < self._min_lat
-            or min(lats) > self._max_lat
+    @staticmethod
+    def _manifest_path(tile_dir: Path) -> Path:
+        return tile_dir / "manifest.json"
+
+    def is_valid(self, osm_path: Path, tile_dir: Path) -> bool:
+        """Check whether tile_dir has a complete tile cache matching osm_path."""
+        manifest_path = self._manifest_path(tile_dir)
+        if not osm_path.exists() or not manifest_path.exists():
+            return False
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        stat = osm_path.stat()
+        return (
+            manifest.get("version") == _TILE_CACHE_VERSION
+            and manifest.get("tile_deg") == self._tile_deg
+            and manifest.get("pbf_size") == stat.st_size
+            and manifest.get("pbf_mtime_ns") == stat.st_mtime_ns
         )
 
-    def way(self, w: Any) -> None:
-        tags = {t.k: t.v for t in w.tags}
-        if not _is_walkable_way(tags):
-            return
-        nodes = [
-            (int(n.ref), float(n.location.lon), float(n.location.lat))
-            for n in w.nodes
-            if n.location.valid()
-        ]
-        if len(nodes) < 2:
-            return
-        if any(self._in_bbox(lon, lat) for _, lon, lat in nodes):
-            self.ways.append((nodes, tags))
-
-    def area(self, a: Any) -> None:
-        tags = {t.k: t.v for t in a.tags}
-        if not _is_green_tags(tags):
-            return
-        for outer in a.outer_rings():
-            outer_coords = [(float(n.lon), float(n.lat)) for n in outer]
-            if len(outer_coords) < 4 or not self._ring_intersects_bbox(outer_coords):
+    @staticmethod
+    def _flush_way_buffers(
+        buffers: dict[tuple[int, int], list[dict[str, Any]]],
+        part_counts: Counter[tuple[int, int]],
+        tile_dir: Path,
+    ) -> int:
+        written = 0
+        for tile, rows in list(buffers.items()):
+            if not rows:
                 continue
-            inners: list[list[tuple[float, float]]] = []
-            for inner in a.inner_rings(outer):
-                inner_coords = [(float(n.lon), float(n.lat)) for n in inner]
-                if len(inner_coords) >= 4:
-                    inners.append(inner_coords)
-            poly = shapely.Polygon(outer_coords, inners)
-            if not poly.is_valid:
-                poly = shapely.make_valid(poly)
-            if isinstance(poly, shapely.Polygon) and not poly.is_empty:
-                self.green_polys.append(poly)
-            elif isinstance(poly, shapely.MultiPolygon):
-                self.green_polys.extend(
-                    p for p in poly.geoms if isinstance(p, shapely.Polygon) and not p.is_empty
-                )
+            ty, tx = tile
+            part_idx = part_counts[tile]
+            part_counts[tile] += 1
+            part_path = tile_dir / f"ways_{ty}_{tx}_p{part_idx}.parquet"
+            table = pa.Table.from_pylist(rows, schema=_WAYS_ARROW_SCHEMA)
+            pq.write_table(table, part_path, compression="zstd")
+            written += len(rows)
+        buffers.clear()
+        return written
+
+    @staticmethod
+    def _flush_green_buffers(
+        buffers: dict[tuple[int, int], list[dict[str, Any]]],
+        part_counts: Counter[tuple[int, int]],
+        tile_dir: Path,
+    ) -> int:
+        written = 0
+        for tile, rows in list(buffers.items()):
+            if not rows:
+                continue
+            ty, tx = tile
+            part_idx = part_counts[tile]
+            part_counts[tile] += 1
+            part_path = tile_dir / f"green_{ty}_{tx}_p{part_idx}.parquet"
+            table = pa.Table.from_pylist(rows, schema=_GREEN_PARTS_SCHEMA)
+            pq.write_table(table, part_path, compression="zstd")
+            written += len(rows)
+        buffers.clear()
+        return written
+
+    def build(
+        self,
+        osm_path: Path,
+        tile_dir: Path,
+        region_label: str | None = None,
+    ) -> Path:
+        """Scan osm_path once using osmium.FileProcessor and write 0.25-degree Parquet tiles."""
+        if not osm_path.exists():
+            raise FileNotFoundError(f"OSM extract not found: {osm_path}")
+
+        tile_dir.mkdir(parents=True, exist_ok=True)
+        for old_file in tile_dir.glob("*.parquet"):
+            old_file.unlink()
+        manifest_path = self._manifest_path(tile_dir)
+        if manifest_path.exists():
+            manifest_path.unlink()
+
+        label = region_label or osm_path.name
+        console = Console()
+        console.print(
+            f"[bold cyan]Building tile cache for {label} "
+            "(this happens only once per country)...[/bold cyan]"
+        )
+
+        way_buffers: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+        way_part_counts: Counter[tuple[int, int]] = Counter()
+        green_buffers: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+        green_part_counts: Counter[tuple[int, int]] = Counter()
+
+        way_count = 0
+        green_count = 0
+        buffered_ways = 0
+        buffered_greens = 0
+
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[bold blue]{task.description}"),
+            TimeElapsedColumn(),
+            console=console,
+        ) as progress:
+            ways_task = progress.add_task("1/3 Scanning walkable ways (0)...", total=None)
+            way_proc = (
+                osmium.FileProcessor(str(osm_path))
+                .with_locations()
+                .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
+                .with_filter(osmium.filter.KeyFilter("highway"))
+            )
+            for w in way_proc:
+                tags = {t.k: t.v for t in w.tags}
+                if not _is_walkable_way(tags):
+                    continue
+                nodes = [
+                    (int(n.ref), float(n.location.lon), float(n.location.lat))
+                    for n in w.nodes
+                    if n.location.valid()
+                ]
+                if len(nodes) < 2:
+                    continue
+
+                way_id = int(w.id)
+                node_ids = [nid for nid, _, _ in nodes]
+                lons = [lon for _, lon, _ in nodes]
+                lats = [lat for _, _, lat in nodes]
+                touched_tiles = {
+                    _tile_indices(lat, lon, self._tile_deg)
+                    for _, lon, lat in nodes
+                }
+                row = {
+                    "way_id": way_id,
+                    "node_ids": node_ids,
+                    "lons": lons,
+                    "lats": lats,
+                    "highway": tags.get("highway"),
+                    "surface": tags.get("surface"),
+                    "tracktype": tags.get("tracktype"),
+                    "smoothness": tags.get("smoothness"),
+                    "sac_scale": tags.get("sac_scale"),
+                    "footway": tags.get("footway"),
+                    "sidewalk": tags.get("sidewalk"),
+                    "name": tags.get("name"),
+                }
+                for tile in touched_tiles:
+                    way_buffers[tile].append(row)
+                    buffered_ways += 1
+
+                way_count += 1
+                if way_count % 25_000 == 0:
+                    progress.update(
+                        ways_task,
+                        description=f"1/3 Scanning walkable ways ({way_count:,})...",
+                    )
+                if buffered_ways >= _WAY_BUFFER_LIMIT:
+                    self._flush_way_buffers(way_buffers, way_part_counts, tile_dir)
+                    buffered_ways = 0
+
+            self._flush_way_buffers(way_buffers, way_part_counts, tile_dir)
+            progress.update(
+                ways_task,
+                description=f"1/3 Scanned walkable ways ({way_count:,})",
+            )
+
+            green_task = progress.add_task("2/3 Scanning green polygons (0)...", total=None)
+            poly_id_seq = 0
+            area_proc = (
+                osmium.FileProcessor(str(osm_path))
+                .with_areas()
+                .with_filter(osmium.filter.EntityFilter(osmium.osm.AREA))
+                .with_filter(osmium.filter.KeyFilter(*GREEN_TAGS.keys()))
+            )
+            for area in area_proc:
+                tags = {t.k: t.v for t in area.tags}
+                if not _is_green_tags(tags):
+                    continue
+                for poly in _extract_area_polygons(area):
+                    poly_id_seq += 1
+                    minx, miny, maxx, maxy = poly.bounds
+                    wkb = shapely.to_wkb(poly)
+                    row = {"poly_id": poly_id_seq, "wkb": wkb}
+                    for tile in _tiles_for_bbox(miny, maxy, minx, maxx, self._tile_deg):
+                        green_buffers[tile].append(row)
+                        buffered_greens += 1
+                    green_count += 1
+                    if green_count % 10_000 == 0:
+                        progress.update(
+                            green_task,
+                            description=f"2/3 Scanning green polygons ({green_count:,})...",
+                        )
+                    if buffered_greens >= _GREEN_BUFFER_LIMIT:
+                        self._flush_green_buffers(green_buffers, green_part_counts, tile_dir)
+                        buffered_greens = 0
+
+            self._flush_green_buffers(green_buffers, green_part_counts, tile_dir)
+            progress.update(
+                green_task,
+                description=f"2/3 Scanned green polygons ({green_count:,})",
+            )
+
+        all_tiles = sorted(set(way_part_counts) | set(green_part_counts))
+        with Progress(
+            TextColumn("[bold blue]{task.description}"),
+            BarColumn(),
+            MofNCompleteColumn(),
+            TimeElapsedColumn(),
+            TimeRemainingColumn(),
+            console=console,
+        ) as progress:
+            write_task = progress.add_task(
+                "3/3 Finalizing Parquet tiles...",
+                total=max(1, len(all_tiles)),
+            )
+            for ty, tx in all_tiles:
+                w_parts = way_part_counts.get((ty, tx), 0)
+                if w_parts > 0:
+                    way_target = tile_dir / f"ways_{ty}_{tx}.parquet"
+                    part_files = [tile_dir / f"ways_{ty}_{tx}_p{i}.parquet" for i in range(w_parts)]
+                    if w_parts == 1:
+                        part_files[0].replace(way_target)
+                    else:
+                        tables = [pq.read_table(p) for p in part_files]
+                        pq.write_table(pa.concat_tables(tables), way_target, compression="zstd")
+                        for p in part_files:
+                            p.unlink()
+
+                g_parts = green_part_counts.get((ty, tx), 0)
+                if g_parts > 0:
+                    green_target = tile_dir / f"green_{ty}_{tx}.parquet"
+                    part_files = [tile_dir / f"green_{ty}_{tx}_p{i}.parquet" for i in range(g_parts)]
+                    tables = [pq.read_table(p) for p in part_files]
+                    combined = pa.concat_tables(tables)
+                    poly_ids = combined["poly_id"].to_pylist()
+                    geoms = [shapely.from_wkb(blob) for blob in combined["wkb"].to_pylist()]
+                    gdf = gpd.GeoDataFrame(
+                        {"poly_id": poly_ids, "geometry": geoms},
+                        geometry="geometry",
+                        crs="EPSG:4326",
+                    )
+                    gdf.to_parquet(green_target, compression="zstd")
+                    for p in part_files:
+                        p.unlink()
+
+                progress.advance(write_task)
+
+        stat = osm_path.stat()
+        manifest = {
+            "version": _TILE_CACHE_VERSION,
+            "tile_deg": self._tile_deg,
+            "pbf_path": str(osm_path),
+            "pbf_size": stat.st_size,
+            "pbf_mtime_ns": stat.st_mtime_ns,
+            "way_count": way_count,
+            "green_count": green_count,
+            "tile_count": len(all_tiles),
+        }
+        tmp_manifest = manifest_path.with_suffix(".json.tmp")
+        tmp_manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        tmp_manifest.replace(manifest_path)
+        return tile_dir
+
+    def load_area(
+        self,
+        osm_path: Path,
+        center: Coordinate,
+        radius_m: int,
+        slug: str | None = None,
+        region_label: str | None = None,
+        refresh: bool = False,
+    ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
+        """Ensure tiles exist for osm_path, then load only tiles covering center +/- radius_m."""
+        tile_dir = self.tile_dir_for(osm_path, slug=slug)
+        if refresh or not self.is_valid(osm_path, tile_dir):
+            self.build(osm_path, tile_dir, region_label=region_label)
+
+        pad_m = radius_m * 1.05
+        dlat = pad_m / 111_320.0
+        dlon = pad_m / (111_320.0 * max(0.01, math.cos(math.radians(center.lat))))
+        min_lat, max_lat = center.lat - dlat, center.lat + dlat
+        min_lon, max_lon = center.lon - dlon, center.lon + dlon
+
+        tiles = _tiles_for_bbox(min_lat, max_lat, min_lon, max_lon, self._tile_deg)
+        logger.info("Loading %d map tile(s) around %.4f, %.4f", len(tiles), center.lat, center.lon)
+
+        seen_way_ids: set[int] = set()
+        ways: list[tuple[list[tuple[int, float, float]], dict[str, str]]] = []
+
+        for ty, tx in tiles:
+            way_file = tile_dir / f"ways_{ty}_{tx}.parquet"
+            if not way_file.exists():
+                continue
+            table = pq.read_table(way_file)
+            for row in table.to_pylist():
+                way_id = int(row["way_id"])
+                if way_id in seen_way_ids:
+                    continue
+                seen_way_ids.add(way_id)
+                nodes = list(zip(row["node_ids"], row["lons"], row["lats"]))
+                tags = {k: row[k] for k in _KEEP_WAY_KEYS if row.get(k) is not None}
+                ways.append((nodes, tags))
+
+        graph = _build_graph_from_ways(ways, center, pad_m)
+
+        green_frames: list[gpd.GeoDataFrame] = []
+        for ty, tx in tiles:
+            green_file = tile_dir / f"green_{ty}_{tx}.parquet"
+            if not green_file.exists():
+                continue
+            gdf = gpd.read_parquet(green_file)
+            if len(gdf) > 0:
+                green_frames.append(gdf)
+
+        if green_frames:
+            merged = gpd.GeoDataFrame(
+                gpd.pd.concat(green_frames, ignore_index=True)
+                if hasattr(gpd, "pd")
+                else _concat_geodataframes(green_frames),
+                geometry="geometry",
+                crs="EPSG:4326",
+            )
+            if "poly_id" in merged.columns:
+                merged = merged.drop_duplicates(subset=["poly_id"])
+            bbox = shapely.box(min_lon, min_lat, max_lon, max_lat)
+            merged = merged[merged.geometry.intersects(bbox)]
+            green_gdf = filter_polygon_gdf(merged)
+        else:
+            green_gdf = empty_green_gdf()
+
+        return graph, green_gdf
+
+
+def _concat_geodataframes(frames: list[gpd.GeoDataFrame]) -> gpd.GeoDataFrame:
+    import pandas as pd
+
+    return gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), geometry="geometry", crs="EPSG:4326")
 
 
 class OsmExtractReader:
-    """Builds a walkable MultiDiGraph and green polygon GeoDataFrame from a local OSM file."""
+    """Builds a walkable MultiDiGraph and green polygon GeoDataFrame directly from a local OSM file."""
 
     def load(
         self,
@@ -256,7 +676,7 @@ class OsmExtractReader:
         center: Coordinate,
         radius_m: int,
     ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
-        """Cut out the area within radius_m of center from osm_path."""
+        """Cut out the area within radius_m of center from osm_path using osmium.FileProcessor."""
         path = Path(osm_path)
         if not path.exists():
             raise FileNotFoundError(f"OSM extract not found: {path}")
@@ -264,60 +684,55 @@ class OsmExtractReader:
         pad_m = radius_m * 1.05
         dlat = pad_m / 111_320.0
         dlon = pad_m / (111_320.0 * max(0.01, math.cos(math.radians(center.lat))))
+        min_lat, max_lat = center.lat - dlat, center.lat + dlat
+        min_lon, max_lon = center.lon - dlon, center.lon + dlon
 
-        handler = _OsmExtractHandler(
-            min_lat=center.lat - dlat,
-            max_lat=center.lat + dlat,
-            min_lon=center.lon - dlon,
-            max_lon=center.lon + dlon,
+        ways: list[tuple[list[tuple[int, float, float]], dict[str, str]]] = []
+        way_proc = (
+            osmium.FileProcessor(str(path))
+            .with_locations()
+            .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
+            .with_filter(osmium.filter.KeyFilter("highway"))
         )
-        handler.apply_file(str(path), locations=True)
+        for w in way_proc:
+            tags = {t.k: t.v for t in w.tags}
+            if not _is_walkable_way(tags):
+                continue
+            nodes = [
+                (int(n.ref), float(n.location.lon), float(n.location.lat))
+                for n in w.nodes
+                if n.location.valid()
+            ]
+            if len(nodes) < 2:
+                continue
+            if any(min_lon <= lon <= max_lon and min_lat <= lat <= max_lat for _, lon, lat in nodes):
+                ways.append((nodes, tags))
 
-        node_counts: Counter[int] = Counter()
-        for nodes, _ in handler.ways:
-            node_counts[nodes[0][0]] += 2
-            node_counts[nodes[-1][0]] += 2
-            for nid, _, _ in nodes[1:-1]:
-                node_counts[nid] += 1
-
-        graph = nx.MultiDiGraph(crs="epsg:4326")
-        keep_keys = ("highway", "surface", "tracktype", "smoothness", "sac_scale", "footway", "sidewalk", "name")
-
-        for nodes, tags in handler.ways:
-            split_indices = [0]
-            for idx in range(1, len(nodes) - 1):
-                if node_counts[nodes[idx][0]] > 1:
-                    split_indices.append(idx)
-            split_indices.append(len(nodes) - 1)
-
-            edge_attrs = {k: tags[k] for k in keep_keys if k in tags}
-
-            for i0, i1 in zip(split_indices, split_indices[1:]):
-                seg = nodes[i0 : i1 + 1]
-                u_id, u_lon, u_lat = seg[0]
-                v_id, v_lon, v_lat = seg[-1]
-                if u_id == v_id and len(seg) < 3:
-                    continue
-
-                seg_coords = [Coordinate(lat=lat, lon=lon) for _, lon, lat in seg]
-                if (
-                    haversine(center, seg_coords[0]) > pad_m
-                    and haversine(center, seg_coords[-1]) > pad_m
+        green_polys: list[shapely.Polygon] = []
+        area_proc = (
+            osmium.FileProcessor(str(path))
+            .with_areas()
+            .with_filter(osmium.filter.EntityFilter(osmium.osm.AREA))
+            .with_filter(osmium.filter.KeyFilter(*GREEN_TAGS.keys()))
+        )
+        for area in area_proc:
+            tags = {t.k: t.v for t in area.tags}
+            if not _is_green_tags(tags):
+                continue
+            for poly in _extract_area_polygons(area):
+                p_minx, p_miny, p_maxx, p_maxy = poly.bounds
+                if not (
+                    p_maxx < min_lon
+                    or p_minx > max_lon
+                    or p_maxy < min_lat
+                    or p_miny > max_lat
                 ):
-                    continue
+                    green_polys.append(poly)
 
-                length_m = sum(haversine(a, b) for a, b in zip(seg_coords, seg_coords[1:]))
-                geom_fwd = shapely.LineString([(lon, lat) for _, lon, lat in seg])
-                geom_rev = shapely.LineString([(lon, lat) for _, lon, lat in reversed(seg)])
-
-                graph.add_node(u_id, x=u_lon, y=u_lat)
-                graph.add_node(v_id, x=v_lon, y=v_lat)
-                graph.add_edge(u_id, v_id, length=length_m, geometry=geom_fwd, **edge_attrs)
-                graph.add_edge(v_id, u_id, length=length_m, geometry=geom_rev, **edge_attrs)
-
-        if handler.green_polys:
+        graph = _build_graph_from_ways(ways, center, pad_m)
+        if green_polys:
             green_gdf = filter_polygon_gdf(
-                gpd.GeoDataFrame({"geometry": handler.green_polys}, geometry="geometry", crs="EPSG:4326")
+                gpd.GeoDataFrame({"geometry": green_polys}, geometry="geometry", crs="EPSG:4326")
             )
         else:
             green_gdf = empty_green_gdf()
@@ -326,7 +741,7 @@ class OsmExtractReader:
 
 
 class LoopMapLoader:
-    """Loads walkable graph and green areas using cache, local OSM extract, or Overpass."""
+    """Loads walkable graph and green areas using cache, tiled local OSM extract, or Overpass."""
 
     def __init__(
         self,
@@ -334,10 +749,14 @@ class LoopMapLoader:
         downloader: GeofabrikDownloader | None = None,
         extract_reader: OsmExtractReader | None = None,
         cache_dir: Path | str | None = None,
+        data_dir: Path | str | None = None,
+        tile_store: OsmTileStore | None = None,
     ) -> None:
         self._overpass = overpass_client or OverpassClient()
-        self._downloader = downloader or GeofabrikDownloader()
-        self._extract_reader = extract_reader or OsmExtractReader()
+        self._data_dir = get_data_dir(data_dir)
+        self._downloader = downloader or GeofabrikDownloader(data_dir=self._data_dir)
+        self._extract_reader = extract_reader
+        self._tile_store = tile_store or OsmTileStore(data_dir=self._data_dir)
         self._cache_dir = get_cache_dir(cache_dir)
 
     def load(
@@ -370,9 +789,14 @@ class LoopMapLoader:
 
         if source in ("auto", "extract"):
             extract_path: Path | None = Path(osm_file) if osm_file else None
+            region_slug: str | None = None
+            region_label: str | None = None
+
             if extract_path is None:
                 try:
                     reg_path, approx_size = resolve_geofabrik_region(country_code, region)
+                    region_slug = reg_path.strip("/").replace("/", "_")
+                    region_label = reg_path
                     extract_path = self._downloader.ensure_extract(
                         reg_path,
                         approx_size=approx_size,
@@ -384,8 +808,18 @@ class LoopMapLoader:
                     logger.info("Skipping local extract (%s); falling back to Overpass.", exc)
 
             if extract_path is not None:
-                logger.info("Building graph and green areas from local extract: %s", extract_path)
-                graph, green_gdf = self._extract_reader.load(extract_path, center, radius_m)
+                if self._extract_reader is not None:
+                    logger.info("Building graph and green areas from local extract: %s", extract_path)
+                    graph, green_gdf = self._extract_reader.load(extract_path, center, radius_m)
+                else:
+                    graph, green_gdf = self._tile_store.load_area(
+                        extract_path,
+                        center,
+                        radius_m,
+                        slug=region_slug,
+                        region_label=region_label or extract_path.name,
+                        refresh=refresh_data,
+                    )
 
         if graph is None:
             if source == "extract":

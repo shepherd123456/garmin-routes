@@ -6,16 +6,20 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "click",
+    "folium",
     "geopandas",
     "geopy",
     "gpxpy",
     "networkx",
+    "numpy",
     "osmium",
     "osmnx>=2.0",
     "platformdirs",
+    "pyarrow",
     "requests",
     "rich",
     "scikit-learn",
+    "scipy",
     "shapely",
     "tenacity",
 ]

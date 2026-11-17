@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from typing import Any
 
 import networkx as nx
-import osmnx as ox
+import numpy as np
+import scipy.sparse
+import scipy.sparse.csgraph
+import scipy.spatial
 
 from garmin_routes.config import LoopProfile, compute_edge_cost
 from garmin_routes.exceptions import RoutingError
@@ -22,6 +25,20 @@ _EARTH_RADIUS_M = 6_371_000.0
 _BEARINGS_DEG: tuple[int, ...] = tuple(range(0, 360, 30))
 _REUSE_PENALTY = 5.0
 _MAX_SHARED_EDGE_RATIO = 0.60
+
+
+@dataclass(slots=True)
+class _ProfileGraph:
+    """Precomputed sparse CSR representation and metadata for one LoopProfile."""
+
+    base_csr: scipy.sparse.csr_matrix
+    edge_idx_map: dict[tuple[int, int], int]
+    edge_rev_idx: np.ndarray
+    edge_length: np.ndarray
+    edge_green_share: np.ndarray
+    edge_unpaved: np.ndarray
+    edge_geom_coords: list[list[Coordinate] | None]
+    edge_canonical: list[tuple[int, int]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +110,22 @@ class LoopPlanner:
         if "crs" not in self._graph.graph:
             self._graph.graph["crs"] = "epsg:4326"
 
+        self._node_ids: list[int] = list(self._graph.nodes())
+        self._node_to_idx: dict[int, int] = {nid: idx for idx, nid in enumerate(self._node_ids)}
+        self._node_coords: list[Coordinate] = [
+            Coordinate(
+                lat=float(self._graph.nodes[nid]["y"]),
+                lon=float(self._graph.nodes[nid]["x"]),
+            )
+            for nid in self._node_ids
+        ]
+        lats = np.fromiter((c.lat for c in self._node_coords), dtype=np.float64, count=len(self._node_coords))
+        lons = np.fromiter((c.lon for c in self._node_coords), dtype=np.float64, count=len(self._node_coords))
+        mean_lat = float(np.mean(lats))
+        self._ky = 110_540.0
+        self._kx = 111_320.0 * max(0.01, math.cos(math.radians(mean_lat)))
+        self._kdtree = scipy.spatial.cKDTree(np.column_stack((lons * self._kx, lats * self._ky)))
+
     @staticmethod
     def _largest_connected_component(graph: nx.MultiDiGraph | nx.Graph) -> nx.MultiDiGraph | nx.Graph:
         if graph.is_directed():
@@ -104,81 +137,136 @@ class LoopPlanner:
         largest = max(components, key=len)
         return graph.subgraph(largest).copy()
 
-    def _node_coord(self, node_id: int) -> Coordinate:
-        data = self._graph.nodes[node_id]
-        return Coordinate(lat=float(data["y"]), lon=float(data["x"]))
+    def _nearest_node_idx(self, coord: Coordinate) -> int:
+        _, idx = self._kdtree.query([coord.lon * self._kx, coord.lat * self._ky])
+        return int(idx)
 
     def _nearest_node(self, coord: Coordinate) -> int:
-        node_id = ox.nearest_nodes(self._graph, coord.lon, coord.lat)
-        return int(node_id.item() if hasattr(node_id, "item") else node_id)
+        return self._node_ids[self._nearest_node_idx(coord)]
 
-    def _prepare_profile_graph(self, profile: LoopProfile) -> nx.MultiDiGraph | nx.Graph:
-        work = self._graph.copy()
-        if work.is_multigraph():
-            for _, _, _, data in work.edges(keys=True, data=True):
-                data["cost"] = compute_edge_cost(data, profile)
-        else:
-            for _, _, data in work.edges(data=True):
-                data["cost"] = compute_edge_cost(data, profile)
-        return work
-
-    @staticmethod
-    def _best_edge_data(graph: nx.MultiDiGraph | nx.Graph, u: int, v: int) -> dict[str, Any]:
-        edge_data = graph.get_edge_data(u, v)
-        if not edge_data:
-            return {}
-        if graph.is_multigraph():
-            return min(
-                edge_data.values(),
-                key=lambda d: float(d.get("cost", d.get("length", float("inf")))),
-            )
-        return edge_data
-
-    @staticmethod
-    def _penalize_edge_both_directions(
-        graph: nx.MultiDiGraph | nx.Graph,
-        u: int,
-        v: int,
-        factor: float = _REUSE_PENALTY,
-    ) -> None:
-        for a, b in ((u, v), (v, u)):
-            edge_data = graph.get_edge_data(a, b)
-            if not edge_data:
-                continue
-            if graph.is_multigraph():
-                for data in edge_data.values():
-                    data["cost"] = float(data.get("cost", 1.0)) * factor
-            else:
-                edge_data["cost"] = float(edge_data.get("cost", 1.0)) * factor
-
-    def _segment_coords(
-        self,
-        graph: nx.MultiDiGraph | nx.Graph,
-        u: int,
-        v: int,
-    ) -> list[Coordinate]:
-        data = self._best_edge_data(graph, u, v)
+    def _orient_geometry(self, u_idx: int, data: dict[str, Any]) -> list[Coordinate] | None:
         geom = data.get("geometry")
         if geom is not None and hasattr(geom, "coords"):
             pts = [Coordinate(lat=float(lat), lon=float(lon)) for lon, lat in geom.coords]
             if len(pts) >= 2:
-                u_coord = self._node_coord(u)
+                u_coord = self._node_coords[u_idx]
                 if haversine(u_coord, pts[-1]) < haversine(u_coord, pts[0]):
                     pts.reverse()
                 return pts
-        return [self._node_coord(u), self._node_coord(v)]
+        return None
+
+    def _prepare_profile_graph(self, profile: LoopProfile) -> _ProfileGraph:
+        n = len(self._node_ids)
+        best_edges: dict[tuple[int, int], tuple[float, dict[str, Any]]] = {}
+        directed = self._graph.is_directed()
+
+        if self._graph.is_multigraph():
+            edge_iter = ((u, v, data) for u, v, _, data in self._graph.edges(keys=True, data=True))
+        else:
+            edge_iter = ((u, v, data) for u, v, data in self._graph.edges(data=True))
+
+        for u, v, data in edge_iter:
+            u_idx = self._node_to_idx[u]
+            v_idx = self._node_to_idx[v]
+            if u_idx == v_idx:
+                continue
+            cost = float(compute_edge_cost(data, profile))
+            prev = best_edges.get((u_idx, v_idx))
+            if prev is None or cost < prev[0]:
+                best_edges[(u_idx, v_idx)] = (cost, data)
+            if not directed:
+                prev_rev = best_edges.get((v_idx, u_idx))
+                if prev_rev is None or cost < prev_rev[0]:
+                    best_edges[(v_idx, u_idx)] = (cost, data)
+
+        rows = np.fromiter((uv[0] for uv in best_edges), dtype=np.int32, count=len(best_edges))
+        cols = np.fromiter((uv[1] for uv in best_edges), dtype=np.int32, count=len(best_edges))
+        costs = np.fromiter((val[0] for val in best_edges.values()), dtype=np.float64, count=len(best_edges))
+
+        base_csr = scipy.sparse.csr_matrix((costs, (rows, cols)), shape=(n, n), dtype=np.float64)
+        base_csr.sum_duplicates()
+        base_csr.sort_indices()
+
+        nnz = base_csr.nnz
+        edge_idx_map: dict[tuple[int, int], int] = {}
+        for u_idx in range(n):
+            start_off = int(base_csr.indptr[u_idx])
+            end_off = int(base_csr.indptr[u_idx + 1])
+            for pos in range(start_off, end_off):
+                v_idx = int(base_csr.indices[pos])
+                edge_idx_map[(u_idx, v_idx)] = pos
+
+        edge_rev_idx = np.full(nnz, -1, dtype=np.int32)
+        edge_length = np.empty(nnz, dtype=np.float64)
+        edge_green_share = np.empty(nnz, dtype=np.float64)
+        edge_unpaved = np.empty(nnz, dtype=bool)
+        edge_geom_coords: list[list[Coordinate] | None] = [None] * nnz
+        edge_canonical: list[tuple[int, int]] = [(0, 0)] * nnz
+
+        for (u_idx, v_idx), (_, data) in best_edges.items():
+            pos = edge_idx_map[(u_idx, v_idx)]
+            edge_rev_idx[pos] = edge_idx_map.get((v_idx, u_idx), -1)
+            seg_len = data.get("length")
+            edge_length[pos] = (
+                float(seg_len)
+                if seg_len is not None
+                else haversine(self._node_coords[u_idx], self._node_coords[v_idx])
+            )
+            edge_green_share[pos] = max(0.0, min(1.0, float(data.get("green_share", 0.0))))
+            edge_unpaved[pos] = bool(data.get("unpaved", False))
+            edge_geom_coords[pos] = self._orient_geometry(u_idx, data)
+            edge_canonical[pos] = _canonical_edge(u_idx, v_idx)
+
+        return _ProfileGraph(
+            base_csr=base_csr,
+            edge_idx_map=edge_idx_map,
+            edge_rev_idx=edge_rev_idx,
+            edge_length=edge_length,
+            edge_green_share=edge_green_share,
+            edge_unpaved=edge_unpaved,
+            edge_geom_coords=edge_geom_coords,
+            edge_canonical=edge_canonical,
+        )
+
+    @staticmethod
+    def _reconstruct_path(predecessors: np.ndarray, source_idx: int, target_idx: int) -> list[int] | None:
+        if source_idx == target_idx:
+            return [source_idx]
+        if predecessors[target_idx] < 0:
+            return None
+        path: list[int] = []
+        cur = target_idx
+        while cur != source_idx:
+            path.append(cur)
+            cur = int(predecessors[cur])
+            if cur < 0:
+                return None
+        path.append(source_idx)
+        path.reverse()
+        return path
 
     def _evaluate_leg_sequence(
         self,
-        base_graph: nx.MultiDiGraph | nx.Graph,
-        via_nodes: Sequence[int],
-        start_node: int,
+        profile_graph: _ProfileGraph,
+        via_indices: Sequence[int],
+        start_idx: int,
+        start_predecessors: np.ndarray,
         profile: LoopProfile,
         target_km: float,
         max_points: int = 3500,
     ) -> LoopCandidate | None:
-        work = base_graph.copy()
-        legs = [start_node, *via_nodes, start_node]
+        n = len(self._node_ids)
+        base_csr = profile_graph.base_csr
+        work_data = base_csr.data.copy()
+        work_csr = scipy.sparse.csr_matrix(
+            (work_data, base_csr.indices, base_csr.indptr),
+            shape=(n, n),
+            copy=False,
+        )
+
+        legs = [start_idx, *via_indices, start_idx]
+        edge_idx_map = profile_graph.edge_idx_map
+        edge_rev_idx = profile_graph.edge_rev_idx
 
         traversed_edges: list[tuple[int, int]] = []
         edge_lengths: list[float] = []
@@ -186,36 +274,60 @@ class LoopPlanner:
         unpaved_lengths: list[float] = []
         track: list[Coordinate] = []
 
-        for a, b in zip(legs, legs[1:]):
+        for leg_idx, (a, b) in enumerate(zip(legs, legs[1:])):
             if a == b:
                 continue
-            try:
-                node_path = nx.shortest_path(work, a, b, weight="cost")
-            except nx.NetworkXNoPath:
+
+            if leg_idx == 0 and not traversed_edges:
+                preds = start_predecessors
+            else:
+                _, preds = scipy.sparse.csgraph.dijkstra(
+                    work_csr,
+                    directed=True,
+                    indices=a,
+                    return_predecessors=True,
+                )
+
+            node_path = self._reconstruct_path(preds, a, b)
+            if node_path is None:
                 return None
 
-            for u, v in zip(node_path, node_path[1:]):
-                data = self._best_edge_data(work, u, v)
-                seg_len = float(data.get("length", haversine(self._node_coord(u), self._node_coord(v))))
-                green_share = max(0.0, min(1.0, float(data.get("green_share", 0.0))))
-                is_unpaved = bool(data.get("unpaved", False))
+            used_edge_positions: list[int] = []
+            for u_idx, v_idx in zip(node_path, node_path[1:]):
+                e_idx = edge_idx_map.get((u_idx, v_idx))
+                if e_idx is None:
+                    return None
+                used_edge_positions.append(e_idx)
 
-                traversed_edges.append(_canonical_edge(u, v))
+                seg_len = float(profile_graph.edge_length[e_idx])
+                green_share = float(profile_graph.edge_green_share[e_idx])
+                is_unpaved = bool(profile_graph.edge_unpaved[e_idx])
+
+                traversed_edges.append(profile_graph.edge_canonical[e_idx])
                 edge_lengths.append(seg_len)
                 green_lengths.append(seg_len * green_share)
                 unpaved_lengths.append(seg_len if is_unpaved else 0.0)
 
-                for coord in self._segment_coords(work, u, v):
+                geom_coords = profile_graph.edge_geom_coords[e_idx]
+                seg_coords = (
+                    geom_coords
+                    if geom_coords is not None
+                    else (self._node_coords[u_idx], self._node_coords[v_idx])
+                )
+                for coord in seg_coords:
                     if not track or track[-1] != coord:
                         track.append(coord)
 
-            for u, v in zip(node_path, node_path[1:]):
-                self._penalize_edge_both_directions(work, u, v)
+            for e_idx in used_edge_positions:
+                work_csr.data[e_idx] *= _REUSE_PENALTY
+                rev_idx = int(edge_rev_idx[e_idx])
+                if rev_idx >= 0:
+                    work_csr.data[rev_idx] *= _REUSE_PENALTY
 
         if len(track) < 2:
             return None
 
-        start_coord = self._node_coord(start_node)
+        start_coord = self._node_coords[start_idx]
         if track[0] != start_coord:
             track.insert(0, start_coord)
         if track[-1] != start_coord:
@@ -275,9 +387,10 @@ class LoopPlanner:
 
     def _generate_ring_candidates(
         self,
-        base_graph: nx.MultiDiGraph | nx.Graph,
-        start_node: int,
+        profile_graph: _ProfileGraph,
+        start_idx: int,
         start_coord: Coordinate,
+        start_predecessors: np.ndarray,
         profile: LoopProfile,
         target_km: float,
         tolerance: float,
@@ -290,14 +403,19 @@ class LoopPlanner:
             best_in_tol: LoopCandidate | None = None
 
             for _ in range(8):
-                via_nodes = [
-                    self._nearest_node(
+                via_indices = [
+                    self._nearest_node_idx(
                         _destination_point(start_coord, (bearing_offset + k * 120) % 360, radius_m)
                     )
                     for k in range(3)
                 ]
                 cand = self._evaluate_leg_sequence(
-                    base_graph, via_nodes, start_node, profile, target_km
+                    profile_graph,
+                    via_indices,
+                    start_idx,
+                    start_predecessors,
+                    profile,
+                    target_km,
                 )
                 if cand is None:
                     radius_m *= 0.85
@@ -323,9 +441,10 @@ class LoopPlanner:
 
     def _generate_far_candidates(
         self,
-        base_graph: nx.MultiDiGraph | nx.Graph,
-        start_node: int,
+        profile_graph: _ProfileGraph,
+        start_idx: int,
         start_coord: Coordinate,
+        start_predecessors: np.ndarray,
         target_km: float,
         tolerance: float,
     ) -> list[LoopCandidate]:
@@ -339,9 +458,14 @@ class LoopPlanner:
 
             for _ in range(12):
                 mid = 0.5 * (lo + hi)
-                via_node = self._nearest_node(_destination_point(start_coord, bearing, mid))
+                via_idx = self._nearest_node_idx(_destination_point(start_coord, bearing, mid))
                 cand = self._evaluate_leg_sequence(
-                    base_graph, [via_node], start_node, LoopProfile.FAR, target_km
+                    profile_graph,
+                    [via_idx],
+                    start_idx,
+                    start_predecessors,
+                    LoopProfile.FAR,
+                    target_km,
                 )
                 if cand is None:
                     hi = mid
@@ -364,6 +488,27 @@ class LoopPlanner:
                 candidates.append(best_in_tol)
 
         return candidates
+
+    @staticmethod
+    def _filter_by_reach_ratio(
+        candidates: list[LoopCandidate],
+        min_reach_ratio: float,
+    ) -> tuple[list[LoopCandidate], int]:
+        if min_reach_ratio <= 0.0:
+            return candidates, 0
+        kept: list[LoopCandidate] = []
+        rejected = 0
+        for cand in candidates:
+            reach_ratio = (
+                cand.max_distance_from_start_km / cand.length_km
+                if cand.length_km > 0.0
+                else 0.0
+            )
+            if reach_ratio < min_reach_ratio:
+                rejected += 1
+            else:
+                kept.append(cand)
+        return kept, rejected
 
     @staticmethod
     def _shared_edge_ratio(a: LoopCandidate, b: LoopCandidate) -> float:
@@ -394,27 +539,48 @@ class LoopPlanner:
         profiles: Sequence[LoopProfile] = (LoopProfile.NATURE, LoopProfile.MIXED, LoopProfile.FAR),
         variants: int = 2,
         tolerance: float = 0.07,
+        min_reach_ratio: float = 0.12,
     ) -> list[LoopResult]:
         """Generate and select diverse running loops for each profile and target distance."""
-        start_node = self._nearest_node(start)
-        start_coord = self._node_coord(start_node)
+        start_idx = self._nearest_node_idx(start)
+        start_coord = self._node_coords[start_idx]
 
-        profile_graphs = {
-            profile: self._prepare_profile_graph(profile)
-            for profile in profiles
-        }
+        profile_graphs: dict[LoopProfile, _ProfileGraph] = {}
+        start_preds_by_profile: dict[LoopProfile, np.ndarray] = {}
+        for profile in profiles:
+            pg = self._prepare_profile_graph(profile)
+            profile_graphs[profile] = pg
+            _, start_preds = scipy.sparse.csgraph.dijkstra(
+                pg.base_csr,
+                directed=True,
+                indices=start_idx,
+                return_predecessors=True,
+            )
+            start_preds_by_profile[profile] = start_preds
 
         results: list[LoopResult] = []
+        total_rejected_reach = 0
+
         for profile in profiles:
-            base_graph = profile_graphs[profile]
+            pg = profile_graphs[profile]
+            start_preds = start_preds_by_profile[profile]
             for target_km in targets_km:
                 if profile == LoopProfile.FAR:
                     cands = self._generate_far_candidates(
-                        base_graph, start_node, start_coord, target_km, tolerance
+                        pg, start_idx, start_coord, start_preds, target_km, tolerance
                     )
                 else:
                     cands = self._generate_ring_candidates(
-                        base_graph, start_node, start_coord, profile, target_km, tolerance
+                        pg, start_idx, start_coord, start_preds, profile, target_km, tolerance
+                    )
+                    cands, rejected = self._filter_by_reach_ratio(cands, min_reach_ratio)
+                    total_rejected_reach += rejected
+                    logger.info(
+                        "Profile %s (%.1f km): rejected %d candidate(s) with reach ratio < %.2f",
+                        profile.value,
+                        target_km,
+                        rejected,
+                        min_reach_ratio,
                     )
 
                 picked = self._select_variants(cands, variants)
@@ -443,6 +609,13 @@ class LoopPlanner:
                             overlap_pct=cand.overlap_pct,
                         )
                     )
+
+        if min_reach_ratio > 0.0 and any(p != LoopProfile.FAR for p in profiles):
+            logger.info(
+                "Total candidates rejected by --min-reach-ratio (%.2f): %d",
+                min_reach_ratio,
+                total_rejected_reach,
+            )
 
         profile_order = {
             LoopProfile.NATURE: 0,

@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import logging
 import sys
+import webbrowser
 from pathlib import Path
 
 import click
@@ -16,6 +17,7 @@ from garmin_routes.extract import LoopMapLoader
 from garmin_routes.geocoding import NominatimGeocoder
 from garmin_routes.gpx import GpxExporter
 from garmin_routes.loops import LoopPlanner, LoopResult
+from garmin_routes.map_export import write_loops_map
 
 _PROFILE_CHOICES = [p.value for p in LoopProfile]
 
@@ -110,6 +112,13 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
 @click.option("--profiles", default="nature,mixed,far", show_default=True)
 @click.option("--variants", type=int, default=2, show_default=True)
 @click.option("--tolerance", type=float, default=0.07, show_default=True)
+@click.option(
+    "--min-reach-ratio",
+    type=float,
+    default=0.12,
+    show_default=True,
+    help="Reject nature/mixed candidates whose max distance from start is below this fraction of loop length.",
+)
 @click.option("--out-dir", default="routes", show_default=True)
 @click.option("--radius", type=int, default=None, help="Map radius in meters (default: 0.6 * max-km * 1000).")
 @click.option("--country", default=None, help="Optional ISO 3166-1 alpha-2 country code filter for geocoding.")
@@ -121,7 +130,8 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
 )
 @click.option("--osm-file", type=click.Path(dir_okay=False, path_type=Path), default=None)
 @click.option("--region", default=None, help="Geofabrik region code or path (e.g. 'cz' or 'europe/france').")
-@click.option("--refresh-data", is_flag=True, help="Re-download Geofabrik extract and rebuild map cache.")
+@click.option("--refresh-data", is_flag=True, help="Re-download Geofabrik extract and rebuild map/tile cache.")
+@click.option("--no-open", is_flag=True, help="Do not automatically open the HTML map in a web browser.")
 @click.option("-v", "--verbose", is_flag=True)
 def main(
     start: str,
@@ -131,6 +141,7 @@ def main(
     profiles: str,
     variants: int,
     tolerance: float,
+    min_reach_ratio: float,
     out_dir: str,
     radius: int | None,
     country: str | None,
@@ -138,6 +149,7 @@ def main(
     osm_file: Path | None,
     region: str | None,
     refresh_data: bool,
+    no_open: bool,
     verbose: bool,
 ) -> None:
     """Run the garmin-loops CLI application."""
@@ -146,6 +158,9 @@ def main(
         format="%(message)s",
     )
     console = Console()
+
+    if min_reach_ratio < 0.0:
+        raise click.UsageError("--min-reach-ratio must be >= 0.")
 
     parsed_profiles = _parse_profiles(profiles)
     targets_km = _compute_target_lengths(min_km, max_km, steps)
@@ -182,6 +197,7 @@ def main(
             profiles=parsed_profiles,
             variants=variants,
             tolerance=tolerance,
+            min_reach_ratio=min_reach_ratio,
         )
     except RoutePlannerError as exc:
         click.echo(f"Error: {exc}", err=True)
@@ -212,5 +228,9 @@ def main(
         )
 
     csv_path = _write_summary_csv(output_dir, results)
+    map_path = write_loops_map(output_dir / "index.html", resolved.coord, results)
     _print_summary_table(console, results)
-    click.echo(f"Saved {len(results)} GPX file(s) and {csv_path}")
+    click.echo(f"Saved {len(results)} GPX file(s), {csv_path}, and {map_path}")
+
+    if not no_open:
+        webbrowser.open(map_path.resolve().as_uri())

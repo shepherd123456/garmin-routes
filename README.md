@@ -1,14 +1,15 @@
 # garmin-routes
 
-GPX route generator for Garmin devices (such as Garmin fenix 6 Pro) built on OpenStreetMap data, OSMnx, and NetworkX.
+GPX route generator for Garmin devices (such as Garmin fenix 6 Pro) built on OpenStreetMap data, OSMnx, NetworkX, and SciPy.
 
 ## Features
 
 - **`garmin-routes`**: builds closed-loop routes visiting explicit waypoints or presets.
-- **`garmin-loops`**: generates closed running loops of configurable target distances from any start address across three profiles (`nature`, `mixed`, `far`), with automatic caching and local Geofabrik OSM extract support.
-- Downloads walkable street and path networks via OSMnx (`network_type="walk"`) with tenacity retries and Overpass endpoint fallback, or cuts areas locally from `.osm.pbf` / `.osm` files via `osmium`.
+- **`garmin-loops`**: generates closed running loops of configurable target distances from any start address across three profiles (`nature`, `mixed`, `far`), with automatic caching, one-time country tiling, and an interactive Folium map.
+- Downloads walkable street and path networks via OSMnx (`network_type="walk"`) with tenacity retries and Overpass endpoint fallback, or indexes local `.osm.pbf` / `.osm` extracts once into `0.25°` Parquet/GeoParquet tiles via `osmium.FileProcessor`.
 - Enriches edges with `green_share` (overlap with parks, forests, meadows, nature reserves via `geopandas` + `shapely`) and `unpaved` flags (`surface`, `tracktype`, `smoothness`, `sac_scale`).
-- Exports GPX 1.1 files via `gpxpy` and prints a `rich` summary table + `summary.csv`.
+- Routes using `scipy.sparse.csgraph.dijkstra` on precomputed CSR matrices and a projected `scipy.spatial.cKDTree` nearest-node index.
+- Exports GPX 1.1 files via `gpxpy`, prints a `rich` summary table, writes `summary.csv`, and opens an interactive `index.html` Folium map in your browser.
 
 ## Requirements
 
@@ -29,7 +30,7 @@ Generate 10–15 km closed running loops starting from any address (any country)
 uv run garmin-loops --start "Hotel Sacher, Vienna" --min-km 10 --max-km 15 --steps 3 --out-dir routes
 ```
 
-Use a local OSM file or Geofabrik country extract to avoid public Overpass limits:
+Use a local OSM file or Geofabrik country extract (automatically downloaded and tiled once per country):
 
 ```bash
 uv run garmin-loops --start "Horní náměstí, Olomouc" --source auto --out-dir routes
@@ -47,34 +48,39 @@ uv run garmin-loops --start "49.5938, 17.2509" --source extract --osm-file ./reg
   - `far`: ordinary quiet-road costs; binary-searches distance to maximize straight-line reach from the start.
 - `--variants`: Maximum alternatives per profile and target length (default: `2`, each sharing `< 60%` of edges).
 - `--tolerance`: Allowed relative length deviation from target (default: `0.07`, i.e. ±7%).
-- `--out-dir`: Output directory for GPX files and `summary.csv` (default: `routes`).
+- `--min-reach-ratio`: Reject `nature`/`mixed` loops whose max distance from the start is below this fraction of loop length (default: `0.12`).
+- `--out-dir`: Output directory for GPX files, `summary.csv`, and `index.html` (default: `routes`).
+- `--no-open`: Do not automatically open `index.html` in the default web browser.
 - `--radius`: Map radius in meters around start (default: `0.6 * max_km * 1000`).
 - `--country`: Optional ISO 3166-1 alpha-2 country code filter for Nominatim geocoding.
-- `--source`: Map source strategy: `auto`, `overpass`, or `extract` (default: `auto` = cache -> local OSM extract -> Overpass).
+- `--source`: Map source strategy: `auto`, `overpass`, or `extract` (default: `auto` = cache -> local OSM tile cache -> Overpass).
 - `--osm-file`: Path to a local `.osm.pbf` or `.osm` extract file.
 - `--region`: Geofabrik region code (`cz`, `sk`, `pl`, `at`, `de`) or path (e.g. `europe/france`).
-- `--refresh-data`: Re-download the Geofabrik extract and rebuild the map cache.
+- `--refresh-data`: Re-download the Geofabrik extract and rebuild the tile and map caches.
 - `-v`, `--verbose`: Enable debug logging.
 
-### Output Metrics (`summary.csv` & GPX description)
+### Output Files & Metrics (`routes/index.html`, `summary.csv`, GPX)
 
-- `file`: GPX filename (e.g. `nature_12.5km_1.gpx`).
-- `profile`: Optimization profile (`nature`, `mixed`, `far`).
-- `length_km`: Total loop distance in kilometers.
-- `green_share_pct`: Percentage of loop distance passing through green polygons.
-- `unpaved_share_pct`: Percentage of loop distance on unpaved surfaces or `path`/`track` ways.
-- `max_distance_from_start_km`: Maximum straight-line distance from the start reached along the loop.
-- `overlap_pct`: Percentage of loop distance retracing already-visited streets.
+- `index.html`: Interactive Folium map with color-coded `nature`, `mixed`, and `far` layers, a layer control, a start marker, and popups displaying length, green %, unpaved %, max distance, and overlap. Opens automatically unless `--no-open` is passed.
+- `summary.csv` & GPX descriptions:
+  - `file`: GPX filename (e.g. `nature_12.5km_1.gpx`).
+  - `profile`: Optimization profile (`nature`, `mixed`, `far`).
+  - `length_km`: Total loop distance in kilometers.
+  - `green_share_pct`: Percentage of loop distance passing through green polygons.
+  - `unpaved_share_pct`: Percentage of loop distance on unpaved surfaces or `path`/`track` ways.
+  - `max_distance_from_start_km`: Maximum straight-line distance from the start reached along the loop.
+  - `overlap_pct`: Percentage of loop distance retracing already-visited streets.
 
 ### Known Limitations
 
 - **No elevation data yet**: loops are planned using 2D horizontal distance, surface, highway type, and green-area overlap; elevation gain/grade is not yet factored into edge costs or GPX elevation profiles.
 
-### Map Data Source & Attribution
+### Map Data Source, Tile Cache & Attribution
 
 - Map data: **© OpenStreetMap contributors** (ODbL).
-- Local extracts are downloaded once on demand from [Geofabrik](https://download.geofabrik.de/) into the user data directory (`platformdirs`). Approximate one-time download sizes for built-in country codes:
-  - `cz` (`europe/czech-republic`): ~680 MB
+- On first use of a Geofabrik country extract (or `--osm-file`), `garmin-loops` scans it once with `osmium.FileProcessor` and writes a persistent `0.25°` Parquet/GeoParquet tile cache under the `platformdirs` user data directory. Subsequent runs in the same country load only the tiles intersecting `start ± radius`. Tiles are rebuilt only with `--refresh-data` or when the source extract changes.
+- Approximate one-time Geofabrik download sizes for built-in country codes:
+  - `cz` (`europe/czech-republic`): ~950 MB
   - `sk` (`europe/slovakia`): ~240 MB
   - `pl` (`europe/poland`): ~1.9 GB
   - `at` (`europe/austria`): ~730 MB
@@ -108,3 +114,10 @@ Run the offline test suite:
 ```bash
 uv run pytest
 ```
+
+## New Dependencies Added
+
+- `folium` (interactive Leaflet/OpenStreetMap HTML map generation)
+- `pyarrow` (Parquet/GeoParquet tile cache storage with ZSTD compression and Windows Python 3.12 wheels)
+- `scipy` (`scipy.sparse.csr_matrix`, `scipy.sparse.csgraph.dijkstra`, and `scipy.spatial.cKDTree`)
+- `numpy` (array backing for CSR matrices and projected spatial coordinates)
