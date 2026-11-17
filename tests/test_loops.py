@@ -1,0 +1,267 @@
+"""Offline unit tests for running loop generation, Overpass fixes, and local extracts."""
+from __future__ import annotations
+
+import csv
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import geopandas as gpd
+import networkx as nx
+import osmnx as ox
+import requests
+import shapely
+from click.testing import CliRunner
+
+from garmin_routes.config import LoopProfile
+from garmin_routes.exceptions import OverpassError
+from garmin_routes.extract import LoopMapLoader, OsmExtractReader
+from garmin_routes.geocoding import NominatimGeocoder
+from garmin_routes.geometry import haversine
+from garmin_routes.gpx import GPX_NS
+from garmin_routes.loops import LoopPlanner
+from garmin_routes.loops_cli import main as loops_main
+from garmin_routes.models import Coordinate
+from garmin_routes.osm import OverpassClient, enrich_graph_attributes, make_cache_key
+
+
+def _synthetic_loop_grid(
+    n: int = 23,
+    step: float = 0.001,
+    lat0: float = 49.5938,
+    lon0: float = 17.2509,
+) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame, Coordinate]:
+    center_idx = n // 2
+
+    def pos(i: int, j: int) -> Coordinate:
+        return Coordinate(
+            lat=lat0 + (i - center_idx) * step,
+            lon=lon0 + (j - center_idx) * step * 1.55,
+        )
+
+    graph = nx.MultiDiGraph(crs="epsg:4326")
+    for i in range(n):
+        for j in range(n):
+            c = pos(i, j)
+            graph.add_node(i * 100 + j + 1, x=c.lon, y=c.lat)
+
+    def add_edge(u: int, v: int, c_u: Coordinate, c_v: Coordinate, highway: str, surface: str) -> None:
+        length_m = haversine(c_u, c_v)
+        graph.add_edge(u, v, length=length_m, highway=highway, surface=surface)
+        graph.add_edge(v, u, length=length_m, highway=highway, surface=surface)
+
+    for i in range(n):
+        for j in range(n - 1):
+            u = i * 100 + j + 1
+            v = i * 100 + (j + 1) + 1
+            in_park_band = i <= center_idx and j <= center_idx
+            hw = "path" if in_park_band else "residential"
+            surf = "dirt" if in_park_band else "asphalt"
+            add_edge(u, v, pos(i, j), pos(i, j + 1), hw, surf)
+
+    for j in range(n):
+        for i in range(n - 1):
+            u = i * 100 + j + 1
+            v = (i + 1) * 100 + j + 1
+            in_park_band = i < center_idx and j <= center_idx
+            hw = "footway" if in_park_band else "residential"
+            surf = "gravel" if in_park_band else "asphalt"
+            add_edge(u, v, pos(i, j), pos(i + 1, j), hw, surf)
+
+    # Green park polygon covering the south-west quadrant around and south-west of start
+    sw = pos(0, 0)
+    ne = pos(center_idx, center_idx)
+    park_poly = shapely.box(sw.lon - 0.0005, sw.lat - 0.0005, ne.lon + 0.0005, ne.lat + 0.0005)
+    green_gdf = gpd.GeoDataFrame({"geometry": [park_poly]}, geometry="geometry", crs="EPSG:4326")
+
+    return graph, green_gdf, pos(center_idx, center_idx)
+
+
+class LoopsAndExtractTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.graph, self.green_gdf, self.start = _synthetic_loop_grid()
+        enrich_graph_attributes(self.graph, self.green_gdf)
+
+    def test_loop_length_closure_and_profile_behavior(self) -> None:
+        planner = LoopPlanner(self.graph)
+        target_km = 2.4
+        tolerance = 0.07
+
+        results = planner.build_loops(
+            start=self.start,
+            targets_km=[target_km],
+            profiles=[LoopProfile.NATURE, LoopProfile.MIXED, LoopProfile.FAR],
+            variants=2,
+            tolerance=tolerance,
+        )
+        self.assertGreater(len(results), 0)
+
+        by_profile: dict[LoopProfile, list] = {p: [] for p in LoopProfile}
+        for res in results:
+            by_profile[res.profile].append(res)
+            # Closed loop starts and ends at exact same coordinate near start
+            self.assertEqual(res.route.track[0], res.route.track[-1])
+            self.assertLess(haversine(res.route.track[0], self.start), 10.0)
+            # Length within tolerance
+            self.assertLessEqual(abs(res.length_km - target_km) / target_km, tolerance)
+
+        self.assertTrue(by_profile[LoopProfile.NATURE])
+        self.assertTrue(by_profile[LoopProfile.FAR])
+
+        best_nature = by_profile[LoopProfile.NATURE][0]
+        best_far = max(by_profile[LoopProfile.FAR], key=lambda r: r.max_distance_from_start_km)
+
+        self.assertGreater(best_nature.green_share_pct, best_far.green_share_pct)
+        self.assertGreater(best_far.max_distance_from_start_km, best_nature.max_distance_from_start_km)
+
+    def test_cache_key_changes_with_start_and_radius(self) -> None:
+        c1 = Coordinate(49.5938, 17.2509)
+        c2 = Coordinate(48.2082, 16.3738)
+        self.assertNotEqual(make_cache_key(c1, 6000), make_cache_key(c2, 6000))
+        self.assertNotEqual(make_cache_key(c1, 6000), make_cache_key(c1, 9000))
+
+    def test_geocoder_no_hardcoded_cz_countrycode(self) -> None:
+        mock_geolocator = MagicMock()
+        mock_loc = MagicMock()
+        mock_loc.latitude = 48.2082
+        mock_loc.longitude = 16.3738
+        mock_loc.address = "Hotel Sacher, Wien, Austria"
+        mock_loc.raw = {"address": {"country_code": "at"}}
+        mock_geolocator.geocode.return_value = mock_loc
+
+        geocoder = NominatimGeocoder(rate_limit_s=0.0, geolocator=mock_geolocator)
+        res = geocoder.geocode_with_details("Hotel Sacher, Vienna")
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertEqual(res.country_code, "at")
+        _, kwargs = mock_geolocator.geocode.call_args
+        self.assertNotIn("country_codes", kwargs)
+
+    def test_overpass_timeout_is_int_and_no_retry_on_read_timeout(self) -> None:
+        seen_timeouts: list[object] = []
+        seen_urls: list[str] = []
+
+        def fake_graph_from_point(center_point, dist, network_type):  # noqa: ANN001, ANN202
+            seen_timeouts.append(ox.settings.requests_timeout)
+            seen_urls.append(ox.settings.overpass_url)
+            raise requests.exceptions.ReadTimeout("timed out")
+
+        client = OverpassClient(
+            endpoints=(
+                "https://first.example/api/interpreter",
+                "https://second.example/api/interpreter",
+            ),
+            max_attempts=2,
+            backoff_min_s=0.0,
+            backoff_max_s=0.0,
+        )
+        with patch("garmin_routes.osm.ox.graph_from_point", side_effect=fake_graph_from_point):
+            with self.assertRaises(OverpassError) as ctx:
+                client.fetch_walkable_graph(self.start, 1000)
+
+        # ReadTimeout must NOT be retried on the same host (1 call per host = 2 total)
+        self.assertEqual(
+            seen_urls,
+            ["https://first.example/api", "https://second.example/api"],
+        )
+        self.assertTrue(all(type(t) is int and t == 90 for t in seen_timeouts))
+        self.assertIn("first.example", str(ctx.exception))
+        self.assertIn("second.example", str(ctx.exception))
+
+    def test_loops_cli_writes_gpx_and_summary_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "routes"
+            with patch("garmin_routes.loops_cli.LoopMapLoader") as mock_loader_cls:
+                mock_loader_cls.return_value.load.return_value = (self.graph, self.green_gdf)
+                runner = CliRunner()
+                result = runner.invoke(
+                    loops_main,
+                    [
+                        "--start",
+                        f"{self.start.lat},{self.start.lon}",
+                        "--min-km",
+                        "2.4",
+                        "--max-km",
+                        "2.4",
+                        "--steps",
+                        "1",
+                        "--profiles",
+                        "nature,far",
+                        "--variants",
+                        "1",
+                        "--out-dir",
+                        str(out_dir),
+                    ],
+                )
+            self.assertEqual(result.exit_code, 0, msg=result.output)
+            summary_csv = out_dir / "summary.csv"
+            self.assertTrue(summary_csv.exists())
+            with summary_csv.open(encoding="utf-8") as fh:
+                rows = list(csv.DictReader(fh))
+            self.assertGreaterEqual(len(rows), 2)
+            for row in rows:
+                gpx_file = out_dir / row["file"]
+                self.assertTrue(gpx_file.exists())
+                root = ET.parse(gpx_file).getroot()
+                ns = {"g": GPX_NS}
+                self.assertIsNotNone(root.find("g:metadata/g:desc", ns))
+                self.assertEqual(len(root.findall("g:wpt", ns)), 1)
+
+    def test_extract_reader_tiny_osm_xml(self) -> None:
+        osm_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="test">
+  <node id="1" lat="49.5930" lon="17.2500"/>
+  <node id="2" lat="49.5930" lon="17.2520"/>
+  <node id="3" lat="49.5945" lon="17.2520"/>
+  <node id="4" lat="49.5945" lon="17.2500"/>
+  <node id="5" lat="49.5925" lon="17.2495"/>
+  <node id="6" lat="49.5925" lon="17.2525"/>
+  <node id="7" lat="49.5950" lon="17.2525"/>
+  <node id="8" lat="49.5950" lon="17.2495"/>
+  <way id="10">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <nd ref="4"/>
+    <nd ref="1"/>
+    <tag k="highway" v="path"/>
+    <tag k="surface" v="gravel"/>
+  </way>
+  <way id="20">
+    <nd ref="5"/>
+    <nd ref="6"/>
+    <nd ref="7"/>
+    <nd ref="8"/>
+    <nd ref="5"/>
+    <tag k="leisure" v="park"/>
+  </way>
+</osm>
+"""
+        center = Coordinate(49.5938, 17.2510)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            osm_path = Path(tmpdir) / "tiny.osm"
+            cache_dir = Path(tmpdir) / "cache"
+            osm_path.write_text(osm_xml, encoding="utf-8")
+
+            graph, green_gdf = OsmExtractReader().load(osm_path, center, radius_m=1000)
+            self.assertGreater(graph.number_of_nodes(), 0)
+            self.assertGreater(graph.number_of_edges(), 0)
+            self.assertGreater(len(green_gdf), 0)
+
+            loader = LoopMapLoader(cache_dir=cache_dir)
+            loaded_graph, loaded_green = loader.load(
+                center=center,
+                radius_m=1000,
+                source="extract",
+                osm_file=osm_path,
+            )
+            self.assertGreater(len(loaded_green), 0)
+            sample_edges = list(loaded_graph.edges(data=True))
+            self.assertTrue(any(d.get("green_share", 0.0) > 0.9 for _, _, d in sample_edges))
+            self.assertTrue(any(d.get("unpaved") is True for _, _, d in sample_edges))
+
+
+if __name__ == "__main__":
+    unittest.main()

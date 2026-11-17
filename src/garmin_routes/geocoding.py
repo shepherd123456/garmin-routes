@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from geopy.extra.rate_limiter import RateLimiter
@@ -16,6 +17,15 @@ logger = logging.getLogger(__name__)
 _COORD_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
 
 
+@dataclass(frozen=True, slots=True)
+class GeocodingResult:
+    """Resolved coordinate together with human-readable address and country code."""
+
+    coord: Coordinate
+    display_name: str
+    country_code: str | None = None
+
+
 class NominatimGeocoder:
     """Resolves place names or 'lat, lon' strings into WGS84 coordinates."""
 
@@ -23,7 +33,7 @@ class NominatimGeocoder:
         self,
         url: str = NOMINATIM_URL,
         user_agent: str = USER_AGENT,
-        country_codes: str = "cz",
+        country_codes: str | None = None,
         rate_limit_s: float = 1.1,
         timeout_s: float = 30.0,
         geolocator: Nominatim | None = None,
@@ -31,7 +41,7 @@ class NominatimGeocoder:
         parsed = urlparse(url)
         domain = parsed.netloc or "nominatim.openstreetmap.org"
         scheme = parsed.scheme or "https"
-        self._country_codes = country_codes
+        self._country_codes = country_codes.strip().lower() if country_codes else None
         self._geolocator = geolocator or Nominatim(
             user_agent=user_agent,
             domain=domain,
@@ -46,17 +56,40 @@ class NominatimGeocoder:
             swallow_exceptions=False,
         )
 
-    def geocode(self, query: str) -> Coordinate | None:
-        """Resolve a coordinate string or place query into a Coordinate."""
+    def geocode_with_details(self, query: str) -> GeocodingResult | None:
+        """Resolve a coordinate string or place query into GeocodingResult."""
         match = _COORD_RE.match(query)
         if match:
-            return Coordinate(lat=float(match.group(1)), lon=float(match.group(2)))
+            coord = Coordinate(lat=float(match.group(1)), lon=float(match.group(2)))
+            return GeocodingResult(
+                coord=coord,
+                display_name=f"{coord.lat:.5f}, {coord.lon:.5f}",
+                country_code=self._country_codes,
+            )
 
         try:
-            location = self._geocode(query, country_codes=self._country_codes)
+            kwargs: dict[str, object] = {"addressdetails": True}
+            if self._country_codes:
+                kwargs["country_codes"] = self._country_codes
+            location = self._geocode(query, **kwargs)
             if location is None:
-                raise ValueError("nic nenalezeno")
-            return Coordinate(lat=float(location.latitude), lon=float(location.longitude))
+                raise ValueError("no results found")
+
+            raw = getattr(location, "raw", None) or {}
+            address = raw.get("address") or {}
+            cc = address.get("country_code")
+            country_code = str(cc).strip().lower() if cc else None
+            display_name = getattr(location, "address", None) or query
+            return GeocodingResult(
+                coord=Coordinate(lat=float(location.latitude), lon=float(location.longitude)),
+                display_name=str(display_name),
+                country_code=country_code,
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Nepodarilo se najit '%s': %s", query, exc)
+            logger.warning("Failed to geocode '%s': %s", query, exc)
             return None
+
+    def geocode(self, query: str) -> Coordinate | None:
+        """Resolve a coordinate string or place query into a Coordinate."""
+        result = self.geocode_with_details(query)
+        return result.coord if result is not None else None

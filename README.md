@@ -1,14 +1,14 @@
 # garmin-routes
 
-GPX route generator for Garmin devices (such as Garmin fenix 6 Pro) built on OpenStreetMap Overpass data, OSMnx, and NetworkX.
+GPX route generator for Garmin devices (such as Garmin fenix 6 Pro) built on OpenStreetMap data, OSMnx, and NetworkX.
 
 ## Features
 
-- Downloads walkable street and path networks via OSMnx (`network_type="walk"`) with tenacity retries and Overpass endpoint fallback, plus local GraphML caching.
-- Supports `quiet` (prefers pedestrian ways, footways, paths, and parks) and `shortest` routing modes.
-- Geocodes place names via `geopy` Nominatim (`RateLimiter`) or parses `lat, lon` coordinates directly.
-- Builds closed-loop routes with optional target distance budgeting (`--target-km`) or greedy waypoint ordering.
-- Simplifies oversized tracks with Shapely's Ramer-Douglas-Peucker algorithm and exports GPX 1.1 files via `gpxpy`.
+- **`garmin-routes`**: builds closed-loop routes visiting explicit waypoints or presets.
+- **`garmin-loops`**: generates closed running loops of configurable target distances from any start address across three profiles (`nature`, `mixed`, `far`), with automatic caching and local Geofabrik OSM extract support.
+- Downloads walkable street and path networks via OSMnx (`network_type="walk"`) with tenacity retries and Overpass endpoint fallback, or cuts areas locally from `.osm.pbf` / `.osm` files via `osmium`.
+- Enriches edges with `green_share` (overlap with parks, forests, meadows, nature reserves via `geopandas` + `shapely`) and `unpaved` flags (`surface`, `tracktype`, `smoothness`, `sac_scale`).
+- Exports GPX 1.1 files via `gpxpy` and prints a `rich` summary table + `summary.csv`.
 
 ## Requirements
 
@@ -21,7 +21,66 @@ GPX route generator for Garmin devices (such as Garmin fenix 6 Pro) built on Ope
 uv sync
 ```
 
-## Usage
+## Usage: `garmin-loops` (Running Loop Generator)
+
+Generate 10–15 km closed running loops starting from any address (any country) or `"lat, lon"` coordinates:
+
+```bash
+uv run garmin-loops --start "Hotel Sacher, Vienna" --min-km 10 --max-km 15 --steps 3 --out-dir routes
+```
+
+Use a local OSM file or Geofabrik country extract to avoid public Overpass limits:
+
+```bash
+uv run garmin-loops --start "Horní náměstí, Olomouc" --source auto --out-dir routes
+uv run garmin-loops --start "49.5938, 17.2509" --source extract --osm-file ./region.osm.pbf
+```
+
+### `garmin-loops` Options
+
+- `--start`: Starting address or `"lat, lon"` (required; works globally).
+- `--min-km` / `--max-km`: Minimum and maximum loop length in km (default: `10` / `15`).
+- `--steps`: Number of evenly spaced target lengths between min and max (default: `3`).
+- `--profiles`: Comma-separated list of profiles from `nature,mixed,far` (default: `nature,mixed,far`).
+  - `nature`: strongly prefers parks, forests, meadows, nature reserves, trails (`path`/`track`/`footway`/`bridleway`), and unpaved surfaces; strongly avoids busy roads and roadside sidewalks.
+  - `mixed`: moderate preference for green areas/paths, mild avoidance of busy roads.
+  - `far`: ordinary quiet-road costs; binary-searches distance to maximize straight-line reach from the start.
+- `--variants`: Maximum alternatives per profile and target length (default: `2`, each sharing `< 60%` of edges).
+- `--tolerance`: Allowed relative length deviation from target (default: `0.07`, i.e. ±7%).
+- `--out-dir`: Output directory for GPX files and `summary.csv` (default: `routes`).
+- `--radius`: Map radius in meters around start (default: `0.6 * max_km * 1000`).
+- `--country`: Optional ISO 3166-1 alpha-2 country code filter for Nominatim geocoding.
+- `--source`: Map source strategy: `auto`, `overpass`, or `extract` (default: `auto` = cache -> local OSM extract -> Overpass).
+- `--osm-file`: Path to a local `.osm.pbf` or `.osm` extract file.
+- `--region`: Geofabrik region code (`cz`, `sk`, `pl`, `at`, `de`) or path (e.g. `europe/france`).
+- `--refresh-data`: Re-download the Geofabrik extract and rebuild the map cache.
+- `-v`, `--verbose`: Enable debug logging.
+
+### Output Metrics (`summary.csv` & GPX description)
+
+- `file`: GPX filename (e.g. `nature_12.5km_1.gpx`).
+- `profile`: Optimization profile (`nature`, `mixed`, `far`).
+- `length_km`: Total loop distance in kilometers.
+- `green_share_pct`: Percentage of loop distance passing through green polygons.
+- `unpaved_share_pct`: Percentage of loop distance on unpaved surfaces or `path`/`track` ways.
+- `max_distance_from_start_km`: Maximum straight-line distance from the start reached along the loop.
+- `overlap_pct`: Percentage of loop distance retracing already-visited streets.
+
+### Known Limitations
+
+- **No elevation data yet**: loops are planned using 2D horizontal distance, surface, highway type, and green-area overlap; elevation gain/grade is not yet factored into edge costs or GPX elevation profiles.
+
+### Map Data Source & Attribution
+
+- Map data: **© OpenStreetMap contributors** (ODbL).
+- Local extracts are downloaded once on demand from [Geofabrik](https://download.geofabrik.de/) into the user data directory (`platformdirs`). Approximate one-time download sizes for built-in country codes:
+  - `cz` (`europe/czech-republic`): ~680 MB
+  - `sk` (`europe/slovakia`): ~240 MB
+  - `pl` (`europe/poland`): ~1.9 GB
+  - `at` (`europe/austria`): ~730 MB
+  - `de` (`europe/germany`): ~4.4 GB
+
+## Usage: `garmin-routes` (Waypoint Routing)
 
 Generate a route from a built-in Olomouc preset:
 
@@ -35,50 +94,12 @@ Generate a route with custom start and waypoints (addresses or coordinates):
 uv run garmin-routes --start "Horní náměstí, Olomouc" -w "49.5925,17.2661" -w "Bezručovy sady, Olomouc" -o trasa.gpx
 ```
 
-Run via Python module entry point:
-
-```bash
-uv run python -m garmin_routes --help
-```
-
-### CLI Options
-
-- `--start`: Starting location name or `"lat, lon"` (default: `Horní náměstí, Olomouc`).
-- `-w`, `--waypoint`: Waypoint name or `"lat, lon"` (repeatable).
-- `--preset`: Built-in waypoint preset (`centrum` or `parky`).
-- `--target-km`: Target loop length in kilometers (selects a subset of waypoints that fits the budget).
-- `--mode`: Routing preference (`quiet` or `shortest`, default: `quiet`).
-- `--keep-order`: Keep the provided waypoint order instead of greedy reordering (cannot be combined with `--target-km`).
-- `--radius`: Overpass search radius in meters around the start point (default: `5000`).
-- `--cache`: Path to cache the downloaded GraphML map (default: `olomouc_osm.graphml`).
-- `--name`: Track name stored in the GPX metadata.
-- `-o`, `--out`: Output GPX file path (default: `trasa.gpx`).
-- `-v`, `--verbose`: Enable debug logging.
-
-### Configuration
+### Overpass Configuration
 
 Override the Overpass API endpoints (comma-separated) via the `GARMIN_ROUTES_OVERPASS_ENDPOINTS` environment variable. By default, endpoints are tried in this order:
 
 1. `https://overpass.private.coffee/api/interpreter`
 2. `https://overpass-api.de/api/interpreter`
-3. `https://maps.mail.ru/osm/tools/overpass/api/interpreter`
-
-## Project Structure
-
-```text
-src/garmin_routes/
-├── __init__.py      # Public package exports
-├── __main__.py      # `python -m garmin_routes` entry point
-├── cli.py           # Click CLI argument parsing and execution flow
-├── config.py        # RouteMode enum, presets, highway weights, endpoints
-├── exceptions.py    # Domain exceptions (RoutePlannerError, OverpassError, RoutingError)
-├── geocoding.py     # NominatimGeocoder (geopy + RateLimiter) and coordinate parsing
-├── geometry.py      # Great-circle distance (osmnx), path length, Shapely RDP simplification
-├── gpx.py           # GpxExporter for GPX 1.1 serialization via gpxpy
-├── models.py        # Coordinate, Waypoint, and Route dataclasses
-├── osm.py           # OverpassClient (osmnx + tenacity) and OsmGraphLoader (GraphML cache)
-└── routing.py       # RoutePlanner implementation (osmnx + NetworkX)
-```
 
 ## Development & Tests
 

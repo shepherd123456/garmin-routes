@@ -17,7 +17,13 @@ class GpxExporter:
     def __init__(self, creator: str = "garmin-routes") -> None:
         self._creator = creator
 
-    def write(self, path: Path | str, name: str, route: Route) -> Path:
+    def write(
+        self,
+        path: Path | str,
+        name: str,
+        route: Route,
+        description: str | None = None,
+    ) -> Path:
         """Write route waypoints and track points to a GPX file."""
         out_path = Path(path)
 
@@ -25,6 +31,8 @@ class GpxExporter:
         gpx.creator = self._creator
         gpx.name = name
         gpx.time = dt.datetime.now(dt.timezone.utc)
+        if description:
+            gpx.description = description
 
         for wp in route.waypoints:
             gpx.waypoints.append(
@@ -35,7 +43,7 @@ class GpxExporter:
                 )
             )
 
-        track = gpxpy.gpx.GPXTrack(name=name)
+        track = gpxpy.gpx.GPXTrack(name=name, description=description)
         gpx.tracks.append(track)
         segment = gpxpy.gpx.GPXTrackSegment()
         track.segments.append(segment)
