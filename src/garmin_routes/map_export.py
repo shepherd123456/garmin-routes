@@ -17,6 +17,20 @@ _PROFILE_COLORS: dict[LoopProfile, str] = {
     LoopProfile.FAR: "#c62828",
 }
 
+_REFERRER_META_TAG = '<meta name="referrer" content="strict-origin-when-cross-origin">'
+
+_OPENTOPOMAP_ATTRIBUTION = (
+    'Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> '
+    'contributors, <a href="http://viewfinderpanoramas.org">SRTM</a> | '
+    'Map style: &copy; <a href="https://opentopomap.org">OpenTopoMap</a> '
+    '(<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC-BY-SA</a>)'
+)
+
+_ESRI_IMAGERY_ATTRIBUTION = (
+    "Tiles &copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, "
+    "Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community"
+)
+
 
 def _popup_html(res: LoopResult) -> str:
     file_escaped = html.escape(res.file_name)
@@ -46,8 +60,37 @@ def write_loops_map(
     fmap = folium.Map(
         location=[start.lat, start.lon],
         zoom_start=13,
-        tiles="OpenStreetMap",
+        tiles=None,
     )
+    fmap.get_root().header.add_child(folium.Element(_REFERRER_META_TAG))
+
+    folium.TileLayer(
+        "OpenStreetMap",
+        name="OpenStreetMap",
+        overlay=False,
+        show=True,
+    ).add_to(fmap)
+    folium.TileLayer(
+        tiles="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+        attr=_OPENTOPOMAP_ATTRIBUTION,
+        name="OpenTopoMap",
+        max_zoom=17,
+        overlay=False,
+        show=False,
+    ).add_to(fmap)
+    folium.TileLayer(
+        "CartoDB positron",
+        name="CartoDB Positron",
+        overlay=False,
+        show=False,
+    ).add_to(fmap)
+    folium.TileLayer(
+        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        attr=_ESRI_IMAGERY_ATTRIBUTION,
+        name="Esri World Imagery",
+        overlay=False,
+        show=False,
+    ).add_to(fmap)
 
     folium.Marker(
         location=[start.lat, start.lon],

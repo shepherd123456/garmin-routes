@@ -6,10 +6,11 @@ GPX route generator for Garmin devices (such as Garmin fenix 6 Pro) built on Ope
 
 - **`garmin-routes`**: builds closed-loop routes visiting explicit waypoints or presets.
 - **`garmin-loops`**: generates closed running loops of configurable target distances from any start address across three profiles (`nature`, `mixed`, `far`), with automatic caching, one-time country tiling, and an interactive Folium map.
+- **`garmin-loops-show`**: serves the generated map directory over `http://127.0.0.1` on a free port and opens it in your default browser.
 - Downloads walkable street and path networks via OSMnx (`network_type="walk"`) with tenacity retries and Overpass endpoint fallback, or indexes local `.osm.pbf` / `.osm` extracts once into `0.25°` Parquet/GeoParquet tiles via `osmium.FileProcessor`.
 - Enriches edges with `green_share` (overlap with parks, forests, meadows, nature reserves via `geopandas` + `shapely`) and `unpaved` flags (`surface`, `tracktype`, `smoothness`, `sac_scale`).
 - Routes using `scipy.sparse.csgraph.dijkstra` on precomputed CSR matrices and a projected `scipy.spatial.cKDTree` nearest-node index.
-- Exports GPX 1.1 files via `gpxpy`, prints a `rich` summary table, writes `summary.csv`, and opens an interactive `index.html` Folium map in your browser.
+- Exports GPX 1.1 files via `gpxpy`, prints a `rich` summary table, and writes `summary.csv` and `index.html`.
 
 ## Requirements
 
@@ -37,6 +38,21 @@ uv run garmin-loops --start "Horní náměstí, Olomouc" --source auto --out-dir
 uv run garmin-loops --start "49.5938, 17.2509" --source extract --osm-file ./region.osm.pbf
 ```
 
+### Viewing the Interactive Map (`garmin-loops-show`)
+
+`garmin-loops` writes `routes/index.html` without opening a browser automatically. To view the map, run:
+
+```bash
+uv run garmin-loops-show
+# or for a custom output directory:
+uv run garmin-loops-show --dir routes_brno
+```
+
+This starts a local HTTP server on `http://127.0.0.1:<free-port>` in a background thread, opens `index.html` in your default browser, prints the URL, and stops cleanly with `Ctrl+C`.
+
+**Why serve over HTTP instead of opening `file://` directly?**
+Pages opened via `file://` send no HTTP `Referer` header, so `tile.openstreetmap.org` blocks tile requests with `403 Access blocked`. Serving over `http://127.0.0.1` together with `<meta name="referrer" content="strict-origin-when-cross-origin">` ensures browsers send a valid `Referer`. The map also includes alternative base layers in the layer control (`OpenTopoMap`, `CartoDB Positron`, and `Esri World Imagery`) alongside the default `OpenStreetMap` layer.
+
 ### `garmin-loops` Options
 
 - `--start`: Starting address or `"lat, lon"` (required; works globally).
@@ -50,7 +66,6 @@ uv run garmin-loops --start "49.5938, 17.2509" --source extract --osm-file ./reg
 - `--tolerance`: Allowed relative length deviation from target (default: `0.07`, i.e. ±7%).
 - `--min-reach-ratio`: Reject `nature`/`mixed` loops whose max distance from the start is below this fraction of loop length (default: `0.12`).
 - `--out-dir`: Output directory for GPX files, `summary.csv`, and `index.html` (default: `routes`).
-- `--no-open`: Do not automatically open `index.html` in the default web browser.
 - `--radius`: Map radius in meters around start (default: `0.6 * max_km * 1000`).
 - `--country`: Optional ISO 3166-1 alpha-2 country code filter for Nominatim geocoding.
 - `--source`: Map source strategy: `auto`, `overpass`, or `extract` (default: `auto` = cache -> local OSM tile cache -> Overpass).
@@ -61,7 +76,7 @@ uv run garmin-loops --start "49.5938, 17.2509" --source extract --osm-file ./reg
 
 ### Output Files & Metrics (`routes/index.html`, `summary.csv`, GPX)
 
-- `index.html`: Interactive Folium map with color-coded `nature`, `mixed`, and `far` layers, a layer control, a start marker, and popups displaying length, green %, unpaved %, max distance, and overlap. Opens automatically unless `--no-open` is passed.
+- `index.html`: Interactive Folium map with color-coded `nature`, `mixed`, and `far` layers, base-map selector (`OpenStreetMap`, `OpenTopoMap`, `CartoDB Positron`, `Esri World Imagery`), a start marker, and popups displaying length, green %, unpaved %, max distance, and overlap.
 - `summary.csv` & GPX descriptions:
   - `file`: GPX filename (e.g. `nature_12.5km_1.gpx`).
   - `profile`: Optimization profile (`nature`, `mixed`, `far`).
@@ -114,10 +129,3 @@ Run the offline test suite:
 ```bash
 uv run pytest
 ```
-
-## New Dependencies Added
-
-- `folium` (interactive Leaflet/OpenStreetMap HTML map generation)
-- `pyarrow` (Parquet/GeoParquet tile cache storage with ZSTD compression and Windows Python 3.12 wheels)
-- `scipy` (`scipy.sparse.csr_matrix`, `scipy.sparse.csgraph.dijkstra`, and `scipy.spatial.cKDTree`)
-- `numpy` (array backing for CSR matrices and projected spatial coordinates)

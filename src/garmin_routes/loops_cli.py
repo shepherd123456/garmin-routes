@@ -4,7 +4,6 @@ from __future__ import annotations
 import csv
 import logging
 import sys
-import webbrowser
 from pathlib import Path
 
 import click
@@ -131,7 +130,6 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
 @click.option("--osm-file", type=click.Path(dir_okay=False, path_type=Path), default=None)
 @click.option("--region", default=None, help="Geofabrik region code or path (e.g. 'cz' or 'europe/france').")
 @click.option("--refresh-data", is_flag=True, help="Re-download Geofabrik extract and rebuild map/tile cache.")
-@click.option("--no-open", is_flag=True, help="Do not automatically open the HTML map in a web browser.")
 @click.option("-v", "--verbose", is_flag=True)
 def main(
     start: str,
@@ -149,7 +147,6 @@ def main(
     osm_file: Path | None,
     region: str | None,
     refresh_data: bool,
-    no_open: bool,
     verbose: bool,
 ) -> None:
     """Run the garmin-loops CLI application."""
@@ -231,6 +228,10 @@ def main(
     map_path = write_loops_map(output_dir / "index.html", resolved.coord, results)
     _print_summary_table(console, results)
     click.echo(f"Saved {len(results)} GPX file(s), {csv_path}, and {map_path}")
-
-    if not no_open:
-        webbrowser.open(map_path.resolve().as_uri())
+    view_cmd = (
+        "garmin-loops-show"
+        if out_dir == "routes"
+        else f"garmin-loops-show --dir {out_dir}"
+    )
+    click.echo(f"Map: {map_path}")
+    click.echo(f"View in browser: uv run {view_cmd}")

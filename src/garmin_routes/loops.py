@@ -1,6 +1,7 @@
 """Closed running loop generator across nature, mixed, and far profiles."""
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 from collections import Counter
@@ -13,6 +14,7 @@ import numpy as np
 import scipy.sparse
 import scipy.sparse.csgraph
 import scipy.spatial
+from sklearn.cluster import DBSCAN, KMeans
 
 from garmin_routes.config import LoopProfile, compute_edge_cost
 from garmin_routes.exceptions import RoutingError
@@ -25,6 +27,7 @@ _EARTH_RADIUS_M = 6_371_000.0
 _BEARINGS_DEG: tuple[int, ...] = tuple(range(0, 360, 30))
 _REUSE_PENALTY = 5.0
 _MAX_SHARED_EDGE_RATIO = 0.60
+_GREEN_SCORE_RADIUS_M = 400.0
 
 
 @dataclass(slots=True)
@@ -55,6 +58,7 @@ class LoopCandidate:
     overlap_pct: float
     score: float
     unique_edges: frozenset[tuple[int, int]]
+    hotspots_used: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +75,7 @@ class LoopResult:
     unpaved_share_pct: float
     max_distance_from_start_km: float
     overlap_pct: float
+    hotspots_used: int = 0
 
 
 def _destination_point(origin: Coordinate, bearing_deg: float, distance_m: float) -> Coordinate:
@@ -124,7 +129,9 @@ class LoopPlanner:
         mean_lat = float(np.mean(lats))
         self._ky = 110_540.0
         self._kx = 111_320.0 * max(0.01, math.cos(math.radians(mean_lat)))
-        self._kdtree = scipy.spatial.cKDTree(np.column_stack((lons * self._kx, lats * self._ky)))
+        self._node_xy = np.column_stack((lons * self._kx, lats * self._ky))
+        self._kdtree = scipy.spatial.cKDTree(self._node_xy)
+        self._node_green_score = self._compute_node_green_scores(_GREEN_SCORE_RADIUS_M)
 
     @staticmethod
     def _largest_connected_component(graph: nx.MultiDiGraph | nx.Graph) -> nx.MultiDiGraph | nx.Graph:
@@ -136,6 +143,74 @@ class LoopPlanner:
             raise RoutingError("Graph has no connected components.")
         largest = max(components, key=len)
         return graph.subgraph(largest).copy()
+
+    def _compute_node_green_scores(self, radius_m: float = _GREEN_SCORE_RADIUS_M) -> np.ndarray:
+        """Compute once per graph the total green length (m) of edges within radius_m of each node."""
+        n = len(self._node_ids)
+        if self._graph.number_of_edges() == 0:
+            return np.zeros(n, dtype=np.float64)
+
+        best_green_edges: dict[tuple[int, int], tuple[float, float, float]] = {}
+        if self._graph.is_multigraph():
+            edge_iter = ((u, v, data) for u, v, _, data in self._graph.edges(keys=True, data=True))
+        else:
+            edge_iter = ((u, v, data) for u, v, data in self._graph.edges(data=True))
+
+        for u, v, data in edge_iter:
+            u_idx = self._node_to_idx[u]
+            v_idx = self._node_to_idx[v]
+            if u_idx == v_idx:
+                continue
+            green_share = max(0.0, min(1.0, float(data.get("green_share", 0.0))))
+            if green_share <= 0.0:
+                continue
+            raw_len = data.get("length")
+            length_m = (
+                float(raw_len)
+                if raw_len is not None
+                else haversine(self._node_coords[u_idx], self._node_coords[v_idx])
+            )
+            green_len = length_m * green_share
+            if green_len <= 0.0:
+                continue
+
+            canon = _canonical_edge(u_idx, v_idx)
+            prev = best_green_edges.get(canon)
+            if prev is not None and green_len <= prev[0]:
+                continue
+
+            geom = data.get("geometry")
+            if geom is not None and hasattr(geom, "interpolate"):
+                mid = geom.interpolate(0.5, normalized=True)
+                mx = float(mid.x) * self._kx
+                my = float(mid.y) * self._ky
+            else:
+                mx = 0.5 * (self._node_xy[u_idx, 0] + self._node_xy[v_idx, 0])
+                my = 0.5 * (self._node_xy[u_idx, 1] + self._node_xy[v_idx, 1])
+            best_green_edges[canon] = (green_len, mx, my)
+
+        if not best_green_edges:
+            return np.zeros(n, dtype=np.float64)
+
+        m = len(best_green_edges)
+        edge_green_len = np.fromiter((val[0] for val in best_green_edges.values()), dtype=np.float64, count=m)
+        edge_mid_xy = np.empty((m, 2), dtype=np.float64)
+        edge_mid_xy[:, 0] = np.fromiter((val[1] for val in best_green_edges.values()), dtype=np.float64, count=m)
+        edge_mid_xy[:, 1] = np.fromiter((val[2] for val in best_green_edges.values()), dtype=np.float64, count=m)
+
+        groups = self._kdtree.query_ball_point(edge_mid_xy, r=radius_m)
+        counts = np.fromiter((len(g) for g in groups), dtype=np.int64, count=m)
+        total_pairs = int(counts.sum())
+        if total_pairs == 0:
+            return np.zeros(n, dtype=np.float64)
+
+        flat_nodes = np.fromiter(
+            (idx for group in groups for idx in group),
+            dtype=np.int64,
+            count=total_pairs,
+        )
+        flat_weights = np.repeat(edge_green_len, counts)
+        return np.bincount(flat_nodes, weights=flat_weights, minlength=n)
 
     def _nearest_node_idx(self, coord: Coordinate) -> int:
         _, idx = self._kdtree.query([coord.lon * self._kx, coord.lat * self._ky])
@@ -253,6 +328,7 @@ class LoopPlanner:
         start_predecessors: np.ndarray,
         profile: LoopProfile,
         target_km: float,
+        hotspots_used: int = 0,
         max_points: int = 3500,
     ) -> LoopCandidate | None:
         n = len(self._node_ids)
@@ -360,7 +436,7 @@ class LoopPlanner:
         simplified_track[-1] = start_coord
 
         if profile == LoopProfile.NATURE:
-            score = 0.65 * green_frac + 0.35 * unpaved_frac - 0.50 * overlap_frac
+            score = green_frac + 0.50 * unpaved_frac - 0.50 * overlap_frac
         elif profile == LoopProfile.MIXED:
             score = 0.55 * green_frac + 0.25 * unpaved_frac - 0.45 * overlap_frac
         else:
@@ -383,7 +459,296 @@ class LoopPlanner:
             overlap_pct=overlap_frac * 100.0,
             score=score,
             unique_edges=frozenset(traversed_edges),
+            hotspots_used=hotspots_used,
         )
+
+    def _find_green_hotspots(
+        self,
+        start_idx: int,
+        target_km: float,
+        max_hotspots: int = 8,
+    ) -> list[int]:
+        """Identify and rank spatial green-hotspot nodes at 0.15..0.45 * target_km from start."""
+        target_m = target_km * 1000.0
+        min_dist = 0.15 * target_m
+        max_dist = 0.45 * target_m
+
+        dists = np.linalg.norm(self._node_xy - self._node_xy[start_idx], axis=1)
+        band_indices = np.flatnonzero((dists >= min_dist) & (dists <= max_dist))
+        if len(band_indices) == 0:
+            return []
+
+        band_scores = self._node_green_score[band_indices]
+        if float(np.max(band_scores)) <= 0.0:
+            return []
+
+        threshold = float(np.percentile(band_scores, 95.0))
+        top_indices = band_indices[(band_scores >= threshold) & (band_scores > 0.0)]
+        if len(top_indices) == 0:
+            return []
+
+        cluster_groups: list[np.ndarray] = []
+        if len(top_indices) == 1:
+            cluster_groups = [top_indices]
+        else:
+            coords_xy = self._node_xy[top_indices]
+            labels = DBSCAN(eps=350.0, min_samples=2).fit_predict(coords_xy)
+            cluster_groups = [
+                top_indices[labels == lbl]
+                for lbl in sorted(set(int(x) for x in labels))
+                if lbl >= 0
+            ]
+
+            if not cluster_groups:
+                n_clusters = min(5, len(top_indices))
+                k_labels = KMeans(n_clusters=n_clusters, n_init="auto", random_state=42).fit_predict(coords_xy)
+                cluster_groups = [
+                    top_indices[k_labels == lbl]
+                    for lbl in range(n_clusters)
+                    if np.any(k_labels == lbl)
+                ]
+            elif len(cluster_groups) == 1 and len(top_indices) >= 6:
+                spread = float(np.max(np.ptp(coords_xy, axis=0)))
+                if spread > 450.0:
+                    n_sub = min(4, len(top_indices) // 2)
+                    k_labels = KMeans(n_clusters=n_sub, n_init="auto", random_state=42).fit_predict(coords_xy)
+                    sub_groups = [
+                        top_indices[k_labels == lbl]
+                        for lbl in range(n_sub)
+                        if np.any(k_labels == lbl)
+                    ]
+                    cluster_groups.extend(sub_groups)
+
+        ranked_by_node: dict[int, float] = {}
+        for grp in cluster_groups:
+            weights = self._node_green_score[grp]
+            total_green = float(np.sum(weights))
+            if total_green <= 0.0:
+                continue
+            centroid = np.average(self._node_xy[grp], axis=0, weights=weights)
+            _, snapped_idx = self._kdtree.query(centroid)
+            snapped = int(snapped_idx)
+            if snapped == start_idx:
+                continue
+            prev_score = ranked_by_node.get(snapped, 0.0)
+            if total_green > prev_score:
+                ranked_by_node[snapped] = total_green
+
+        sorted_nodes = [
+            node_idx
+            for node_idx, _ in sorted(ranked_by_node.items(), key=lambda kv: kv[1], reverse=True)
+        ]
+
+        selected: list[int] = []
+        for node_idx in sorted_nodes:
+            if all(
+                float(np.linalg.norm(self._node_xy[node_idx] - self._node_xy[prev])) >= 150.0
+                for prev in selected
+            ):
+                selected.append(node_idx)
+                if len(selected) >= max_hotspots:
+                    break
+
+        if not selected and sorted_nodes:
+            selected = sorted_nodes[:max_hotspots]
+        return selected
+
+    def _bearing_from_start(self, start_idx: int, node_idx: int) -> float:
+        dx = float(self._node_xy[node_idx, 0] - self._node_xy[start_idx, 0])
+        dy = float(self._node_xy[node_idx, 1] - self._node_xy[start_idx, 1])
+        return math.atan2(dy, dx)
+
+    def _order_via_by_bearing(self, start_idx: int, via_nodes: Sequence[int]) -> list[int]:
+        ordered = sorted(via_nodes, key=lambda idx: self._bearing_from_start(start_idx, idx))
+        if len(ordered) == 2:
+            a0 = self._bearing_from_start(start_idx, ordered[0])
+            a1 = self._bearing_from_start(start_idx, ordered[1])
+            if (a1 - a0) % (2.0 * math.pi) > math.pi:
+                ordered.reverse()
+        return ordered
+
+    def _detour_candidates_for_short_loop(
+        self,
+        cand: LoopCandidate,
+        via_indices: Sequence[int],
+        start_idx: int,
+        hotspots_used: int,
+        profile_graph: _ProfileGraph,
+        start_predecessors: np.ndarray,
+        profile: LoopProfile,
+        target_km: float,
+        seen_via: set[tuple[int, ...]],
+    ) -> list[tuple[list[int], LoopCandidate]]:
+        """Insert a high-green detour node near the path to lengthen a short loop."""
+        target_m = target_km * 1000.0
+        pts = cand.route.track
+        if len(pts) < 2:
+            return []
+
+        step = max(1, len(pts) // 50)
+        sampled = pts[::step]
+        track_xy = np.array(
+            [[pt.lon * self._kx, pt.lat * self._ky] for pt in sampled],
+            dtype=np.float64,
+        )
+        min_dists = scipy.spatial.distance.cdist(self._node_xy, track_xy).min(axis=1)
+
+        excluded = set(via_indices) | {start_idx}
+        max_offset = max(600.0, 0.25 * target_m)
+        mask = (min_dists >= 150.0) & (min_dists <= max_offset) & (self._node_green_score > 0.0)
+        for idx in excluded:
+            mask[idx] = False
+
+        cand_nodes = np.flatnonzero(mask)
+        if len(cand_nodes) == 0:
+            return []
+
+        top_order = np.argsort(self._node_green_score[cand_nodes])[::-1][:2]
+        detour_nodes = [int(cand_nodes[i]) for i in top_order]
+
+        extended: list[tuple[list[int], LoopCandidate]] = []
+        seq_nodes = [start_idx, *via_indices, start_idx]
+
+        for d_idx in detour_nodes:
+            d_xy = self._node_xy[d_idx]
+            best_insert_pos = len(via_indices)
+            best_leg_dist = float("inf")
+            for pos, (u_idx, v_idx) in enumerate(zip(seq_nodes, seq_nodes[1:])):
+                mid_xy = 0.5 * (self._node_xy[u_idx] + self._node_xy[v_idx])
+                dist = float(np.linalg.norm(d_xy - mid_xy))
+                if dist < best_leg_dist:
+                    best_leg_dist = dist
+                    best_insert_pos = pos
+
+            new_via = list(via_indices)
+            new_via.insert(best_insert_pos, d_idx)
+            key = tuple(new_via)
+            if key in seen_via:
+                continue
+            seen_via.add(key)
+
+            detour_cand = self._evaluate_leg_sequence(
+                profile_graph,
+                new_via,
+                start_idx,
+                start_predecessors,
+                profile,
+                target_km,
+                hotspots_used=hotspots_used,
+            )
+            if detour_cand is not None:
+                extended.append((new_via, detour_cand))
+
+        return extended
+
+    def _generate_hotspot_candidates(
+        self,
+        profile_graph: _ProfileGraph,
+        start_idx: int,
+        start_predecessors: np.ndarray,
+        profile: LoopProfile,
+        target_km: float,
+        tolerance: float,
+    ) -> list[LoopCandidate]:
+        """Generate loop candidates visiting ranked green hotspots at 0.15..0.45 * target_km."""
+        hotspots = self._find_green_hotspots(start_idx, target_km, max_hotspots=8)
+        if not hotspots:
+            return []
+
+        target_m = target_km * 1000.0
+        min_m = target_m * (1.0 - tolerance)
+        max_m = target_m * (1.0 + tolerance)
+
+        seen_via: set[tuple[int, ...]] = set()
+        in_tolerance: list[LoopCandidate] = []
+        short_candidates: list[tuple[list[int], int, LoopCandidate]] = []
+        long_candidates: list[tuple[list[int], int]] = []
+
+        def evaluate(via: Sequence[int], hotspots_used: int) -> LoopCandidate | None:
+            key = tuple(via)
+            if key in seen_via:
+                return None
+            seen_via.add(key)
+            cand = self._evaluate_leg_sequence(
+                profile_graph,
+                via,
+                start_idx,
+                start_predecessors,
+                profile,
+                target_km,
+                hotspots_used=hotspots_used,
+            )
+            if cand is None:
+                return None
+            actual_m = cand.route.length_m
+            if min_m <= actual_m <= max_m:
+                in_tolerance.append(cand)
+            elif actual_m < min_m:
+                short_candidates.append((list(via), hotspots_used, cand))
+            else:
+                long_candidates.append((list(via), hotspots_used))
+            return cand
+
+        for h in hotspots:
+            evaluate([h], hotspots_used=1)
+
+        pair_pool = hotspots[:6]
+        for h_a, h_b in itertools.combinations(pair_pool, 2):
+            ordered = self._order_via_by_bearing(start_idx, (h_a, h_b))
+            evaluate(ordered, hotspots_used=2)
+
+        if len(in_tolerance) < 4 and len(hotspots) >= 3:
+            for h_a, h_b, h_c in itertools.islice(itertools.combinations(hotspots[:5], 3), 6):
+                ordered = self._order_via_by_bearing(start_idx, (h_a, h_b, h_c))
+                evaluate(ordered, hotspots_used=3)
+
+        # If a multi-hotspot loop is too long, drop one hotspot at a time
+        for via, used_count in long_candidates:
+            if len(via) >= 2:
+                for drop_idx in range(len(via)):
+                    reduced = via[:drop_idx] + via[drop_idx + 1 :]
+                    evaluate(reduced, hotspots_used=max(1, used_count - 1))
+
+        # If a loop is too short, add another hotspot or a green detour near the path
+        for via, used_count, cand in short_candidates:
+            if len(via) < 3:
+                for extra_h in hotspots[:5]:
+                    if extra_h in via:
+                        continue
+                    extended_via = self._order_via_by_bearing(start_idx, (*via, extra_h))
+                    evaluate(extended_via, hotspots_used=used_count + 1)
+                    break
+
+            for det_via, det_cand in self._detour_candidates_for_short_loop(
+                cand,
+                via,
+                start_idx,
+                used_count,
+                profile_graph,
+                start_predecessors,
+                profile,
+                target_km,
+                seen_via,
+            ):
+                actual_m = det_cand.route.length_m
+                if min_m <= actual_m <= max_m:
+                    in_tolerance.append(det_cand)
+                elif actual_m < min_m and len(det_via) < 4:
+                    for _, det2_cand in self._detour_candidates_for_short_loop(
+                        det_cand,
+                        det_via,
+                        start_idx,
+                        used_count,
+                        profile_graph,
+                        start_predecessors,
+                        profile,
+                        target_km,
+                        seen_via,
+                    ):
+                        if min_m <= det2_cand.route.length_m <= max_m:
+                            in_tolerance.append(det2_cand)
+
+        return in_tolerance
 
     def _generate_ring_candidates(
         self,
@@ -416,6 +781,7 @@ class LoopPlanner:
                     start_predecessors,
                     profile,
                     target_km,
+                    hotspots_used=0,
                 )
                 if cand is None:
                     radius_m *= 0.85
@@ -466,6 +832,7 @@ class LoopPlanner:
                     start_predecessors,
                     LoopProfile.FAR,
                     target_km,
+                    hotspots_used=0,
                 )
                 if cand is None:
                     hi = mid
@@ -569,11 +936,35 @@ class LoopPlanner:
                     cands = self._generate_far_candidates(
                         pg, start_idx, start_coord, start_preds, target_km, tolerance
                     )
+                elif profile == LoopProfile.NATURE:
+                    hotspot_cands = self._generate_hotspot_candidates(
+                        pg, start_idx, start_preds, profile, target_km, tolerance
+                    )
+                    cands, rejected = self._filter_by_reach_ratio(hotspot_cands, min_reach_ratio)
+                    if not cands:
+                        ring_cands = self._generate_ring_candidates(
+                            pg, start_idx, start_coord, start_preds, profile, target_km, tolerance
+                        )
+                        cands, ring_rejected = self._filter_by_reach_ratio(ring_cands, min_reach_ratio)
+                        rejected += ring_rejected
+                    total_rejected_reach += rejected
+                    logger.info(
+                        "Profile %s (%.1f km): rejected %d candidate(s) with reach ratio < %.2f",
+                        profile.value,
+                        target_km,
+                        rejected,
+                        min_reach_ratio,
+                    )
                 else:
-                    cands = self._generate_ring_candidates(
+                    hotspot_cands = self._generate_hotspot_candidates(
+                        pg, start_idx, start_preds, profile, target_km, tolerance
+                    )
+                    ring_cands = self._generate_ring_candidates(
                         pg, start_idx, start_coord, start_preds, profile, target_km, tolerance
                     )
-                    cands, rejected = self._filter_by_reach_ratio(cands, min_reach_ratio)
+                    cands, rejected = self._filter_by_reach_ratio(
+                        hotspot_cands + ring_cands, min_reach_ratio
+                    )
                     total_rejected_reach += rejected
                     logger.info(
                         "Profile %s (%.1f km): rejected %d candidate(s) with reach ratio < %.2f",
@@ -607,6 +998,7 @@ class LoopPlanner:
                             unpaved_share_pct=cand.unpaved_share_pct,
                             max_distance_from_start_km=cand.max_distance_from_start_km,
                             overlap_pct=cand.overlap_pct,
+                            hotspots_used=cand.hotspots_used,
                         )
                     )
 

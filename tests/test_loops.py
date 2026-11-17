@@ -1,4 +1,4 @@
-"""Offline unit tests for running loop generation, tile caching, map export, and routing speed."""
+"""Offline unit tests for running loop generation, tile caching, map export, and local server."""
 from __future__ import annotations
 
 import csv
@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -26,8 +27,9 @@ from garmin_routes.gpx import GPX_NS
 from garmin_routes.loops import LoopCandidate, LoopPlanner
 from garmin_routes.loops_cli import main as loops_main
 from garmin_routes.map_export import write_loops_map
-from garmin_routes.models import Coordinate, Route, Waypoint
+from garmin_routes.models import Coordinate, Route
 from garmin_routes.osm import OverpassClient, enrich_graph_attributes, make_cache_key
+from garmin_routes.show_cli import LocalMapServer, main as show_main
 
 
 def _synthetic_loop_grid(
@@ -239,13 +241,10 @@ class LoopsAndExtractTests(unittest.TestCase):
         self.assertIn("first.example", str(ctx.exception))
         self.assertIn("second.example", str(ctx.exception))
 
-    def test_loops_cli_writes_gpx_csv_and_folium_map_with_no_open(self) -> None:
+    def test_loops_cli_writes_gpx_csv_and_map_without_opening_browser(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             out_dir = Path(tmpdir) / "routes"
-            with (
-                patch("garmin_routes.loops_cli.LoopMapLoader") as mock_loader_cls,
-                patch("garmin_routes.loops_cli.webbrowser.open") as mock_open,
-            ):
+            with patch("garmin_routes.loops_cli.LoopMapLoader") as mock_loader_cls:
                 mock_loader_cls.return_value.load.return_value = (self.graph, self.green_gdf)
                 runner = CliRunner()
                 result = runner.invoke(
@@ -263,13 +262,20 @@ class LoopsAndExtractTests(unittest.TestCase):
                         "nature,far",
                         "--variants",
                         "1",
-                        "--no-open",
                         "--out-dir",
                         str(out_dir),
                     ],
                 )
             self.assertEqual(result.exit_code, 0, msg=result.output)
-            mock_open.assert_not_called()
+            self.assertIn("index.html", result.output)
+            self.assertIn("garmin-loops-show", result.output)
+
+            # --no-open option was removed
+            no_open_result = runner.invoke(
+                loops_main,
+                ["--start", f"{self.start.lat},{self.start.lon}", "--no-open"],
+            )
+            self.assertNotEqual(no_open_result.exit_code, 0)
 
             summary_csv = out_dir / "summary.csv"
             self.assertTrue(summary_csv.exists())
@@ -293,41 +299,7 @@ class LoopsAndExtractTests(unittest.TestCase):
             self.assertIn("Unpaved:", html_text)
             self.assertIn("Overlap:", html_text)
 
-    def test_loops_cli_opens_browser_by_default(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            out_dir = Path(tmpdir) / "routes"
-            with (
-                patch("garmin_routes.loops_cli.LoopMapLoader") as mock_loader_cls,
-                patch("garmin_routes.loops_cli.webbrowser.open") as mock_open,
-            ):
-                mock_loader_cls.return_value.load.return_value = (self.graph, self.green_gdf)
-                runner = CliRunner()
-                result = runner.invoke(
-                    loops_main,
-                    [
-                        "--start",
-                        f"{self.start.lat},{self.start.lon}",
-                        "--min-km",
-                        "2.4",
-                        "--max-km",
-                        "2.4",
-                        "--steps",
-                        "1",
-                        "--profiles",
-                        "nature",
-                        "--variants",
-                        "1",
-                        "--out-dir",
-                        str(out_dir),
-                    ],
-                )
-            self.assertEqual(result.exit_code, 0, msg=result.output)
-            mock_open.assert_called_once()
-            opened_url = mock_open.call_args.args[0]
-            self.assertTrue(opened_url.startswith("file://"))
-            self.assertTrue(opened_url.endswith("index.html"))
-
-    def test_write_loops_map_standalone(self) -> None:
+    def test_write_loops_map_base_layers_and_referrer_meta(self) -> None:
         planner = LoopPlanner(self.graph)
         results = planner.build_loops(
             start=self.start,
@@ -341,7 +313,34 @@ class LoopsAndExtractTests(unittest.TestCase):
             self.assertTrue(out_html.exists())
             content = out_html.read_text(encoding="utf-8")
             self.assertIn("leaflet", content.lower())
-            self.assertIn("nature", content)
+            self.assertIn('<meta name="referrer" content="strict-origin-when-cross-origin">', content)
+            self.assertIn("OpenStreetMap", content)
+            self.assertIn("OpenTopoMap", content)
+            self.assertIn("CartoDB Positron", content)
+            self.assertIn("Esri World Imagery", content)
+
+    def test_local_map_server_serves_index_and_stops(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir)
+            expected_html = "<!doctype html><html><body>loop map</body></html>"
+            (out_dir / "index.html").write_text(expected_html, encoding="utf-8")
+
+            with LocalMapServer(out_dir) as server:
+                self.assertTrue(server.url.startswith("http://127.0.0.1:"))
+                self.assertTrue(server.url.endswith("/index.html"))
+                with urllib.request.urlopen(server.url, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    body = resp.read().decode("utf-8")
+                self.assertEqual(body, expected_html)
+
+            self.assertFalse(server.is_alive())
+
+    def test_show_cli_missing_index_exits_nonzero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = CliRunner()
+            res = runner.invoke(show_main, ["--dir", tmpdir])
+            self.assertNotEqual(res.exit_code, 0)
+            self.assertIn("index.html", res.output)
 
     def test_extract_reader_and_tile_store_build_once_and_refresh(self) -> None:
         # Crosses a 0.25-degree latitude boundary (49.75) to test cross-tile deduplication

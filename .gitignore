@@ -7,3 +7,4 @@ olomouc_osm.json
 routes/
 *.graphml
 .env
+generate.log
