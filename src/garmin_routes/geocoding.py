@@ -89,6 +89,59 @@ class NominatimGeocoder:
             logger.warning("Failed to geocode '%s': %s", query, exc)
             return None
 
+    def search(self, query: str, limit: int = 5) -> list[GeocodingResult]:
+        """Resolve a coordinate string or place query into up to `limit` results."""
+        cleaned = query.strip()
+        if not cleaned or limit <= 0:
+            return []
+
+        match = _COORD_RE.match(cleaned)
+        if match:
+            coord = Coordinate(lat=float(match.group(1)), lon=float(match.group(2)))
+            return [
+                GeocodingResult(
+                    coord=coord,
+                    display_name=f"{coord.lat:.5f}, {coord.lon:.5f}",
+                    country_code=self._country_codes,
+                )
+            ]
+
+        try:
+            kwargs: dict[str, object] = {
+                "addressdetails": True,
+                "exactly_one": False,
+                "limit": limit,
+            }
+            if self._country_codes:
+                kwargs["country_codes"] = self._country_codes
+            locations = self._geocode(cleaned, **kwargs)
+            if not locations:
+                return []
+            if not isinstance(locations, list):
+                locations = [locations]
+
+            results: list[GeocodingResult] = []
+            for location in locations[:limit]:
+                raw = getattr(location, "raw", None) or {}
+                address = raw.get("address") or {}
+                cc = address.get("country_code")
+                country_code = str(cc).strip().lower() if cc else None
+                display_name = getattr(location, "address", None) or cleaned
+                results.append(
+                    GeocodingResult(
+                        coord=Coordinate(
+                            lat=float(location.latitude),
+                            lon=float(location.longitude),
+                        ),
+                        display_name=str(display_name),
+                        country_code=country_code,
+                    )
+                )
+            return results
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to search geocode '%s': %s", query, exc)
+            return []
+
     def geocode(self, query: str) -> Coordinate | None:
         """Resolve a coordinate string or place query into a Coordinate."""
         result = self.geocode_with_details(query)

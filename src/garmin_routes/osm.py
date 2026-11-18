@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -152,17 +152,38 @@ class OverpassClient:
             "All Overpass endpoints failed:\n" + "\n".join(host_errors)
         ) from last_exc
 
-    def fetch_walkable_graph(self, center: Coordinate, radius_m: int) -> nx.MultiDiGraph:
+    def fetch_walkable_graph(
+        self,
+        center: Coordinate,
+        radius_m: int,
+        progress_cb: Callable[[str, float, str], None] | None = None,
+    ) -> nx.MultiDiGraph:
         """Download a walkable OSMnx MultiDiGraph around center within radius_m meters."""
-        return self._run_with_fallback(
+        if progress_cb is not None:
+            progress_cb(
+                "graph",
+                0.0,
+                f"Fetching walkable network via Overpass (radius {radius_m} m)...",
+            )
+        graph = self._run_with_fallback(
             ox.graph_from_point,
             (center.lat, center.lon),
             dist=radius_m,
             network_type="walk",
         )
+        if progress_cb is not None:
+            progress_cb("graph", 0.5, "Walkable network downloaded")
+        return graph
 
-    def fetch_green_areas(self, center: Coordinate, radius_m: int) -> gpd.GeoDataFrame:
+    def fetch_green_areas(
+        self,
+        center: Coordinate,
+        radius_m: int,
+        progress_cb: Callable[[str, float, str], None] | None = None,
+    ) -> gpd.GeoDataFrame:
         """Download green-area polygons around center within radius_m meters."""
+        if progress_cb is not None:
+            progress_cb("graph", 0.55, "Fetching green-area polygons via Overpass...")
         try:
             gdf = self._run_with_fallback(
                 ox.features_from_point,
@@ -175,6 +196,8 @@ class OverpassClient:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Failed to fetch green areas, continuing without polygons: %s", exc)
             return empty_green_gdf()
+        if progress_cb is not None:
+            progress_cb("graph", 0.75, "Green-area polygons downloaded")
         return filter_polygon_gdf(gdf)
 
 
@@ -231,10 +254,13 @@ def _edge_linestring(graph: nx.MultiDiGraph | nx.Graph, u: int, v: int, data: di
 def enrich_graph_attributes(
     graph: nx.MultiDiGraph | nx.Graph,
     green_gdf: gpd.GeoDataFrame | None = None,
+    progress_cb: Callable[[str, float, str], None] | None = None,
 ) -> None:
     """Populate 'unpaved' and 'green_share' attributes on all edges of graph."""
     if "crs" not in graph.graph:
         graph.graph["crs"] = "epsg:4326"
+    if progress_cb is not None:
+        progress_cb("graph", 0.75, "Enriching graph with surface and green coverage...")
 
     edge_records: list[tuple[dict[str, Any], shapely.LineString]] = []
     if graph.is_multigraph():
@@ -253,6 +279,8 @@ def enrich_graph_attributes(
     if len(filtered_green) == 0:
         for data, _ in edge_records:
             data["green_share"] = 0.0
+        if progress_cb is not None:
+            progress_cb("graph", 1.0, "Graph enrichment complete")
         return
 
     edges_gdf = gpd.GeoDataFrame(
@@ -267,18 +295,26 @@ def enrich_graph_attributes(
     green_geoms = green_proj.geometry.to_numpy()
     sindex = green_proj.sindex
 
-    for (data, _), edge_geom in zip(edge_records, edges_proj.geometry):
+    total_edges = len(edge_records)
+    report_step = max(1, total_edges // 5)
+    for idx, ((data, _), edge_geom) in enumerate(zip(edge_records, edges_proj.geometry)):
         edge_len = edge_geom.length
         if edge_len <= 0.0:
             data["green_share"] = 0.0
-            continue
-        candidates = sindex.query(edge_geom, predicate="intersects")
-        if len(candidates) == 0:
-            data["green_share"] = 0.0
-            continue
-        local_union = shapely.unary_union(green_geoms[candidates])
-        inter_len = edge_geom.intersection(local_union).length
-        data["green_share"] = float(min(1.0, max(0.0, inter_len / edge_len)))
+        else:
+            candidates = sindex.query(edge_geom, predicate="intersects")
+            if len(candidates) == 0:
+                data["green_share"] = 0.0
+            else:
+                local_union = shapely.unary_union(green_geoms[candidates])
+                inter_len = edge_geom.intersection(local_union).length
+                data["green_share"] = float(min(1.0, max(0.0, inter_len / edge_len)))
+        if progress_cb is not None and (idx + 1) % report_step == 0:
+            frac = 0.75 + 0.25 * ((idx + 1) / total_edges)
+            progress_cb("graph", frac, "Enriching graph with green coverage...")
+
+    if progress_cb is not None:
+        progress_cb("graph", 1.0, "Graph enrichment complete")
 
 
 def normalize_loaded_graph_types(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
@@ -340,15 +376,22 @@ class OsmGraphLoader:
         center: Coordinate,
         radius_m: int,
         cache_path: Path | str | None = None,
+        progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> nx.MultiDiGraph:
         """Load the street graph from GraphML cache or fetch it via Overpass."""
         cache = Path(cache_path) if cache_path else None
         if cache and cache.exists():
             logger.info("Nacitam mapu z cache: %s", cache)
+            if progress_cb is not None:
+                progress_cb("graph", 1.0, "Loaded cached map")
             return ox.load_graphml(cache)
 
         logger.info("Stahuji pesi sit (okruh %d m), muze trvat az minutu...", radius_m)
-        graph = self._client.fetch_walkable_graph(center, radius_m)
+        graph = (
+            self._client.fetch_walkable_graph(center, radius_m, progress_cb=progress_cb)
+            if progress_cb is not None
+            else self._client.fetch_walkable_graph(center, radius_m)
+        )
         if cache:
             cache.parent.mkdir(parents=True, exist_ok=True)
             ox.save_graphml(graph, filepath=cache)

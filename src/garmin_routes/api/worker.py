@@ -1,0 +1,290 @@
+"""Top-level picklable worker functions for ProcessPoolExecutor jobs and tile builds."""
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from garmin_routes.api.locks import country_build_lock
+from garmin_routes.api.schemas import (
+    JobCreateRequest,
+    JobStatus,
+    LineStringGeometry,
+    PointGeometry,
+    RouteFeature,
+    RouteFeatureProperties,
+    RoutesGeoJson,
+    StartFeature,
+    StartFeatureProperties,
+)
+from garmin_routes.api.storage import (
+    load_or_build_routes_zip,
+    write_routes_geojson,
+    write_status,
+    write_tile_status,
+)
+from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
+from garmin_routes.exceptions import RoutingError
+from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore
+from garmin_routes.gpx import GpxExporter
+from garmin_routes.loops import LoopPlanner, LoopResult
+from garmin_routes.models import Coordinate
+
+logger = logging.getLogger(__name__)
+
+
+def _compute_target_lengths(min_km: float, max_km: float, steps: int) -> list[float]:
+    if steps <= 1:
+        return [round(min_km, 2)]
+    delta = (max_km - min_km) / (steps - 1)
+    return [round(min_km + i * delta, 2) for i in range(steps)]
+
+
+def _country_slug_for(country_code: str | None) -> str | None:
+    if not country_code:
+        return None
+    entry = GEOFABRIK_REGIONS.get(country_code.strip().lower())
+    if entry is None:
+        return None
+    return entry[0].strip("/").replace("/", "_")
+
+
+def _build_routes_geojson(
+    job_id: str,
+    request: JobCreateRequest,
+    results: list[LoopResult],
+) -> RoutesGeoJson:
+    start_feature = StartFeature(
+        geometry=PointGeometry(coordinates=[request.start.lon, request.start.lat]),
+        properties=StartFeatureProperties(label=request.start.label),
+    )
+    features: list[RouteFeature | StartFeature] = [start_feature]
+    for idx, res in enumerate(results, start=1):
+        route_id = f"{job_id}-{res.profile.value}-{idx}"
+        features.append(
+            RouteFeature(
+                geometry=LineStringGeometry(
+                    coordinates=[[pt.lon, pt.lat] for pt in res.route.track]
+                ),
+                properties=RouteFeatureProperties(
+                    id=route_id,
+                    profile=res.profile.value,  # type: ignore[arg-type]
+                    length_km=round(res.length_km, 2),
+                    green_pct=round(res.green_share_pct, 1),
+                    unpaved_pct=round(res.unpaved_share_pct, 1),
+                    max_dist_km=round(res.max_distance_from_start_km, 2),
+                    overlap_pct=round(res.overlap_pct, 1),
+                    hotspots_used=res.hotspots_used,
+                ),
+            )
+        )
+    return RoutesGeoJson(features=features)
+
+
+def execute_job(
+    job_id: str,
+    request: JobCreateRequest,
+    job_dir: Path,
+    data_dir: Path,
+    loader_factory: Callable[[Path], Any] | None = None,
+    planner_factory: Callable[[Any], Any] | None = None,
+    exporter_factory: Callable[[], Any] | None = None,
+) -> None:
+    """Execute a route-generation job and persist status, GPX, GeoJSON, and ZIP artifacts."""
+    tiles_dir = data_dir / "tiles"
+    country_slug = _country_slug_for(request.start.country_code)
+
+    def report(phase: str, progress: float, message: str) -> None:
+        write_status(
+            job_dir,
+            JobStatus(
+                state="running",
+                phase=phase,
+                progress=max(0.0, min(0.99, progress)),
+                message=message,
+            ),
+        )
+
+    def on_core_progress(phase: str, frac: float, msg: str) -> None:
+        clamped = max(0.0, min(1.0, frac))
+        if phase == "data_download":
+            report("tile_build", 0.05 + 0.15 * clamped, msg)
+        elif phase == "tile_build":
+            if country_slug is not None:
+                write_tile_status(tiles_dir, country_slug, "building", msg)
+            report("tile_build", 0.20 + 0.35 * clamped, msg)
+        elif phase == "graph":
+            report("graph", 0.55 + 0.15 * clamped, msg)
+        else:
+            report("routing", 0.70 + 0.20 * clamped, msg)
+
+    try:
+        report("graph", 0.05, "Loading map data...")
+        radius_m = (
+            request.radius_m
+            if request.radius_m is not None
+            else int(round(0.6 * request.max_km * 1000))
+        )
+        start_coord = Coordinate(lat=request.start.lat, lon=request.start.lon)
+        loader = loader_factory(data_dir) if loader_factory else LoopMapLoader(data_dir=data_dir)
+
+        if country_slug is not None:
+            with country_build_lock(tiles_dir, country_slug, blocking=True):
+                graph, _ = loader.load(
+                    center=start_coord,
+                    radius_m=radius_m,
+                    country_code=request.start.country_code,
+                    progress_cb=on_core_progress,
+                )
+                tile_dir = tiles_dir / country_slug
+                if (tile_dir / "manifest.json").is_file():
+                    write_tile_status(tiles_dir, country_slug, "ready", None)
+        else:
+            graph, _ = loader.load(
+                center=start_coord,
+                radius_m=radius_m,
+                country_code=request.start.country_code,
+                progress_cb=on_core_progress,
+            )
+
+        targets_km = _compute_target_lengths(request.min_km, request.max_km, request.steps)
+        profiles = [LoopProfile(p) for p in request.profiles]
+        planner = planner_factory(graph) if planner_factory else LoopPlanner(graph)
+        results = planner.build_loops(
+            start=start_coord,
+            targets_km=targets_km,
+            profiles=profiles,
+            variants=request.variants,
+            tolerance=request.tolerance,
+            min_reach_ratio=request.min_reach_ratio,
+            progress_cb=on_core_progress,
+        )
+        if not results:
+            raise RoutingError("No loops could be generated within the requested tolerance.")
+
+        report("export", 0.92, "Writing GPX and GeoJSON files...")
+        gpx_dir = job_dir / "gpx"
+        gpx_dir.mkdir(parents=True, exist_ok=True)
+        exporter = exporter_factory() if exporter_factory else GpxExporter()
+
+        for idx, res in enumerate(results, start=1):
+            route_id = f"{job_id}-{res.profile.value}-{idx}"
+            desc = (
+                f"Profile: {res.profile.value} | "
+                f"Length: {res.length_km:.2f} km | "
+                f"Green: {res.green_share_pct:.1f}% | "
+                f"Unpaved: {res.unpaved_share_pct:.1f}% | "
+                f"Max distance: {res.max_distance_from_start_km:.2f} km | "
+                f"Overlap: {res.overlap_pct:.1f}%"
+            )
+            exporter.write(
+                gpx_dir / f"{route_id}.gpx",
+                name=f"{res.profile.value} {res.length_km:.1f} km #{res.variant_index}",
+                route=res.route,
+                description=desc,
+            )
+
+        geojson = _build_routes_geojson(job_id, request, results)
+        write_routes_geojson(job_dir, geojson)
+        write_status(
+            job_dir,
+            JobStatus(
+                state="done",
+                phase="done",
+                progress=1.0,
+                message=f"Generated {len(results)} loop(s)",
+            ),
+        )
+        (job_dir / "routes.zip").write_bytes(load_or_build_routes_zip(job_dir))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Job %s failed", job_id)
+        write_status(
+            job_dir,
+            JobStatus(
+                state="error",
+                phase="error",
+                progress=0.0,
+                message="Route generation failed",
+                error=str(exc),
+            ),
+        )
+
+
+def run_job_task(
+    job_id: str,
+    request_dict: dict[str, Any],
+    job_dir_str: str,
+    data_dir_str: str,
+) -> None:
+    """Picklable ProcessPoolExecutor entrypoint for a route generation job."""
+    request = JobCreateRequest.model_validate(request_dict)
+    execute_job(job_id, request, Path(job_dir_str), Path(data_dir_str))
+
+
+def execute_data_build(
+    country_slug: str,
+    region_path: str,
+    approx_size: str,
+    data_dir: Path,
+    tiles_dir: Path,
+    downloader_factory: Callable[[Path], Any] | None = None,
+    tile_store_factory: Callable[[Path], Any] | None = None,
+) -> None:
+    """Download Geofabrik extract and rebuild Parquet tile cache under per-country lock."""
+    with country_build_lock(tiles_dir, country_slug, blocking=True):
+        try:
+            write_tile_status(
+                tiles_dir,
+                country_slug,
+                "building",
+                f"Building tile cache for {region_path} (about 20 minutes, once)...",
+            )
+
+            def on_progress(_phase: str, _frac: float, msg: str) -> None:
+                write_tile_status(tiles_dir, country_slug, "building", msg)
+
+            downloader = (
+                downloader_factory(data_dir)
+                if downloader_factory
+                else GeofabrikDownloader(data_dir=data_dir)
+            )
+            tile_store = (
+                tile_store_factory(data_dir)
+                if tile_store_factory
+                else OsmTileStore(data_dir=data_dir)
+            )
+            extract_path = downloader.ensure_extract(
+                region_path,
+                approx_size=approx_size,
+                refresh=True,
+                progress_cb=on_progress,
+            )
+            tile_dir = tile_store.tile_dir_for(extract_path, slug=country_slug)
+            tile_store.build(
+                extract_path,
+                tile_dir,
+                region_label=region_path,
+                progress_cb=on_progress,
+            )
+            write_tile_status(tiles_dir, country_slug, "ready", "Tile cache ready")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Tile build failed for %s", country_slug)
+            write_tile_status(tiles_dir, country_slug, "error", str(exc))
+
+
+def run_data_build_task(
+    country_slug: str,
+    region_path: str,
+    approx_size: str,
+    data_dir_str: str,
+    tiles_dir_str: str,
+) -> None:
+    """Picklable ProcessPoolExecutor entrypoint for a country tile-cache build."""
+    execute_data_build(
+        country_slug=country_slug,
+        region_path=region_path,
+        approx_size=approx_size,
+        data_dir=Path(data_dir_str),
+        tiles_dir=Path(tiles_dir_str),
+    )

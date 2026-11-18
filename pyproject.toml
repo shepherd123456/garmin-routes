@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "click",
+    "fastapi[standard]",
     "folium",
     "geopandas",
     "geopy",
@@ -16,11 +17,13 @@ dependencies = [
     "osmnx>=2.0",
     "platformdirs",
     "pyarrow",
+    "pydantic-settings",
     "requests",
     "rich",
     "scikit-learn",
     "scipy",
     "shapely",
+    "sse-starlette",
     "tenacity",
 ]
 
@@ -28,6 +31,7 @@ dependencies = [
 garmin-routes = "garmin_routes.cli:main"
 garmin-loops = "garmin_routes.loops_cli:main"
 garmin-loops-show = "garmin_routes.show_cli:main"
+garmin-routes-web = "garmin_routes.api.main:run"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
@@ -35,5 +39,14 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx",
     "pytest",
+    "ruff",
 ]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

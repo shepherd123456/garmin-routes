@@ -5,7 +5,7 @@ import itertools
 import logging
 import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -907,6 +907,7 @@ class LoopPlanner:
         variants: int = 2,
         tolerance: float = 0.07,
         min_reach_ratio: float = 0.12,
+        progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> list[LoopResult]:
         """Generate and select diverse running loops for each profile and target distance."""
         start_idx = self._nearest_node_idx(start)
@@ -927,11 +928,19 @@ class LoopPlanner:
 
         results: list[LoopResult] = []
         total_rejected_reach = 0
+        total_tasks = max(1, len(profiles) * len(targets_km))
+        completed_tasks = 0
 
         for profile in profiles:
             pg = profile_graphs[profile]
             start_preds = start_preds_by_profile[profile]
             for target_km in targets_km:
+                if progress_cb is not None:
+                    progress_cb(
+                        "routing",
+                        completed_tasks / total_tasks,
+                        f"Searching {profile.value} loops ({target_km:.1f} km)...",
+                    )
                 if profile == LoopProfile.FAR:
                     cands = self._generate_far_candidates(
                         pg, start_idx, start_coord, start_preds, target_km, tolerance
@@ -974,6 +983,7 @@ class LoopPlanner:
                         min_reach_ratio,
                     )
 
+                completed_tasks += 1
                 picked = self._select_variants(cands, variants)
                 if not picked:
                     logger.warning(
@@ -1023,4 +1033,6 @@ class LoopPlanner:
                 r.variant_index,
             )
         )
+        if progress_cb is not None:
+            progress_cb("routing", 1.0, f"Generated {len(results)} loop(s)")
         return results

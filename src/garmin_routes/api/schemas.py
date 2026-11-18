@@ -1,0 +1,149 @@
+"""Pydantic v2 request and response schemas for the API."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+ProfileName = Literal["nature", "mixed", "far"]
+JobState = Literal["queued", "running", "done", "error"]
+TileCacheState = Literal["missing", "ready", "building", "error"]
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+
+
+class GeocodeRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=200)
+    country: str | None = Field(default=None, max_length=10)
+
+    @model_validator(mode="after")
+    def _strip_fields(self) -> GeocodeRequest:
+        self.query = self.query.strip()
+        if not self.query:
+            raise ValueError("query must not be empty")
+        if self.country is not None:
+            stripped = self.country.strip().lower()
+            self.country = stripped or None
+        return self
+
+
+class GeocodeCandidate(BaseModel):
+    label: str
+    lat: float
+    lon: float
+    country_code: str | None = None
+
+
+class StartPoint(BaseModel):
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    label: str = Field(..., min_length=1, max_length=200)
+    country_code: str | None = Field(default=None, max_length=10)
+
+
+class JobCreateRequest(BaseModel):
+    start: StartPoint
+    min_km: float = Field(default=10.0, ge=3.0, le=50.0)
+    max_km: float = Field(default=15.0, ge=3.0, le=50.0)
+    steps: int = Field(default=3, ge=1, le=5)
+    profiles: list[ProfileName] = Field(
+        default_factory=lambda: ["nature", "mixed", "far"],
+        min_length=1,
+    )
+    variants: int = Field(default=2, ge=1, le=3)
+    tolerance: float = Field(default=0.07, gt=0.0, le=0.5)
+    min_reach_ratio: float = Field(default=0.12, ge=0.0, le=1.0)
+    radius_m: int | None = Field(default=None, ge=500, le=50000)
+
+    @model_validator(mode="after")
+    def _validate_ranges(self) -> JobCreateRequest:
+        if self.max_km < self.min_km:
+            raise ValueError("max_km must be greater than or equal to min_km")
+        deduped: list[ProfileName] = []
+        for profile in self.profiles:
+            if profile not in deduped:
+                deduped.append(profile)
+        self.profiles = deduped
+        return self
+
+
+class JobCreatedResponse(BaseModel):
+    job_id: str
+
+
+class JobStatus(BaseModel):
+    state: JobState
+    phase: str
+    progress: float = Field(..., ge=0.0, le=1.0)
+    message: str
+    error: str | None = None
+
+
+class RouteFeatureProperties(BaseModel):
+    id: str
+    profile: ProfileName
+    length_km: float
+    green_pct: float
+    unpaved_pct: float
+    max_dist_km: float
+    overlap_pct: float
+    hotspots_used: int
+
+
+class StartFeatureProperties(BaseModel):
+    kind: Literal["start"] = "start"
+    label: str
+
+
+class LineStringGeometry(BaseModel):
+    type: Literal["LineString"] = "LineString"
+    coordinates: list[list[float]]
+
+
+class PointGeometry(BaseModel):
+    type: Literal["Point"] = "Point"
+    coordinates: list[float]
+
+
+class RouteFeature(BaseModel):
+    type: Literal["Feature"] = "Feature"
+    geometry: LineStringGeometry
+    properties: RouteFeatureProperties
+
+
+class StartFeature(BaseModel):
+    type: Literal["Feature"] = "Feature"
+    geometry: PointGeometry
+    properties: StartFeatureProperties
+
+
+class RoutesGeoJson(BaseModel):
+    type: Literal["FeatureCollection"] = "FeatureCollection"
+    features: list[RouteFeature | StartFeature]
+
+
+class TileCacheStatus(BaseModel):
+    country: str
+    exists: bool
+    size_bytes: int = Field(..., ge=0)
+    built_at: datetime | None = None
+    state: TileCacheState
+    message: str | None = None
+
+
+class DataStatusResponse(BaseModel):
+    countries: list[TileCacheStatus]
+
+
+class DataBuildRequest(BaseModel):
+    country: str = Field(..., min_length=1, max_length=100)
+
+
+class DataBuildResponse(BaseModel):
+    country: str
+    state: TileCacheState
+    started: bool
+    message: str

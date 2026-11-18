@@ -1,0 +1,145 @@
+"""ProcessPoolExecutor-backed job and country tile-cache build runner."""
+from __future__ import annotations
+
+import logging
+import multiprocessing
+import threading
+from collections.abc import Callable
+from concurrent.futures import Executor, Future, ProcessPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from garmin_routes.api.schemas import JobCreateRequest, JobStatus
+from garmin_routes.api.settings import Settings
+from garmin_routes.api.storage import (
+    cleanup_old_jobs,
+    read_status,
+    write_status,
+    write_tile_status,
+)
+from garmin_routes.api.worker import run_data_build_task, run_job_task
+
+logger = logging.getLogger(__name__)
+
+
+def _default_process_executor() -> ProcessPoolExecutor:
+    return ProcessPoolExecutor(
+        max_workers=1,
+        mp_context=multiprocessing.get_context("spawn"),
+    )
+
+
+class ProcessJobRunner:
+    """Executes route jobs and tile builds sequentially in a spawned worker process."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        executor_factory: Callable[[], Executor] | None = None,
+        job_task_fn: Callable[..., Any] = run_job_task,
+        data_task_fn: Callable[..., Any] = run_data_build_task,
+    ) -> None:
+        self._settings = settings
+        self._executor_factory = executor_factory or _default_process_executor
+        self._job_task_fn = job_task_fn
+        self._data_task_fn = data_task_fn
+        self._executor: Executor | None = None
+        self._lock = threading.Lock()
+        self._active_countries: set[str] = set()
+
+    def _get_executor(self) -> Executor:
+        with self._lock:
+            if self._executor is None:
+                self._executor = self._executor_factory()
+            return self._executor
+
+    def submit(self, job_id: str, request: JobCreateRequest, job_dir: Path) -> None:
+        """Clean up expired jobs and schedule `job_id` on the worker pool."""
+        cleanup_old_jobs(self._settings.jobs_dir, max_age_days=self._settings.job_retention_days)
+        executor = self._get_executor()
+        future = executor.submit(
+            self._job_task_fn,
+            job_id,
+            request.model_dump(),
+            str(job_dir),
+            str(self._settings.data_dir),
+        )
+        future.add_done_callback(lambda fut: self._on_job_done(job_id, job_dir, fut))
+
+    def _on_job_done(self, job_id: str, job_dir: Path, future: Future[Any]) -> None:
+        exc = future.exception()
+        if exc is None:
+            return
+        logger.error("Worker process crashed for job %s: %s", job_id, exc)
+        try:
+            current = read_status(job_dir)
+            if current.state in ("done", "error"):
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        write_status(
+            job_dir,
+            JobStatus(
+                state="error",
+                phase="error",
+                progress=0.0,
+                message="Route generation worker failed",
+                error=str(exc),
+            ),
+        )
+
+    def is_building(self, country: str) -> bool:
+        """Return True if a country tile build is currently queued or running."""
+        with self._lock:
+            return country in self._active_countries
+
+    def submit_data_build(
+        self,
+        country: str,
+        region_path: str,
+        approx_size: str,
+    ) -> bool:
+        """Schedule a country tile build if not already active; return True if started."""
+        with self._lock:
+            if country in self._active_countries:
+                return False
+            self._active_countries.add(country)
+
+        try:
+            write_tile_status(
+                self._settings.tiles_dir,
+                country,
+                "building",
+                f"Queued tile cache build for {region_path} (about 20 minutes, once)...",
+            )
+            executor = self._get_executor()
+            future = executor.submit(
+                self._data_task_fn,
+                country,
+                region_path,
+                approx_size,
+                str(self._settings.data_dir),
+                str(self._settings.tiles_dir),
+            )
+            future.add_done_callback(lambda fut: self._on_data_build_done(country, fut))
+            return True
+        except Exception:
+            with self._lock:
+                self._active_countries.discard(country)
+            raise
+
+    def _on_data_build_done(self, country: str, future: Future[Any]) -> None:
+        with self._lock:
+            self._active_countries.discard(country)
+        exc = future.exception()
+        if exc is not None:
+            logger.error("Tile build worker crashed for %s: %s", country, exc)
+            write_tile_status(self._settings.tiles_dir, country, "error", str(exc))
+
+    def shutdown(self, wait: bool = False) -> None:
+        """Shut down the underlying worker pool if it was started."""
+        with self._lock:
+            executor = self._executor
+            self._executor = None
+        if executor is not None:
+            executor.shutdown(wait=wait)

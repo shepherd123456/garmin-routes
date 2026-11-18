@@ -6,6 +6,7 @@ import json
 import logging
 import math
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -163,17 +164,26 @@ class GeofabrikDownloader:
         region_path: str,
         approx_size: str = "",
         refresh: bool = False,
+        progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> Path:
         """Return path to the local .osm.pbf extract, downloading it once if needed."""
         slug = region_path.strip("/").replace("/", "_")
         target = self._data_dir / f"{slug}-latest.osm.pbf"
         if target.exists() and not refresh:
             logger.info("Using cached Geofabrik extract: %s", target)
+            if progress_cb is not None:
+                progress_cb("data_download", 1.0, f"Using cached extract {target.name}")
             return target
 
         url = f"{self._base_url}/{region_path.strip('/')}-latest.osm.pbf"
         size_hint = f" ({approx_size})" if approx_size else ""
         logger.info("Downloading Geofabrik extract%s from %s ...", size_hint, url)
+        if progress_cb is not None:
+            progress_cb(
+                "data_download",
+                0.0,
+                f"Downloading {slug}{size_hint} (first use of a country builds the cache, ~20 min once)...",
+            )
 
         self._data_dir.mkdir(parents=True, exist_ok=True)
         tmp_path = target.with_suffix(".pbf.part")
@@ -186,6 +196,8 @@ class GeofabrikDownloader:
         ) as resp:
             resp.raise_for_status()
             total = int(resp.headers.get("Content-Length", 0)) or None
+            downloaded = 0
+            last_reported = 0.0
             with Progress(
                 TextColumn("[bold blue]{task.description}"),
                 BarColumn(),
@@ -198,9 +210,21 @@ class GeofabrikDownloader:
                     for chunk in resp.iter_content(chunk_size=1024 * 256):
                         if chunk:
                             fh.write(chunk)
+                            downloaded += len(chunk)
                             progress.update(task, advance=len(chunk))
+                            if progress_cb is not None and total:
+                                frac = min(1.0, downloaded / total)
+                                if frac - last_reported >= 0.05:
+                                    last_reported = frac
+                                    progress_cb(
+                                        "data_download",
+                                        frac,
+                                        f"Downloading {slug}{size_hint} ({frac * 100:.0f}%)...",
+                                    )
 
         tmp_path.replace(target)
+        if progress_cb is not None:
+            progress_cb("data_download", 1.0, f"Downloaded {slug}")
         return target
 
 
@@ -398,6 +422,7 @@ class OsmTileStore:
         osm_path: Path,
         tile_dir: Path,
         region_label: str | None = None,
+        progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> Path:
         """Scan osm_path once using osmium.FileProcessor and write 0.25-degree Parquet tiles."""
         if not osm_path.exists():
@@ -416,6 +441,12 @@ class OsmTileStore:
             f"[bold cyan]Building tile cache for {label} "
             "(this happens only once per country)...[/bold cyan]"
         )
+        if progress_cb is not None:
+            progress_cb(
+                "tile_build",
+                0.0,
+                f"Building tile cache for {label} (first use of a country takes about 20 minutes, once)...",
+            )
 
         way_buffers: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
         way_part_counts: Counter[tuple[int, int]] = Counter()
@@ -484,6 +515,12 @@ class OsmTileStore:
                         ways_task,
                         description=f"1/3 Scanning walkable ways ({way_count:,})...",
                     )
+                    if progress_cb is not None:
+                        progress_cb(
+                            "tile_build",
+                            0.25,
+                            f"Building tile cache for {label}: scanned {way_count:,} ways (~20 min once)...",
+                        )
                 if buffered_ways >= _WAY_BUFFER_LIMIT:
                     self._flush_way_buffers(way_buffers, way_part_counts, tile_dir)
                     buffered_ways = 0
@@ -520,6 +557,12 @@ class OsmTileStore:
                             green_task,
                             description=f"2/3 Scanning green polygons ({green_count:,})...",
                         )
+                        if progress_cb is not None:
+                            progress_cb(
+                                "tile_build",
+                                0.55,
+                                f"Building tile cache for {label}: scanned {green_count:,} green areas (~20 min once)...",
+                            )
                     if buffered_greens >= _GREEN_BUFFER_LIMIT:
                         self._flush_green_buffers(green_buffers, green_part_counts, tile_dir)
                         buffered_greens = 0
@@ -531,6 +574,8 @@ class OsmTileStore:
             )
 
         all_tiles = sorted(set(way_part_counts) | set(green_part_counts))
+        total_tiles = max(1, len(all_tiles))
+        tile_report_step = max(1, total_tiles // 10)
         with Progress(
             TextColumn("[bold blue]{task.description}"),
             BarColumn(),
@@ -541,9 +586,9 @@ class OsmTileStore:
         ) as progress:
             write_task = progress.add_task(
                 "3/3 Finalizing Parquet tiles...",
-                total=max(1, len(all_tiles)),
+                total=total_tiles,
             )
-            for ty, tx in all_tiles:
+            for tile_idx, (ty, tx) in enumerate(all_tiles, start=1):
                 w_parts = way_part_counts.get((ty, tx), 0)
                 if w_parts > 0:
                     way_target = tile_dir / f"ways_{ty}_{tx}.parquet"
@@ -574,6 +619,13 @@ class OsmTileStore:
                         p.unlink()
 
                 progress.advance(write_task)
+                if progress_cb is not None and (tile_idx % tile_report_step == 0 or tile_idx == len(all_tiles)):
+                    frac = 0.70 + 0.30 * (tile_idx / total_tiles)
+                    progress_cb(
+                        "tile_build",
+                        frac,
+                        f"Finalizing tile cache for {label} ({tile_idx}/{len(all_tiles)})...",
+                    )
 
         stat = osm_path.stat()
         manifest = {
@@ -589,6 +641,8 @@ class OsmTileStore:
         tmp_manifest = manifest_path.with_suffix(".json.tmp")
         tmp_manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         tmp_manifest.replace(manifest_path)
+        if progress_cb is not None:
+            progress_cb("tile_build", 1.0, f"Tile cache ready for {label}")
         return tile_dir
 
     def load_area(
@@ -599,11 +653,15 @@ class OsmTileStore:
         slug: str | None = None,
         region_label: str | None = None,
         refresh: bool = False,
+        progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
         """Ensure tiles exist for osm_path, then load only tiles covering center +/- radius_m."""
         tile_dir = self.tile_dir_for(osm_path, slug=slug)
         if refresh or not self.is_valid(osm_path, tile_dir):
-            self.build(osm_path, tile_dir, region_label=region_label)
+            if progress_cb is not None:
+                self.build(osm_path, tile_dir, region_label=region_label, progress_cb=progress_cb)
+            else:
+                self.build(osm_path, tile_dir, region_label=region_label)
 
         pad_m = radius_m * 1.05
         dlat = pad_m / 111_320.0
@@ -613,6 +671,8 @@ class OsmTileStore:
 
         tiles = _tiles_for_bbox(min_lat, max_lat, min_lon, max_lon, self._tile_deg)
         logger.info("Loading %d map tile(s) around %.4f, %.4f", len(tiles), center.lat, center.lon)
+        if progress_cb is not None:
+            progress_cb("graph", 0.2, f"Loading {len(tiles)} map tile(s)...")
 
         seen_way_ids: set[int] = set()
         ways: list[tuple[list[tuple[int, float, float]], dict[str, str]]] = []
@@ -768,6 +828,7 @@ class LoopMapLoader:
         country_code: str | None = None,
         region: str | None = None,
         refresh_data: bool = False,
+        progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
         """Load and enrich graph + green areas according to the selected source strategy."""
         key = make_cache_key(center, radius_m)
@@ -781,7 +842,12 @@ class LoopMapLoader:
             if graph.number_of_edges() > 0:
                 sample_edge = next(iter(graph.edges(data=True)))[2]
                 if "green_share" not in sample_edge or "unpaved" not in sample_edge:
-                    enrich_graph_attributes(graph, green_gdf)
+                    if progress_cb is not None:
+                        enrich_graph_attributes(graph, green_gdf, progress_cb=progress_cb)
+                    else:
+                        enrich_graph_attributes(graph, green_gdf)
+            if progress_cb is not None:
+                progress_cb("graph", 1.0, "Loaded cached map")
             return graph, green_gdf
 
         graph: nx.MultiDiGraph | None = None
@@ -797,11 +863,19 @@ class LoopMapLoader:
                     reg_path, approx_size = resolve_geofabrik_region(country_code, region)
                     region_slug = reg_path.strip("/").replace("/", "_")
                     region_label = reg_path
-                    extract_path = self._downloader.ensure_extract(
-                        reg_path,
-                        approx_size=approx_size,
-                        refresh=refresh_data,
-                    )
+                    if progress_cb is not None:
+                        extract_path = self._downloader.ensure_extract(
+                            reg_path,
+                            approx_size=approx_size,
+                            refresh=refresh_data,
+                            progress_cb=progress_cb,
+                        )
+                    else:
+                        extract_path = self._downloader.ensure_extract(
+                            reg_path,
+                            approx_size=approx_size,
+                            refresh=refresh_data,
+                        )
                 except Exception as exc:  # noqa: BLE001
                     if source == "extract":
                         raise OverpassError(f"Local extract failed: {exc}") from exc
@@ -810,7 +884,19 @@ class LoopMapLoader:
             if extract_path is not None:
                 if self._extract_reader is not None:
                     logger.info("Building graph and green areas from local extract: %s", extract_path)
+                    if progress_cb is not None:
+                        progress_cb("graph", 0.3, f"Reading local extract {extract_path.name}...")
                     graph, green_gdf = self._extract_reader.load(extract_path, center, radius_m)
+                elif progress_cb is not None:
+                    graph, green_gdf = self._tile_store.load_area(
+                        extract_path,
+                        center,
+                        radius_m,
+                        slug=region_slug,
+                        region_label=region_label or extract_path.name,
+                        refresh=refresh_data,
+                        progress_cb=progress_cb,
+                    )
                 else:
                     graph, green_gdf = self._tile_store.load_area(
                         extract_path,
@@ -825,11 +911,18 @@ class LoopMapLoader:
             if source == "extract":
                 raise OverpassError("No local OSM extract available for --source extract.")
             logger.info("Fetching walkable network and green areas via Overpass (radius %d m)...", radius_m)
-            graph = self._overpass.fetch_walkable_graph(center, radius_m)
-            green_gdf = self._overpass.fetch_green_areas(center, radius_m)
+            if progress_cb is not None:
+                graph = self._overpass.fetch_walkable_graph(center, radius_m, progress_cb=progress_cb)
+                green_gdf = self._overpass.fetch_green_areas(center, radius_m, progress_cb=progress_cb)
+            else:
+                graph = self._overpass.fetch_walkable_graph(center, radius_m)
+                green_gdf = self._overpass.fetch_green_areas(center, radius_m)
 
         assert green_gdf is not None
-        enrich_graph_attributes(graph, green_gdf)
+        if progress_cb is not None:
+            enrich_graph_attributes(graph, green_gdf, progress_cb=progress_cb)
+        else:
+            enrich_graph_attributes(graph, green_gdf)
 
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         ox.save_graphml(graph, filepath=graph_cache)
