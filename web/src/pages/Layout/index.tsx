@@ -1,0 +1,75 @@
+import { Compass, Database, Moon, Route as RouteIcon, Sun } from "lucide-react"
+import { NavLink, Outlet } from "react-router"
+import { Button } from "@/components/ui/button"
+import { Toaster } from "@/components/ui/sonner"
+import { cn } from "@/lib/utils"
+import { useThemeSync } from "./hooks/useThemeSync"
+
+function navLinkClass({ isActive }: { isActive: boolean }) {
+  return cn(
+    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+    isActive
+      ? "bg-accent text-accent-foreground"
+      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+  )
+}
+
+export function Layout() {
+  const { resolvedTheme, toggleTheme } = useThemeSync()
+
+  return (
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
+      <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/75">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex items-center gap-4 sm:gap-6">
+            <NavLink
+              to="/"
+              className="flex items-center gap-2 font-semibold tracking-tight text-foreground"
+            >
+              <RouteIcon className="size-5 text-primary" aria-hidden="true" />
+              <span>garmin-routes</span>
+            </NavLink>
+
+            <nav aria-label="Primary" className="flex items-center gap-1">
+              <NavLink to="/" end className={navLinkClass}>
+                <Compass className="size-4" aria-hidden="true" />
+                <span>Generate</span>
+              </NavLink>
+              <NavLink to="/data" className={navLinkClass}>
+                <Database className="size-4" aria-hidden="true" />
+                <span>Data</span>
+              </NavLink>
+            </nav>
+          </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={toggleTheme}
+            aria-label={
+              resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+            }
+            title={
+              resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+            }
+          >
+            {resolvedTheme === "dark" ? (
+              <Sun className="size-4" aria-hidden="true" />
+            ) : (
+              <Moon className="size-4" aria-hidden="true" />
+            )}
+          </Button>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+        <Outlet />
+      </main>
+
+      <Toaster position="bottom-right" richColors theme={resolvedTheme} />
+    </div>
+  )
+}
+
+export default Layout
