@@ -122,6 +122,17 @@ Override the Overpass API endpoints (comma-separated) via the `GARMIN_ROUTES_OVE
 1. `https://overpass.private.coffee/api/interpreter`
 2. `https://overpass-api.de/api/interpreter`
 
+## Web Server (`garmin-routes-web`)
+
+Start the local FastAPI backend:
+
+```bash
+uv run garmin-routes-web
+```
+
+- **Local-only binding & no authentication**: `garmin-routes-web` binds to `127.0.0.1:8000` by default and has no authentication, as it is designed as a single-user local application.
+- When `web/dist` exists, the server also serves the compiled frontend at `/` with an SPA fallback to `index.html`.
+
 ## Development & Tests
 
 Run the offline test suite:
