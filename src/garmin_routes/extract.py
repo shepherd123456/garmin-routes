@@ -356,9 +356,58 @@ class OsmTileStore:
             safe_slug = f"{osm_path.stem}_{digest}"
         return self._data_dir / "tiles" / safe_slug
 
+    def tile_dir_for_slug(self, slug: str) -> Path:
+        """Return the persistent tile directory for a region slug."""
+        safe_slug = slug.strip("/").replace("/", "_")
+        return self._data_dir / "tiles" / safe_slug
+
     @staticmethod
     def _manifest_path(tile_dir: Path) -> Path:
         return tile_dir / "manifest.json"
+
+    def has_cache(self, tile_dir: Path) -> bool:
+        """Return True if tile_dir has a complete tile cache manifest."""
+        manifest_path = self._manifest_path(tile_dir)
+        if not manifest_path.is_file():
+            return False
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        if (
+            manifest.get("version") != _TILE_CACHE_VERSION
+            or manifest.get("tile_deg") != self._tile_deg
+        ):
+            return False
+        return any(tile_dir.glob("ways_*.parquet"))
+
+    def find_tile_dir_for_area(self, center: Coordinate, radius_m: int) -> Path | None:
+        """Return an existing valid tile directory covering center +/- radius_m, if any."""
+        tiles_root = self._data_dir / "tiles"
+        if not tiles_root.is_dir():
+            return None
+        pad_m = radius_m * 1.05
+        dlat = pad_m / 111_320.0
+        dlon = pad_m / (111_320.0 * max(0.01, math.cos(math.radians(center.lat))))
+        tiles = _tiles_for_bbox(
+            center.lat - dlat,
+            center.lat + dlat,
+            center.lon - dlon,
+            center.lon + dlon,
+            self._tile_deg,
+        )
+        best_dir: Path | None = None
+        best_hits = 0
+        for candidate in sorted(tiles_root.iterdir()):
+            if not candidate.is_dir() or not self.has_cache(candidate):
+                continue
+            hits = sum(
+                1 for ty, tx in tiles if (candidate / f"ways_{ty}_{tx}.parquet").is_file()
+            )
+            if hits > best_hits:
+                best_hits = hits
+                best_dir = candidate
+        return best_dir
 
     def is_valid(self, osm_path: Path, tile_dir: Path) -> bool:
         """Check whether tile_dir has a complete tile cache matching osm_path."""
@@ -645,24 +694,14 @@ class OsmTileStore:
             progress_cb("tile_build", 1.0, f"Tile cache ready for {label}")
         return tile_dir
 
-    def load_area(
+    def load_tiles_from_dir(
         self,
-        osm_path: Path,
+        tile_dir: Path,
         center: Coordinate,
         radius_m: int,
-        slug: str | None = None,
-        region_label: str | None = None,
-        refresh: bool = False,
         progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
-        """Ensure tiles exist for osm_path, then load only tiles covering center +/- radius_m."""
-        tile_dir = self.tile_dir_for(osm_path, slug=slug)
-        if refresh or not self.is_valid(osm_path, tile_dir):
-            if progress_cb is not None:
-                self.build(osm_path, tile_dir, region_label=region_label, progress_cb=progress_cb)
-            else:
-                self.build(osm_path, tile_dir, region_label=region_label)
-
+        """Load only tiles covering center +/- radius_m from an existing tile directory."""
         pad_m = radius_m * 1.05
         dlat = pad_m / 111_320.0
         dlon = pad_m / (111_320.0 * max(0.01, math.cos(math.radians(center.lat))))
@@ -719,6 +758,25 @@ class OsmTileStore:
             green_gdf = empty_green_gdf()
 
         return graph, green_gdf
+
+    def load_area(
+        self,
+        osm_path: Path,
+        center: Coordinate,
+        radius_m: int,
+        slug: str | None = None,
+        region_label: str | None = None,
+        refresh: bool = False,
+        progress_cb: Callable[[str, float, str], None] | None = None,
+    ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
+        """Ensure tiles exist for osm_path, then load only tiles covering center +/- radius_m."""
+        tile_dir = self.tile_dir_for(osm_path, slug=slug)
+        if refresh or not self.is_valid(osm_path, tile_dir):
+            if progress_cb is not None:
+                self.build(osm_path, tile_dir, region_label=region_label, progress_cb=progress_cb)
+            else:
+                self.build(osm_path, tile_dir, region_label=region_label)
+        return self.load_tiles_from_dir(tile_dir, center, radius_m, progress_cb=progress_cb)
 
 
 def _concat_geodataframes(frames: list[gpd.GeoDataFrame]) -> gpd.GeoDataFrame:
@@ -847,7 +905,7 @@ class LoopMapLoader:
                     else:
                         enrich_graph_attributes(graph, green_gdf)
             if progress_cb is not None:
-                progress_cb("graph", 1.0, "Loaded cached map")
+                progress_cb("graph", 1.0, "Loaded cached map (GraphML)")
             return graph, green_gdf
 
         graph: nx.MultiDiGraph | None = None
@@ -858,7 +916,28 @@ class LoopMapLoader:
             region_slug: str | None = None
             region_label: str | None = None
 
-            if extract_path is None:
+            if extract_path is None and self._extract_reader is None and not refresh_data:
+                existing_tile_dir: Path | None = None
+                try:
+                    reg_path, _ = resolve_geofabrik_region(country_code, region)
+                    region_slug = reg_path.strip("/").replace("/", "_")
+                    region_label = reg_path
+                    candidate_dir = self._tile_store.tile_dir_for_slug(region_slug)
+                    if self._tile_store.has_cache(candidate_dir):
+                        existing_tile_dir = candidate_dir
+                except ValueError:
+                    existing_tile_dir = self._tile_store.find_tile_dir_for_area(center, radius_m)
+
+                if existing_tile_dir is not None:
+                    logger.info("Loading area from existing tile cache: %s", existing_tile_dir)
+                    graph, green_gdf = self._tile_store.load_tiles_from_dir(
+                        existing_tile_dir,
+                        center,
+                        radius_m,
+                        progress_cb=progress_cb,
+                    )
+
+            if graph is None and extract_path is None:
                 try:
                     reg_path, approx_size = resolve_geofabrik_region(country_code, region)
                     region_slug = reg_path.strip("/").replace("/", "_")
@@ -881,7 +960,7 @@ class LoopMapLoader:
                         raise OverpassError(f"Local extract failed: {exc}") from exc
                     logger.info("Skipping local extract (%s); falling back to Overpass.", exc)
 
-            if extract_path is not None:
+            if graph is None and extract_path is not None:
                 if self._extract_reader is not None:
                     logger.info("Building graph and green areas from local extract: %s", extract_path)
                     if progress_cb is not None:
@@ -910,8 +989,9 @@ class LoopMapLoader:
         if graph is None:
             if source == "extract":
                 raise OverpassError("No local OSM extract available for --source extract.")
-            logger.info("Fetching walkable network and green areas via Overpass (radius %d m)...", radius_m)
+            logger.info("Overpass fallback: fetching walkable network and green areas (radius %d m)...", radius_m)
             if progress_cb is not None:
+                progress_cb("graph", 0.0, f"Overpass fallback: fetching walkable network (radius {radius_m} m)...")
                 graph = self._overpass.fetch_walkable_graph(center, radius_m, progress_cb=progress_cb)
                 green_gdf = self._overpass.fetch_green_areas(center, radius_m, progress_cb=progress_cb)
             else:

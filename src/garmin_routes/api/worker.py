@@ -26,10 +26,11 @@ from garmin_routes.api.storage import (
 )
 from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
 from garmin_routes.exceptions import RoutingError
-from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore
+from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore, get_data_dir
 from garmin_routes.gpx import GpxExporter
 from garmin_routes.loops import LoopPlanner, LoopResult
 from garmin_routes.models import Coordinate
+from garmin_routes.osm import get_cache_dir
 
 logger = logging.getLogger(__name__)
 
@@ -90,9 +91,17 @@ def execute_job(
     loader_factory: Callable[[Path], Any] | None = None,
     planner_factory: Callable[[Any], Any] | None = None,
     exporter_factory: Callable[[], Any] | None = None,
+    map_data_dir: Path | None = None,
+    cache_dir: Path | None = None,
 ) -> None:
     """Execute a route-generation job and persist status, GPX, GeoJSON, and ZIP artifacts."""
-    tiles_dir = data_dir / "tiles"
+    resolved_map_data_dir = (
+        map_data_dir
+        if map_data_dir is not None
+        else (data_dir if loader_factory is not None else get_data_dir())
+    )
+    resolved_cache_dir = cache_dir if cache_dir is not None else get_cache_dir()
+    tiles_dir = resolved_map_data_dir / "tiles"
     country_slug = _country_slug_for(request.start.country_code)
 
     def report(phase: str, progress: float, message: str) -> None:
@@ -127,13 +136,18 @@ def execute_job(
             else int(round(0.6 * request.max_km * 1000))
         )
         start_coord = Coordinate(lat=request.start.lat, lon=request.start.lon)
-        loader = loader_factory(data_dir) if loader_factory else LoopMapLoader(data_dir=data_dir)
+        loader = (
+            loader_factory(resolved_map_data_dir)
+            if loader_factory is not None
+            else LoopMapLoader(data_dir=resolved_map_data_dir, cache_dir=resolved_cache_dir)
+        )
 
         if country_slug is not None:
             with country_build_lock(tiles_dir, country_slug, blocking=True):
                 graph, _ = loader.load(
                     center=start_coord,
                     radius_m=radius_m,
+                    source="auto",
                     country_code=request.start.country_code,
                     progress_cb=on_core_progress,
                 )
@@ -144,6 +158,7 @@ def execute_job(
             graph, _ = loader.load(
                 center=start_coord,
                 radius_m=radius_m,
+                source="auto",
                 country_code=request.start.country_code,
                 progress_cb=on_core_progress,
             )

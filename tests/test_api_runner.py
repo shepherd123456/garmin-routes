@@ -17,7 +17,13 @@ from garmin_routes.api.schemas import JobCreateRequest, StartPoint
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import cleanup_old_jobs, read_routes_geojson, read_status
 from garmin_routes.api.worker import execute_data_build, execute_job
+import json
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
 from garmin_routes.config import LoopProfile
+from garmin_routes.extract import LoopMapLoader, _WAYS_ARROW_SCHEMA
 from garmin_routes.loops import LoopPlanner, LoopResult
 from garmin_routes.models import Coordinate, Route, Waypoint
 
@@ -31,6 +37,7 @@ class _FakeLoader:
         self,
         center: Coordinate,
         radius_m: int,
+        source: str = "auto",
         country_code: str | None = None,
         progress_cb: Any = None,
     ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
@@ -275,3 +282,180 @@ def test_resolve_country_region_variants() -> None:
         "~950 MB",
     )
     assert resolve_country_region("europe/france") == ("europe_france", "europe/france", "unknown size")
+
+
+def test_execute_job_asks_for_source_auto_and_uses_cli_dirs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api_data_dir = tmp_path / "api_data"
+    cli_data_dir = tmp_path / "cli_data"
+    cli_cache_dir = tmp_path / "cli_cache"
+    job_dir = api_data_dir / "jobs" / "job456"
+    req = JobCreateRequest(
+        start=StartPoint(lat=49.5938, lon=17.2509, label="Olomouc", country_code="cz"),
+        min_km=10.0,
+        max_km=12.0,
+        steps=2,
+        profiles=["nature"],
+        variants=1,
+    )
+
+    recorded: dict[str, Any] = {}
+
+    class _FakeAutoLoader:
+        def __init__(self, data_dir: Path, cache_dir: Path) -> None:
+            recorded["init_data_dir"] = data_dir
+            recorded["init_cache_dir"] = cache_dir
+
+        def load(
+            self,
+            center: Coordinate,
+            radius_m: int,
+            source: str = "auto",
+            country_code: str | None = None,
+            progress_cb: Any = None,
+        ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
+            recorded["source"] = source
+            recorded["country_code"] = country_code
+            if progress_cb is not None:
+                progress_cb("graph", 0.2, "Loading 4 map tile(s)...")
+            graph = nx.MultiDiGraph(crs="epsg:4326")
+            graph.add_node(1, x=center.lon, y=center.lat)
+            return graph, gpd.GeoDataFrame({"geometry": []}, crs="EPSG:4326")
+
+    monkeypatch.setattr("garmin_routes.api.worker.get_data_dir", lambda: cli_data_dir)
+    monkeypatch.setattr("garmin_routes.api.worker.get_cache_dir", lambda: cli_cache_dir)
+    monkeypatch.setattr("garmin_routes.api.worker.LoopMapLoader", _FakeAutoLoader)
+
+    execute_job(
+        job_id="job456",
+        request=req,
+        job_dir=job_dir,
+        data_dir=api_data_dir,
+        planner_factory=lambda g: _FakePlanner(g),
+    )
+
+    assert recorded["init_data_dir"] == cli_data_dir
+    assert recorded["init_cache_dir"] == cli_cache_dir
+    assert recorded["source"] == "auto"
+    assert recorded["country_code"] == "cz"
+    assert read_status(job_dir).state == "done"
+    assert (job_dir / "routes.geojson").is_file()
+    assert not (cli_data_dir / "jobs").exists()
+
+
+def test_loop_map_loader_uses_existing_tiles_without_download_or_overpass(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    cache_dir = tmp_path / "cache"
+    tile_dir = data_dir / "tiles" / "europe_czech-republic"
+    tile_dir.mkdir(parents=True)
+
+    center = Coordinate(49.5938, 17.2509)
+    rows = [
+        {
+            "way_id": 1,
+            "node_ids": [1, 2],
+            "lons": [17.2500, 17.2520],
+            "lats": [49.5930, 49.5945],
+            "highway": "path",
+            "surface": "gravel",
+            "tracktype": None,
+            "smoothness": None,
+            "sac_scale": None,
+            "footway": None,
+            "sidewalk": None,
+            "name": "Test Path",
+        }
+    ]
+    pq.write_table(pa.Table.from_pylist(rows, schema=_WAYS_ARROW_SCHEMA), tile_dir / "ways_198_69.parquet")
+    (tile_dir / "manifest.json").write_text(
+        json.dumps({"version": 1, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
+        encoding="utf-8",
+    )
+
+    class _ForbidDownloader:
+        def ensure_extract(self, *_args: Any, **_kwargs: Any) -> Path:
+            raise AssertionError("Downloader should not be called when tiles already exist")
+
+    class _ForbidOverpass:
+        def fetch_walkable_graph(self, *_args: Any, **_kwargs: Any) -> nx.MultiDiGraph:
+            raise AssertionError("Overpass should not be called when tiles already exist")
+
+        def fetch_green_areas(self, *_args: Any, **_kwargs: Any) -> gpd.GeoDataFrame:
+            raise AssertionError("Overpass should not be called when tiles already exist")
+
+    loader = LoopMapLoader(
+        overpass_client=_ForbidOverpass(),  # type: ignore[arg-type]
+        downloader=_ForbidDownloader(),  # type: ignore[arg-type]
+        cache_dir=cache_dir,
+        data_dir=data_dir,
+    )
+
+    events_with_cc: list[tuple[str, float, str]] = []
+    graph, _ = loader.load(
+        center=center,
+        radius_m=500,
+        source="auto",
+        country_code="cz",
+        progress_cb=lambda phase, frac, msg: events_with_cc.append((phase, frac, msg)),
+    )
+    assert graph.number_of_edges() > 0
+    assert any("map tile(s)" in msg for _, _, msg in events_with_cc)
+
+    # Clear GraphML cache and verify country_code=None also resolves the existing tile cache.
+    for cached in cache_dir.glob("*"):
+        cached.unlink()
+    events_without_cc: list[tuple[str, float, str]] = []
+    graph2, _ = loader.load(
+        center=center,
+        radius_m=500,
+        source="auto",
+        country_code=None,
+        progress_cb=lambda phase, frac, msg: events_without_cc.append((phase, frac, msg)),
+    )
+    assert graph2.number_of_edges() > 0
+    assert any("map tile(s)" in msg for _, _, msg in events_without_cc)
+
+
+def test_loop_map_loader_reports_overpass_fallback_when_no_local_data(tmp_path: Path) -> None:
+    class _FakeOverpass:
+        def fetch_walkable_graph(
+            self,
+            center: Coordinate,
+            radius_m: int,
+            progress_cb: Any = None,
+        ) -> nx.MultiDiGraph:
+            if progress_cb is not None:
+                progress_cb("graph", 0.5, "Overpass fallback: walkable network downloaded")
+            graph = nx.MultiDiGraph(crs="epsg:4326")
+            graph.add_node(1, x=center.lon, y=center.lat)
+            graph.add_node(2, x=center.lon + 0.001, y=center.lat + 0.001)
+            graph.add_edge(1, 2, length=100.0, highway="path")
+            return graph
+
+        def fetch_green_areas(
+            self,
+            _center: Coordinate,
+            _radius_m: int,
+            progress_cb: Any = None,
+        ) -> gpd.GeoDataFrame:
+            if progress_cb is not None:
+                progress_cb("graph", 0.75, "Overpass fallback: green-area polygons downloaded")
+            return gpd.GeoDataFrame({"geometry": []}, geometry="geometry", crs="EPSG:4326")
+
+    loader = LoopMapLoader(
+        overpass_client=_FakeOverpass(),  # type: ignore[arg-type]
+        cache_dir=tmp_path / "cache",
+        data_dir=tmp_path / "data",
+    )
+    events: list[tuple[str, float, str]] = []
+    graph, _ = loader.load(
+        center=Coordinate(49.5938, 17.2509),
+        radius_m=500,
+        source="auto",
+        country_code=None,
+        progress_cb=lambda phase, frac, msg: events.append((phase, frac, msg)),
+    )
+    assert graph.number_of_edges() == 1
+    assert any("Overpass fallback" in msg for _, _, msg in events)

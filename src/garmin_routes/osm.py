@@ -163,7 +163,7 @@ class OverpassClient:
             progress_cb(
                 "graph",
                 0.0,
-                f"Fetching walkable network via Overpass (radius {radius_m} m)...",
+                f"Overpass fallback: fetching walkable network (radius {radius_m} m)...",
             )
         graph = self._run_with_fallback(
             ox.graph_from_point,
@@ -172,7 +172,7 @@ class OverpassClient:
             network_type="walk",
         )
         if progress_cb is not None:
-            progress_cb("graph", 0.5, "Walkable network downloaded")
+            progress_cb("graph", 0.5, "Overpass fallback: walkable network downloaded")
         return graph
 
     def fetch_green_areas(
@@ -183,7 +183,7 @@ class OverpassClient:
     ) -> gpd.GeoDataFrame:
         """Download green-area polygons around center within radius_m meters."""
         if progress_cb is not None:
-            progress_cb("graph", 0.55, "Fetching green-area polygons via Overpass...")
+            progress_cb("graph", 0.55, "Overpass fallback: fetching green-area polygons...")
         try:
             gdf = self._run_with_fallback(
                 ox.features_from_point,
@@ -197,7 +197,7 @@ class OverpassClient:
             logger.warning("Failed to fetch green areas, continuing without polygons: %s", exc)
             return empty_green_gdf()
         if progress_cb is not None:
-            progress_cb("graph", 0.75, "Green-area polygons downloaded")
+            progress_cb("graph", 0.75, "Overpass fallback: green-area polygons downloaded")
         return filter_polygon_gdf(gdf)
 
 
