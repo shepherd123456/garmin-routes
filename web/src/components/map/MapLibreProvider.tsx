@@ -1,6 +1,8 @@
+import "./maplibre-worker"
+
 import "maplibre-gl/dist/maplibre-gl.css"
 import type { FilterSpecification } from "maplibre-gl"
-import { useEffect, useMemo, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Map, {
   Layer,
   Marker,
@@ -16,9 +18,25 @@ import { PROFILE_COLORS, type MapProviderProps } from "./types"
 
 type LineLayerProps = Extract<LayerProps, { type: "line" }>
 
+const CASING_LAYER: LineLayerProps = {
+  id: "routes-casing",
+  type: "line",
+  source: "routes-source",
+  layout: {
+    "line-join": "round",
+    "line-cap": "round",
+  },
+  paint: {
+    "line-color": "#ffffff",
+    "line-width": 7,
+    "line-opacity": 0.9,
+  },
+}
+
 const UNSELECTED_LAYER: LineLayerProps = {
   id: "routes-unselected",
   type: "line",
+  source: "routes-source",
   layout: {
     "line-join": "round",
     "line-cap": "round",
@@ -35,14 +53,15 @@ const UNSELECTED_LAYER: LineLayerProps = {
       PROFILE_COLORS.far,
       PROFILE_COLORS.mixed,
     ],
-    "line-width": 3.5,
-    "line-opacity": 0.78,
+    "line-width": 4,
+    "line-opacity": 0.85,
   },
 }
 
 const SELECTED_LAYER: LineLayerProps = {
   id: "routes-selected",
   type: "line",
+  source: "routes-source",
   layout: {
     "line-join": "round",
     "line-cap": "round",
@@ -59,7 +78,7 @@ const SELECTED_LAYER: LineLayerProps = {
       PROFILE_COLORS.far,
       PROFILE_COLORS.mixed,
     ],
-    "line-width": 6.5,
+    "line-width": 6,
     "line-opacity": 1,
   },
 }
@@ -78,7 +97,12 @@ export function MapLibreProvider({
   onSelectRoute,
 }: MapProviderProps) {
   const mapRef = useRef<MapRef | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const basemapConfig = getBasemapConfig(basemap)
+
+  useEffect(() => {
+    setLoaded(false)
+  }, [basemap])
 
   const routeCollection = useMemo(() => {
     const features = filterVisibleRouteFeatures(routes, visibleProfiles)
@@ -87,6 +111,16 @@ export function MapLibreProvider({
       features,
     }
   }, [routes, visibleProfiles])
+
+  useEffect(() => {
+    if (import.meta.env.DEV) {
+      console.debug("[MapLibreProvider]", {
+        routeFeatures: routeCollection.features.length,
+        firstCoordinate: routeCollection.features[0]?.geometry.coordinates[0] ?? null,
+        loaded,
+      })
+    }
+  }, [routeCollection, loaded])
 
   const unselectedFilter = useMemo<FilterSpecification>(
     () =>
@@ -101,7 +135,7 @@ export function MapLibreProvider({
     [selectedRouteId],
   )
 
-  useEffect(() => {
+  const fitToRoutes = useCallback(() => {
     const map = mapRef.current
     if (!map) return
     const bounds = computeGeoJsonBounds(routes, visibleProfiles, selectedRouteId, null)
@@ -115,13 +149,18 @@ export function MapLibreProvider({
   }, [routes, visibleProfiles, selectedRouteId, fitBoundsPadding])
 
   useEffect(() => {
+    if (!loaded) return
+    fitToRoutes()
+  }, [loaded, fitToRoutes])
+
+  useEffect(() => {
     const map = mapRef.current
-    if (!map || (routes && routes.features.length > 0)) return
+    if (!loaded || !map || (routes && routes.features.length > 0)) return
     map.easeTo({
       center: [center.lon, center.lat],
       duration: 300,
     })
-  }, [center.lat, center.lon, routes])
+  }, [loaded, center.lat, center.lon, routes])
 
   const handleClick = (event: MapLayerMouseEvent) => {
     const clickedRoute = event.features?.find(
@@ -136,49 +175,64 @@ export function MapLibreProvider({
     }
   }
 
+  const hasRoutes = Boolean(routes && routes.features.length > 0)
+  const hasVisibleRoutes = routeCollection.features.length > 0
+
   return (
-    <Map
-      ref={mapRef}
-      initialViewState={{
-        longitude: center.lon,
-        latitude: center.lat,
-        zoom,
-      }}
-      mapStyle={basemapConfig.style}
-      interactive={interactive}
-      interactiveLayerIds={
-        routeCollection.features.length > 0
-          ? ["routes-unselected", "routes-selected"]
-          : undefined
-      }
-      onClick={handleClick}
-      cursor={onMapClick ? "crosshair" : "pointer"}
-      style={{ width: "100%", height: "100%" }}
-      attributionControl={{ compact: true }}
-    >
-      <NavigationControl position="top-left" showCompass={false} />
+    <>
+      <Map
+        key={basemap}
+        ref={mapRef}
+        initialViewState={{
+          longitude: center.lon,
+          latitude: center.lat,
+          zoom,
+        }}
+        mapStyle={basemapConfig.style}
+        interactive={interactive}
+        interactiveLayerIds={
+          hasVisibleRoutes ? ["routes-unselected", "routes-selected"] : undefined
+        }
+        onLoad={() => {
+          setLoaded(true)
+          fitToRoutes()
+        }}
+        onClick={handleClick}
+        cursor={onMapClick ? "crosshair" : "pointer"}
+        style={{ width: "100%", height: "100%" }}
+        attributionControl={{ compact: true }}
+      >
+        <NavigationControl position="top-left" showCompass={false} />
 
-      {routeCollection.features.length > 0 && (
-        <Source id="routes-source" type="geojson" data={routeCollection}>
-          <Layer {...UNSELECTED_LAYER} filter={unselectedFilter} />
-          <Layer {...SELECTED_LAYER} filter={selectedFilter} />
-        </Source>
-      )}
+        {hasVisibleRoutes && (
+          <Source id="routes-source" type="geojson" data={routeCollection}>
+            <Layer {...CASING_LAYER} />
+            <Layer {...UNSELECTED_LAYER} filter={unselectedFilter} />
+            <Layer {...SELECTED_LAYER} filter={selectedFilter} />
+          </Source>
+        )}
 
-      {start && (
-        <Marker longitude={start.lon} latitude={start.lat} anchor="bottom">
-          <div
-            title={start.label ?? "Start"}
-            className="flex flex-col items-center drop-shadow-md"
-          >
-            <span className="rounded-full border-2 border-white bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-              Start
-            </span>
-            <span className="h-2.5 w-0.5 bg-rose-600" />
-            <span className="size-2.5 rounded-full border-2 border-white bg-rose-600" />
-          </div>
-        </Marker>
+        {start && (
+          <Marker longitude={start.lon} latitude={start.lat} anchor="bottom">
+            <div
+              title={start.label ?? "Start"}
+              className="flex flex-col items-center drop-shadow-md"
+            >
+              <span className="rounded-full border-2 border-white bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                Start
+              </span>
+              <span className="h-2.5 w-0.5 bg-rose-600" />
+              <span className="size-2.5 rounded-full border-2 border-white bg-rose-600" />
+            </div>
+          </Marker>
+        )}
+      </Map>
+
+      {hasRoutes && !hasVisibleRoutes && (
+        <div className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm backdrop-blur-xs">
+          Trasy se nepodařilo vykreslit.
+        </div>
       )}
-    </Map>
+    </>
   )
 }

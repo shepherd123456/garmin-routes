@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from garmin_routes.api.schemas import (
     StartFeatureProperties,
 )
 from garmin_routes.api.storage import (
+    format_route_title,
     load_or_build_routes_zip,
     write_routes_geojson,
     write_status,
@@ -105,15 +107,23 @@ def execute_job(
     country_slug = _country_slug_for(request.start.country_code)
 
     def report(phase: str, progress: float, message: str) -> None:
-        write_status(
-            job_dir,
-            JobStatus(
-                state="running",
-                phase=phase,
-                progress=max(0.0, min(0.99, progress)),
-                message=message,
-            ),
-        )
+        try:
+            write_status(
+                job_dir,
+                JobStatus(
+                    state="running",
+                    phase=phase,
+                    progress=max(0.0, min(0.99, progress)),
+                    message=message,
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "Failed to write progress status for job %s (phase=%s)",
+                job_id,
+                phase,
+                exc_info=True,
+            )
 
     def on_core_progress(phase: str, frac: float, msg: str) -> None:
         clamped = max(0.0, min(1.0, frac))
@@ -121,13 +131,22 @@ def execute_job(
             report("tile_build", 0.05 + 0.15 * clamped, msg)
         elif phase == "tile_build":
             if country_slug is not None:
-                write_tile_status(tiles_dir, country_slug, "building", msg)
+                try:
+                    write_tile_status(tiles_dir, country_slug, "building", msg)
+                except Exception:  # noqa: BLE001
+                    logger.warning(
+                        "Failed to write tile status for %s during job %s",
+                        country_slug,
+                        job_id,
+                        exc_info=True,
+                    )
             report("tile_build", 0.20 + 0.35 * clamped, msg)
         elif phase == "graph":
             report("graph", 0.55 + 0.15 * clamped, msg)
         else:
             report("routing", 0.70 + 0.20 * clamped, msg)
 
+    job_t0 = time.perf_counter()
     try:
         report("graph", 0.05, "Loading map data...")
         radius_m = (
@@ -183,8 +202,12 @@ def execute_job(
         gpx_dir.mkdir(parents=True, exist_ok=True)
         exporter = exporter_factory() if exporter_factory else GpxExporter()
 
+        title_counts: dict[tuple[str, int], int] = {}
         for idx, res in enumerate(results, start=1):
             route_id = f"{job_id}-{res.profile.value}-{idx}"
+            km_rounded = int(round(round(res.length_km, 2)))
+            key = (res.profile.value, km_rounded)
+            title_counts[key] = title_counts.get(key, 0) + 1
             desc = (
                 f"Profile: {res.profile.value} | "
                 f"Length: {res.length_km:.2f} km | "
@@ -195,35 +218,50 @@ def execute_job(
             )
             exporter.write(
                 gpx_dir / f"{route_id}.gpx",
-                name=f"{res.profile.value} {res.length_km:.1f} km #{res.variant_index}",
+                name=format_route_title(
+                    start_label=request.start.label,
+                    profile=res.profile.value,
+                    length_km=res.length_km,
+                    index=title_counts[key],
+                ),
                 route=res.route,
                 description=desc,
             )
 
         geojson = _build_routes_geojson(job_id, request, results)
         write_routes_geojson(job_dir, geojson)
-        write_status(
-            job_dir,
-            JobStatus(
-                state="done",
-                phase="done",
-                progress=1.0,
-                message=f"Generated {len(results)} loop(s)",
-            ),
-        )
+        total_elapsed = time.perf_counter() - job_t0
+        logger.info("Job %s completed %d loop(s) in %.2fs", job_id, len(results), total_elapsed)
+        try:
+            write_status(
+                job_dir,
+                JobStatus(
+                    state="done",
+                    phase="done",
+                    progress=1.0,
+                    message=f"Generated {len(results)} loop(s)",
+                ),
+                max_wait_s=5.0,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to write final done status for job %s", job_id)
         (job_dir / "routes.zip").write_bytes(load_or_build_routes_zip(job_dir))
     except Exception as exc:  # noqa: BLE001
         logger.exception("Job %s failed", job_id)
-        write_status(
-            job_dir,
-            JobStatus(
-                state="error",
-                phase="error",
-                progress=0.0,
-                message="Route generation failed",
-                error=str(exc),
-            ),
-        )
+        try:
+            write_status(
+                job_dir,
+                JobStatus(
+                    state="error",
+                    phase="error",
+                    progress=0.0,
+                    message="Route generation failed",
+                    error=str(exc),
+                ),
+                max_wait_s=5.0,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to write final error status for job %s", job_id)
 
 
 def run_job_task(

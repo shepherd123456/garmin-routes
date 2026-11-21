@@ -3,32 +3,33 @@ import { MapView } from "@/components/map"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { copy } from "@/lib/copy"
 import { useStartSearch } from "../hooks/useStartSearch"
 import type { StartPointValue } from "../schema"
 
 interface StartLocationPickerProps {
   value: StartPointValue | null
+  country: string
   error?: string
   onChange: (start: StartPointValue) => void
 }
 
 export function StartLocationPicker({
   value,
+  country,
   error,
   onChange,
 }: StartLocationPickerProps) {
   const {
     query,
     setQuery,
-    country,
-    setCountry,
     candidates,
     searchError,
     isSearching,
     searchAddress,
     chooseCandidate,
     pickFromMap,
-  } = useStartSearch({ onSelectStart: onChange })
+  } = useStartSearch({ country, onSelectStart: onChange })
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
@@ -38,41 +39,36 @@ export function StartLocationPicker({
   }
 
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-[1fr_7rem_auto]">
-        <div className="space-y-1.5">
-          <Label htmlFor="start-search-input">Start location</Label>
+    <section className="space-y-4">
+      <h2 className="text-base font-semibold tracking-tight">
+        {copy.generate.step1Title}
+      </h2>
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <div className="flex-1 space-y-1.5">
+          <Label htmlFor="start-search-input">
+            {copy.generate.start.searchLabel}
+          </Label>
           <Input
             id="start-search-input"
-            placeholder="Address, city, or lat, lon"
+            placeholder={copy.generate.start.searchPlaceholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="start-country-input">Country (ISO)</Label>
-          <Input
-            id="start-country-input"
-            placeholder="e.g. cz"
-            maxLength={2}
-            value={country}
-            onChange={(e) => setCountry(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-        </div>
-        <div className="flex items-end">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={isSearching}
-            onClick={() => void searchAddress()}
-            className="w-full sm:w-auto"
-          >
-            <Search className="size-4" />
-            {isSearching ? "Searching..." : "Search"}
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={isSearching}
+          onClick={() => void searchAddress()}
+          className="w-full sm:w-auto"
+        >
+          <Search className="size-4" />
+          {isSearching
+            ? copy.generate.start.searchingButton
+            : copy.generate.start.searchButton}
+        </Button>
       </div>
 
       {searchError && (
@@ -84,7 +80,7 @@ export function StartLocationPicker({
       {candidates.length > 0 && (
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-muted-foreground">
-            Search results (select one):
+            {copy.generate.start.resultsHeading}
           </p>
           <ul className="divide-y rounded-lg border">
             {candidates.map((candidate, index) => {
@@ -120,8 +116,8 @@ export function StartLocationPicker({
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
             <MapPin className="size-3.5" />
             {value
-              ? `Selected: ${value.label} (${value.lat.toFixed(5)}, ${value.lon.toFixed(5)})`
-              : "Click anywhere on the map to set the start point"}
+              ? `${copy.generate.start.selectedPrefix} ${value.label} (${value.lat.toFixed(5)}, ${value.lon.toFixed(5)})`
+              : copy.generate.start.mapHint}
           </span>
           {value?.country_code && (
             <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] uppercase">
@@ -146,6 +142,6 @@ export function StartLocationPicker({
           {error}
         </p>
       )}
-    </div>
+    </section>
   )
 }

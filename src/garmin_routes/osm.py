@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,8 @@ from garmin_routes.exceptions import OverpassError
 from garmin_routes.models import Coordinate
 
 logger = logging.getLogger(__name__)
+
+ENRICHMENT_VERSION = 2  # Bump whenever enrich_graph_attributes logic changes.
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
 _STATUS_CODE_RE = re.compile(r"\b(429|502|503|504)\b")
@@ -257,6 +260,7 @@ def enrich_graph_attributes(
     progress_cb: Callable[[str, float, str], None] | None = None,
 ) -> None:
     """Populate 'unpaved' and 'green_share' attributes on all edges of graph."""
+    t0 = time.perf_counter()
     if "crs" not in graph.graph:
         graph.graph["crs"] = "epsg:4326"
     if progress_cb is not None:
@@ -273,14 +277,20 @@ def enrich_graph_attributes(
             edge_records.append((data, _edge_linestring(graph, u, v, data)))
 
     if not edge_records:
+        elapsed = time.perf_counter() - t0
+        logger.info("Surface and green enrichment (0 edges) in %.2fs", elapsed)
+        if progress_cb is not None:
+            progress_cb("graph", 1.0, f"Surface & green enrichment: {elapsed:.1f}s")
         return
 
     filtered_green = filter_polygon_gdf(green_gdf)
     if len(filtered_green) == 0:
         for data, _ in edge_records:
             data["green_share"] = 0.0
+        elapsed = time.perf_counter() - t0
+        logger.info("Surface and green enrichment (%d edges) in %.2fs", len(edge_records), elapsed)
         if progress_cb is not None:
-            progress_cb("graph", 1.0, "Graph enrichment complete")
+            progress_cb("graph", 1.0, f"Surface & green enrichment: {elapsed:.1f}s")
         return
 
     edges_gdf = gpd.GeoDataFrame(
@@ -313,8 +323,10 @@ def enrich_graph_attributes(
             frac = 0.75 + 0.25 * ((idx + 1) / total_edges)
             progress_cb("graph", frac, "Enriching graph with green coverage...")
 
+    elapsed = time.perf_counter() - t0
+    logger.info("Surface and green enrichment (%d edges) in %.2fs", total_edges, elapsed)
     if progress_cb is not None:
-        progress_cb("graph", 1.0, "Graph enrichment complete")
+        progress_cb("graph", 1.0, f"Surface & green enrichment: {elapsed:.1f}s")
 
 
 def normalize_loaded_graph_types(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:

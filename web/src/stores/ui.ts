@@ -2,8 +2,20 @@ import { create } from "zustand"
 import { devtools, persist } from "zustand/middleware"
 
 export type RouteProfile = "nature" | "mixed" | "far"
-export type BasemapId = "openfreemap" | "opentopomap" | "esri"
+export type BasemapId = "osm" | "opentopomap" | "esri"
 export type ThemePreference = "system" | "light" | "dark"
+
+function normalizeBasemap(value: unknown): BasemapId {
+  return value === "osm" || value === "opentopomap" || value === "esri"
+    ? value
+    : "osm"
+}
+
+function normalizeTheme(value: unknown): ThemePreference {
+  return value === "system" || value === "light" || value === "dark"
+    ? value
+    : "system"
+}
 
 export const ALL_PROFILES: readonly RouteProfile[] = ["nature", "mixed", "far"]
 
@@ -25,7 +37,7 @@ export const useUiStore = create<UiState>()(
       (set) => ({
         selectedRouteId: null,
         visibleProfiles: [...ALL_PROFILES],
-        basemap: "openfreemap",
+        basemap: "osm",
         theme: "system",
         setSelectedRouteId: (routeId) => set({ selectedRouteId: routeId }),
         toggleProfile: (profile) =>
@@ -42,11 +54,23 @@ export const useUiStore = create<UiState>()(
         setTheme: (theme) => set({ theme }),
       }),
       {
-        name: "garmin-routes-ui",
+        name: "garmin-routes-ui-v2",
+        version: 2,
         partialize: (state) => ({
           theme: state.theme,
           basemap: state.basemap,
         }),
+        migrate: (persistedState) => {
+          const state =
+            typeof persistedState === "object" && persistedState !== null
+              ? (persistedState as Record<string, unknown>)
+              : {}
+          return {
+            ...state,
+            basemap: normalizeBasemap(state.basemap),
+            theme: normalizeTheme(state.theme),
+          }
+        },
       },
     ),
     { name: "UiStore", enabled: import.meta.env.DEV },

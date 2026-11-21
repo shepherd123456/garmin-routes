@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -13,9 +15,9 @@ from fastapi.testclient import TestClient
 from garmin_routes.api.app import create_app
 from garmin_routes.api.locks import country_build_lock, resolve_country_region
 from garmin_routes.api.runner import ProcessJobRunner
-from garmin_routes.api.schemas import JobCreateRequest, StartPoint
+from garmin_routes.api.schemas import JobCreateRequest, JobStatus, StartPoint
 from garmin_routes.api.settings import Settings
-from garmin_routes.api.storage import cleanup_old_jobs, read_routes_geojson, read_status
+from garmin_routes.api.storage import cleanup_old_jobs, read_routes_geojson, read_status, write_status
 from garmin_routes.api.worker import execute_data_build, execute_job
 import json
 import pyarrow as pa
@@ -23,7 +25,11 @@ import pyarrow.parquet as pq
 import pytest
 
 from garmin_routes.config import LoopProfile
-from garmin_routes.extract import LoopMapLoader, _WAYS_ARROW_SCHEMA
+from garmin_routes.extract import (
+    _ENRICHED_GRAPH_MEMORY_CACHE,
+    LoopMapLoader,
+    _WAYS_ARROW_SCHEMA,
+)
 from garmin_routes.loops import LoopPlanner, LoopResult
 from garmin_routes.models import Coordinate, Route, Waypoint
 
@@ -114,8 +120,88 @@ def test_execute_job_with_fake_core_writes_artifacts(tmp_path: Path) -> None:
     geojson = read_routes_geojson(job_dir)
     assert len(geojson.features) == 2
     assert geojson.features[1].properties.id == "job123-nature-1"
-    assert (job_dir / "gpx" / "job123-nature-1.gpx").is_file()
-    assert (job_dir / "routes.zip").is_file()
+    gpx_file = job_dir / "gpx" / "job123-nature-1.gpx"
+    assert gpx_file.is_file()
+    gpx_text = gpx_file.read_text(encoding="utf-8")
+    assert "<name>Olomouc - Příroda 10 km #1</name>" in gpx_text
+
+    zip_path = job_dir / "routes.zip"
+    assert zip_path.is_file()
+    with zipfile.ZipFile(zip_path) as zf:
+        assert zf.namelist() == ["olomouc_priroda_10km_1.gpx"]
+
+
+def test_execute_job_writes_czech_gpx_titles_for_all_profiles(tmp_path: Path) -> None:
+    class _MultiProfilePlanner:
+        def __init__(self, _graph: nx.MultiDiGraph) -> None:
+            pass
+
+        def build_loops(
+            self,
+            start: Coordinate,
+            targets_km: list[float],
+            profiles: list[LoopProfile],
+            variants: int,
+            tolerance: float,
+            min_reach_ratio: float,
+            progress_cb: Any = None,
+        ) -> list[LoopResult]:
+            route = Route(
+                track=[start, Coordinate(lat=start.lat + 0.01, lon=start.lon + 0.01), start],
+                waypoints=[Waypoint("Start/Finish", start)],
+                length_m=12_000.0,
+            )
+            return [
+                LoopResult(
+                    file_name=f"{p.value}_12km_1.gpx",
+                    profile=p,
+                    target_km=12.0,
+                    variant_index=1,
+                    route=route,
+                    length_km=12.0,
+                    green_share_pct=60.0,
+                    unpaved_share_pct=30.0,
+                    max_distance_from_start_km=4.0,
+                    overlap_pct=5.0,
+                    hotspots_used=1,
+                )
+                for p in profiles
+            ]
+
+    job_dir = tmp_path / "jobs" / "jobcz"
+    req = JobCreateRequest(
+        start=StartPoint(lat=49.5938, lon=17.2509, label="Olomouc", country_code="cz"),
+        min_km=12.0,
+        max_km=12.0,
+        steps=1,
+        profiles=["nature", "mixed", "far"],
+        variants=1,
+    )
+    execute_job(
+        job_id="jobcz",
+        request=req,
+        job_dir=job_dir,
+        data_dir=tmp_path,
+        loader_factory=lambda _d: _FakeLoader(),
+        planner_factory=lambda g: _MultiProfilePlanner(g),
+    )
+
+    assert "<name>Olomouc - Příroda 12 km #1</name>" in (
+        job_dir / "gpx" / "jobcz-nature-1.gpx"
+    ).read_text(encoding="utf-8")
+    assert "<name>Olomouc - Mix 12 km #1</name>" in (
+        job_dir / "gpx" / "jobcz-mixed-2.gpx"
+    ).read_text(encoding="utf-8")
+    assert "<name>Olomouc - Nejdál 12 km #1</name>" in (
+        job_dir / "gpx" / "jobcz-far-3.gpx"
+    ).read_text(encoding="utf-8")
+
+    with zipfile.ZipFile(job_dir / "routes.zip") as zf:
+        assert sorted(zf.namelist()) == [
+            "olomouc_mix_12km_1.gpx",
+            "olomouc_nejdal_12km_1.gpx",
+            "olomouc_priroda_12km_1.gpx",
+        ]
 
 
 def test_execute_data_build_with_fake_core(tmp_path: Path) -> None:
@@ -459,3 +545,295 @@ def test_loop_map_loader_reports_overpass_fallback_when_no_local_data(tmp_path: 
     )
     assert graph.number_of_edges() == 1
     assert any("Overpass fallback" in msg for _, _, msg in events)
+
+
+def test_execute_job_retries_replace_on_permission_error_with_concurrent_reader(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job_dir = tmp_path / "jobs" / "job_retry"
+    write_status(job_dir, JobStatus(state="queued", phase="queued", progress=0.0, message="Queued"))
+
+    real_replace = os.replace
+    replace_calls = {"failures": 0, "total": 0}
+    lock = threading.Lock()
+
+    def flaky_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        with lock:
+            replace_calls["total"] += 1
+            if str(dst).endswith("status.json") and replace_calls["failures"] < 2:
+                replace_calls["failures"] += 1
+                raise PermissionError(13, "Access is denied")
+        real_replace(src, dst)
+
+    monkeypatch.setattr("garmin_routes.api.storage.os.replace", flaky_replace)
+
+    stop_reader = threading.Event()
+    reader_errors: list[Exception] = []
+
+    def reader_loop() -> None:
+        status_path = job_dir / "status.json"
+        try:
+            with status_path.open("r", encoding="utf-8") as held:
+                held.read()
+                time.sleep(0.05)
+            while not stop_reader.is_set():
+                read_status(job_dir)
+                time.sleep(0.01)
+        except Exception as exc:  # noqa: BLE001
+            reader_errors.append(exc)
+
+    reader_thread = threading.Thread(target=reader_loop, daemon=True)
+    reader_thread.start()
+    try:
+        req = JobCreateRequest(
+            start=StartPoint(lat=49.5938, lon=17.2509, label="Olomouc", country_code="cz"),
+            min_km=10.0,
+            max_km=12.0,
+            steps=2,
+            profiles=["nature"],
+            variants=1,
+        )
+        execute_job(
+            job_id="job_retry",
+            request=req,
+            job_dir=job_dir,
+            data_dir=tmp_path,
+            loader_factory=lambda _d: _FakeLoader(),
+            planner_factory=lambda g: _FakePlanner(g),
+        )
+    finally:
+        stop_reader.set()
+        reader_thread.join(timeout=5.0)
+
+    assert reader_errors == []
+    assert replace_calls["failures"] == 2
+    assert replace_calls["total"] >= 3
+    assert read_status(job_dir).state == "done"
+    assert (job_dir / "routes.geojson").is_file()
+    assert not list(job_dir.glob(".status-*.tmp"))
+
+
+def test_execute_job_ignores_failing_progress_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job_dir = tmp_path / "jobs" / "job_prog_fail"
+    progress_attempts = {"count": 0}
+    real_write_status = write_status
+
+    def failing_progress_write(
+        target_dir: Path,
+        job_status: JobStatus,
+        max_wait_s: float | None = None,
+    ) -> None:
+        if job_status.state == "running":
+            progress_attempts["count"] += 1
+            raise PermissionError(13, "Locked during progress")
+        real_write_status(target_dir, job_status, max_wait_s=max_wait_s)
+
+    monkeypatch.setattr("garmin_routes.api.worker.write_status", failing_progress_write)
+
+    req = JobCreateRequest(
+        start=StartPoint(lat=49.5938, lon=17.2509, label="Olomouc", country_code="cz"),
+        min_km=10.0,
+        max_km=12.0,
+        steps=2,
+        profiles=["nature"],
+        variants=1,
+    )
+    execute_job(
+        job_id="job_prog_fail",
+        request=req,
+        job_dir=job_dir,
+        data_dir=tmp_path,
+        loader_factory=lambda _d: _FakeLoader(),
+        planner_factory=lambda g: _FakePlanner(g),
+    )
+
+    assert progress_attempts["count"] >= 1
+    assert read_status(job_dir).state == "done"
+    assert (job_dir / "routes.geojson").is_file()
+    assert (job_dir / "gpx" / "job_prog_fail-nature-1.gpx").is_file()
+
+
+def test_second_job_different_start_and_max_km_in_same_tiles_skips_enrichment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir = tmp_path / "data"
+    cache_dir = tmp_path / "cache"
+    tile_dir = data_dir / "tiles" / "europe_czech-republic"
+    tile_dir.mkdir(parents=True)
+
+    # Synthetic way inside tile (198, 69): lat in [49.50, 49.75), lon in [17.25, 17.50)
+    rows = [
+        {
+            "way_id": 1,
+            "node_ids": [1, 2, 3],
+            "lons": [17.3000, 17.3050, 17.3100],
+            "lats": [49.6000, 49.6050, 49.6000],
+            "highway": "path",
+            "surface": "gravel",
+            "tracktype": None,
+            "smoothness": None,
+            "sac_scale": None,
+            "footway": None,
+            "sidewalk": None,
+            "name": "Tile Path",
+        }
+    ]
+    pq.write_table(
+        pa.Table.from_pylist(rows, schema=_WAYS_ARROW_SCHEMA),
+        tile_dir / "ways_198_69.parquet",
+    )
+    (tile_dir / "manifest.json").write_text(
+        json.dumps({"version": 1, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
+        encoding="utf-8",
+    )
+
+    class _ForbidDownloader:
+        def ensure_extract(self, *_args: Any, **_kwargs: Any) -> Path:
+            raise AssertionError("Downloader should not be called when tiles already exist")
+
+    class _ForbidOverpass:
+        def fetch_walkable_graph(self, *_args: Any, **_kwargs: Any) -> nx.MultiDiGraph:
+            raise AssertionError("Overpass should not be called when tiles already exist")
+
+        def fetch_green_areas(self, *_args: Any, **_kwargs: Any) -> gpd.GeoDataFrame:
+            raise AssertionError("Overpass should not be called when tiles already exist")
+
+    enrich_calls = {"count": 0}
+    import garmin_routes.extract as extract_mod
+
+    real_enrich = extract_mod.enrich_graph_attributes
+
+    def counting_enrich(
+        graph: nx.MultiDiGraph,
+        green_gdf: gpd.GeoDataFrame | None = None,
+        progress_cb: Any = None,
+    ) -> None:
+        enrich_calls["count"] += 1
+        real_enrich(graph, green_gdf, progress_cb=progress_cb)
+
+    monkeypatch.setattr(extract_mod, "enrich_graph_attributes", counting_enrich)
+
+    recorded_messages: dict[str, list[tuple[str, str]]] = {"job1": [], "job2": [], "job3": []}
+    real_write_status = write_status
+
+    def make_loader(resolved_data_dir: Path) -> LoopMapLoader:
+        return LoopMapLoader(
+            overpass_client=_ForbidOverpass(),  # type: ignore[arg-type]
+            downloader=_ForbidDownloader(),  # type: ignore[arg-type]
+            cache_dir=cache_dir,
+            data_dir=resolved_data_dir,
+        )
+
+    def run_for(job_id: str, start: StartPoint, max_km: float) -> None:
+        job_dir = tmp_path / "jobs" / job_id
+
+        def spy_write_status(
+            target_dir: Path,
+            job_status: JobStatus,
+            max_wait_s: float | None = None,
+        ) -> None:
+            recorded_messages[job_id].append((job_status.phase, job_status.message))
+            real_write_status(target_dir, job_status, max_wait_s=max_wait_s)
+
+        monkeypatch.setattr("garmin_routes.api.worker.write_status", spy_write_status)
+        req = JobCreateRequest(
+            start=start,
+            min_km=3.0,
+            max_km=max_km,
+            steps=1,
+            profiles=["nature"],
+            variants=1,
+        )
+        execute_job(
+            job_id=job_id,
+            request=req,
+            job_dir=job_dir,
+            data_dir=data_dir,
+            loader_factory=make_loader,
+            planner_factory=lambda g: _FakePlanner(g),
+            map_data_dir=data_dir,
+            cache_dir=cache_dir,
+        )
+        assert read_status(job_dir).state == "done"
+
+    run_for(
+        "job1",
+        StartPoint(lat=49.6000, lon=17.3000, label="Place A", country_code="cz"),
+        max_km=4.0,
+    )
+    assert enrich_calls["count"] == 1
+    assert any("Tiles to graph:" in msg for _, msg in recorded_messages["job1"])
+    assert any("Surface & green enrichment:" in msg for _, msg in recorded_messages["job1"])
+
+    # Second job: different start & different max_km within the same tile (198, 69) -> memory cache hit
+    run_for(
+        "job2",
+        StartPoint(lat=49.6150, lon=17.3200, label="Place B", country_code="cz"),
+        max_km=7.0,
+    )
+    assert enrich_calls["count"] == 1
+    assert ("graph", "Mapa okolí byla už připravená") in recorded_messages["job2"]
+
+    # Third job after clearing in-memory LRU cache -> disk cache hit, still no enrichment
+    _ENRICHED_GRAPH_MEMORY_CACHE.clear()
+    run_for(
+        "job3",
+        StartPoint(lat=49.6250, lon=17.3300, label="Place C", country_code="cz"),
+        max_km=9.0,
+    )
+    assert enrich_calls["count"] == 1
+    assert ("graph", "Mapa okolí byla už připravená") in recorded_messages["job3"]
+
+
+def test_enriched_graph_memory_cache_keeps_last_two_entries(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    cache_dir = tmp_path / "cache"
+    tile_dir = data_dir / "tiles" / "europe_czech-republic"
+    tile_dir.mkdir(parents=True)
+    (tile_dir / "manifest.json").write_text(
+        json.dumps({"version": 1, "tile_deg": 0.25, "way_count": 3, "green_count": 0, "tile_count": 3}),
+        encoding="utf-8",
+    )
+
+    for idx, (ty, tx) in enumerate(((198, 69), (199, 69), (200, 69))):
+        lat = ty * 0.25 + 0.1
+        lon = tx * 0.25 + 0.1
+        rows = [
+            {
+                "way_id": idx + 1,
+                "node_ids": [idx * 2 + 1, idx * 2 + 2],
+                "lons": [lon, lon + 0.001],
+                "lats": [lat, lat + 0.001],
+                "highway": "path",
+                "surface": "gravel",
+                "tracktype": None,
+                "smoothness": None,
+                "sac_scale": None,
+                "footway": None,
+                "sidewalk": None,
+                "name": f"Path {idx}",
+            }
+        ]
+        pq.write_table(
+            pa.Table.from_pylist(rows, schema=_WAYS_ARROW_SCHEMA),
+            tile_dir / f"ways_{ty}_{tx}.parquet",
+        )
+
+    loader = LoopMapLoader(cache_dir=cache_dir, data_dir=data_dir)
+    resolved_cache = str(cache_dir.resolve())
+    for ty, tx in ((198, 69), (199, 69), (200, 69)):
+        loader.load(
+            center=Coordinate(ty * 0.25 + 0.1, tx * 0.25 + 0.1),
+            radius_m=500,
+            source="auto",
+            country_code="cz",
+        )
+
+    keys_for_cache = [k for k in _ENRICHED_GRAPH_MEMORY_CACHE if k[0] == resolved_cache]
+    assert len(keys_for_cache) == 2
+    assert [k[1] for k in keys_for_cache] == [((199, 69),), ((200, 69),)]

@@ -55,7 +55,7 @@ describe("GeneratePage", () => {
     useUiStore.setState({
       selectedRouteId: null,
       visibleProfiles: ["nature", "mixed", "far"],
-      basemap: "openfreemap",
+      basemap: "osm",
       theme: "system",
     })
   })
@@ -65,17 +65,21 @@ describe("GeneratePage", () => {
     vi.restoreAllMocks()
   })
 
-  it("requires a start point before submitting", async () => {
-    const user = userEvent.setup()
+  it("disables submit button with explanation until start point is selected", () => {
     renderGeneratePage()
 
-    await user.click(screen.getByRole("button", { name: /generate loops/i }))
+    expect(screen.getByText("1. Odkud poběžíš?")).toBeInTheDocument()
+    expect(screen.getByText("2. Jak daleko?")).toBeInTheDocument()
+    expect(screen.getByText("3. Jaký typ trasy?")).toBeInTheDocument()
+
+    const submitButton = screen.getByRole("button", { name: /najít trasy/i })
+    expect(submitButton).toBeDisabled()
     expect(
-      await screen.findByText(/search for a start address or click on the map/i),
+      screen.getByText(/nejprve vyber místo startu/i),
     ).toBeInTheDocument()
   })
 
-  it("searches address on submit, selects candidate, and navigates on job creation", async () => {
+  it("submits address on Enter, auto-selects single result, and navigates on job creation", async () => {
     const user = userEvent.setup()
     const geocodeSpy = vi.spyOn(api, "geocodeAddress").mockResolvedValue([
       {
@@ -84,29 +88,44 @@ describe("GeneratePage", () => {
         lon: 17.2509,
         country_code: "cz",
       },
-      {
-        label: "Olomouc-Holice",
-        lat: 49.57,
-        lon: 17.28,
-        country_code: "cz",
-      },
     ])
+    const statusSpy = vi.spyOn(api, "fetchDataStatus").mockResolvedValue({
+      countries: [
+        {
+          country: "cz",
+          exists: true,
+          size_bytes: 950_000_000,
+          built_at: "2026-10-01T10:00:00Z",
+          state: "ready",
+          message: null,
+        },
+      ],
+    })
     const createJobSpy = vi
       .spyOn(api, "createJob")
       .mockResolvedValue({ job_id: "job-abc" })
 
     renderGeneratePage()
 
-    await user.type(screen.getByLabelText(/start location/i), "Olomouc")
-    expect(geocodeSpy).not.toHaveBeenCalled()
+    const searchInput = screen.getByLabelText(/adresa nebo místo startu/i)
+    await user.type(searchInput, "Olomouc{enter}")
 
-    await user.click(screen.getByRole("button", { name: /^search$/i }))
     expect(geocodeSpy).toHaveBeenCalledWith({ query: "Olomouc", country: null })
-
-    await user.click(await screen.findByText("Olomouc, Czechia"))
     expect(screen.getByTestId("mock-map-start")).toHaveTextContent("49.5938,17.2509")
+    await waitFor(() => {
+      expect(statusSpy).toHaveBeenCalled()
+    })
+    expect(
+      await screen.findByText("Mapová data jsou připravená"),
+    ).toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: /generate loops/i }))
+    await user.click(screen.getByRole("button", { name: /^10 km$/i }))
+    await user.click(screen.getByRole("button", { name: /mix/i }))
+
+    const submitButton = screen.getByRole("button", { name: /najít trasy/i })
+    expect(submitButton).toBeEnabled()
+    await user.click(submitButton)
+
     await waitFor(() => {
       expect(createJobSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -116,14 +135,55 @@ describe("GeneratePage", () => {
             label: "Olomouc, Czechia",
             country_code: "cz",
           },
-          min_km: 10,
-          max_km: 15,
+          min_km: 9,
+          max_km: 11,
           steps: 3,
           variants: 2,
+          profiles: ["nature", "far"],
         }),
       )
     })
     expect(await screen.findByText("Results Route")).toBeInTheDocument()
+  })
+
+  it("shows missing-data notice when selected country cache is missing", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "geocodeAddress").mockResolvedValue([
+      {
+        label: "Wien, Austria",
+        lat: 48.2082,
+        lon: 16.3738,
+        country_code: "at",
+      },
+    ])
+    vi.spyOn(api, "fetchDataStatus").mockResolvedValue({ countries: [] })
+
+    renderGeneratePage()
+
+    await user.type(screen.getByLabelText(/adresa nebo místo startu/i), "Wien")
+    await user.click(screen.getByRole("button", { name: /^hledat$/i }))
+
+    expect(
+      await screen.findByText(
+        /pro tuto zemi se musí jednorázově stáhnout mapa \(asi 950 MB, zhruba 20 minut\)/i,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it("shows friendly message when nothing is found and keeps advanced collapsed", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "geocodeAddress").mockResolvedValue([])
+
+    renderGeneratePage()
+
+    expect(screen.queryByLabelText(/země \(iso kód\)/i)).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /pokročilé/i }))
+    expect(screen.getByLabelText(/země \(iso kód\)/i)).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText(/adresa nebo místo startu/i), "NeexistujeXYZ")
+    await user.click(screen.getByRole("button", { name: /^hledat$/i }))
+
+    expect(await screen.findByText(/nic jsme nenašli/i)).toBeInTheDocument()
   })
 
   it("allows picking start point by clicking the map", async () => {
@@ -132,5 +192,6 @@ describe("GeneratePage", () => {
 
     await user.click(screen.getByRole("button", { name: /pick map point/i }))
     expect(screen.getByTestId("mock-map-start")).toHaveTextContent("50.0755,14.4378")
+    expect(screen.getByRole("button", { name: /najít trasy/i })).toBeEnabled()
   })
 })

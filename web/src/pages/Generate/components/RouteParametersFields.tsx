@@ -1,20 +1,26 @@
-import { ChevronDown, ChevronRight } from "lucide-react"
-import { useState } from "react"
-import {
-  Controller,
-  type Control,
-  type FieldErrors,
-  type UseFormRegister,
-  type UseFormSetValue,
-  type UseFormWatch,
+import { Compass, Navigation, Trees } from "lucide-react"
+import type {
+  Control,
+  FieldErrors,
+  UseFormRegister,
+  UseFormSetValue,
+  UseFormWatch,
 } from "react-hook-form"
-import { PROFILE_COLORS, PROFILE_LABELS } from "@/components/map"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Slider } from "@/components/ui/slider"
+import { PROFILE_COLORS } from "@/components/map"
+import { Button } from "@/components/ui/button"
+import { copy } from "@/lib/copy"
+import { cn } from "@/lib/utils"
 import { ALL_PROFILES, type RouteProfile } from "@/stores/ui"
 import type { GenerateFormValues } from "../schema"
+import { AdvancedOptionsSection } from "./AdvancedOptionsSection"
+
+const QUICK_DISTANCES = [5, 8, 10, 12, 15, 20] as const
+
+const PROFILE_ICONS: Record<RouteProfile, typeof Trees> = {
+  nature: Trees,
+  mixed: Compass,
+  far: Navigation,
+}
 
 interface RouteParametersFieldsProps {
   control: Control<GenerateFormValues>
@@ -22,6 +28,8 @@ interface RouteParametersFieldsProps {
   watch: UseFormWatch<GenerateFormValues>
   setValue: UseFormSetValue<GenerateFormValues>
   errors: FieldErrors<GenerateFormValues>
+  country: string
+  onCountryChange: (value: string) => void
 }
 
 export function RouteParametersFields({
@@ -30,216 +38,123 @@ export function RouteParametersFields({
   watch,
   setValue,
   errors,
+  country,
+  onCountryChange,
 }: RouteParametersFieldsProps) {
-  const [showAdvanced, setShowAdvanced] = useState(false)
   const minKm = watch("min_km")
   const maxKm = watch("max_km")
   const selectedProfiles = watch("profiles")
 
-  const toggleProfile = (profile: RouteProfile, checked: boolean) => {
-    const next = checked
-      ? Array.from(new Set([...selectedProfiles, profile]))
-      : selectedProfiles.filter((item) => item !== profile)
+  const applyQuickDistance = (targetKm: number) => {
+    const lo = Math.round(targetKm * 0.9 * 10) / 10
+    const hi = Math.round(targetKm * 1.1 * 10) / 10
+    setValue("min_km", lo, { shouldValidate: true })
+    setValue("max_km", hi, { shouldValidate: true })
+  }
+
+  const toggleProfile = (profile: RouteProfile) => {
+    const isSelected = selectedProfiles.includes(profile)
+    const next = isSelected
+      ? selectedProfiles.filter((item) => item !== profile)
+      : [...selectedProfiles, profile]
     setValue("profiles", next, { shouldValidate: true })
   }
 
   return (
-    <div className="space-y-5">
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <Label>Distance range (km)</Label>
+    <div className="space-y-6">
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-base font-semibold tracking-tight">
+            {copy.generate.step2Title}
+          </h2>
           <span className="font-mono text-xs text-muted-foreground">
-            {minKm.toFixed(1)} – {maxKm.toFixed(1)} km
+            {copy.generate.distance.rangeSummary(minKm, maxKm)}
           </span>
         </div>
-        <Slider
-          min={3}
-          max={50}
-          step={0.5}
-          value={[minKm, maxKm]}
-          aria-label="Distance range in kilometers"
-          onValueChange={(val) => {
-            if (Array.isArray(val) && val.length >= 2) {
-              const [lo, hi] = val
-              setValue("min_km", Math.min(lo, hi), { shouldValidate: true })
-              setValue("max_km", Math.max(lo, hi), { shouldValidate: true })
-            }
-          }}
-        />
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <Label htmlFor="min-km-input" className="text-xs text-muted-foreground">
-              Min (km)
-            </Label>
-            <Input
-              id="min-km-input"
-              type="number"
-              step={0.5}
-              min={3}
-              max={50}
-              {...register("min_km", { valueAsNumber: true })}
-            />
-            {errors.min_km && (
-              <p className="text-xs text-destructive">{errors.min_km.message}</p>
-            )}
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="max-km-input" className="text-xs text-muted-foreground">
-              Max (km)
-            </Label>
-            <Input
-              id="max-km-input"
-              type="number"
-              step={0.5}
-              min={3}
-              max={50}
-              {...register("max_km", { valueAsNumber: true })}
-            />
-            {errors.max_km && (
-              <p className="text-xs text-destructive">{errors.max_km.message}</p>
-            )}
-          </div>
-        </div>
-      </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="steps-input">Distance steps (1–5)</Label>
-          <Input
-            id="steps-input"
-            type="number"
-            min={1}
-            max={5}
-            {...register("steps", { valueAsNumber: true })}
-          />
-          {errors.steps && (
-            <p className="text-xs text-destructive">{errors.steps.message}</p>
-          )}
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="variants-input">Variants per step (1–3)</Label>
-          <Input
-            id="variants-input"
-            type="number"
-            min={1}
-            max={3}
-            {...register("variants", { valueAsNumber: true })}
-          />
-          {errors.variants && (
-            <p className="text-xs text-destructive">{errors.variants.message}</p>
-          )}
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <Label>Route profiles</Label>
-        <div className="flex flex-wrap gap-4">
-          {ALL_PROFILES.map((profile) => {
-            const checked = selectedProfiles.includes(profile)
+        <div
+          className="flex flex-wrap gap-2"
+          role="group"
+          aria-label={copy.generate.distance.quickLabel}
+        >
+          {QUICK_DISTANCES.map((km) => {
+            const expectedMin = Math.round(km * 0.9 * 10) / 10
+            const expectedMax = Math.round(km * 1.1 * 10) / 10
+            const isActive =
+              Math.abs(minKm - expectedMin) < 0.05 &&
+              Math.abs(maxKm - expectedMax) < 0.05
             return (
-              <label
-                key={profile}
-                className="flex cursor-pointer items-center gap-2 text-sm select-none"
+              <Button
+                key={km}
+                type="button"
+                variant={isActive ? "default" : "outline"}
+                aria-pressed={isActive}
+                onClick={() => applyQuickDistance(km)}
               >
-                <Checkbox
-                  checked={checked}
-                  onCheckedChange={(next) => toggleProfile(profile, Boolean(next))}
-                />
-                <span
-                  className="inline-block size-2.5 rounded-full"
-                  style={{ backgroundColor: PROFILE_COLORS[profile] }}
-                />
-                <span>{PROFILE_LABELS[profile]}</span>
-              </label>
+                {copy.generate.distance.quickKm(km)}
+              </Button>
             )
           })}
         </div>
-        {errors.profiles && (
-          <p className="text-xs text-destructive">{errors.profiles.message}</p>
-        )}
-      </div>
+      </section>
 
-      <div className="rounded-lg border">
-        <button
-          type="button"
-          onClick={() => setShowAdvanced((prev) => !prev)}
-          className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
-        >
-          <span>Advanced routing options</span>
-          {showAdvanced ? (
-            <ChevronDown className="size-4" />
-          ) : (
-            <ChevronRight className="size-4" />
-          )}
-        </button>
+      <section className="space-y-3">
+        <h2 className="text-base font-semibold tracking-tight">
+          {copy.generate.step3Title}
+        </h2>
 
-        {showAdvanced && (
-          <div className="grid gap-4 border-t p-3 sm:grid-cols-3">
-            <div className="space-y-1">
-              <Label htmlFor="tolerance-input" className="text-xs">
-                Length tolerance
-              </Label>
-              <Input
-                id="tolerance-input"
-                type="number"
-                step={0.01}
-                min={0.01}
-                max={0.5}
-                {...register("tolerance", { valueAsNumber: true })}
-              />
-              {errors.tolerance && (
-                <p className="text-xs text-destructive">{errors.tolerance.message}</p>
-              )}
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor="min-reach-input" className="text-xs">
-                Min reach ratio
-              </Label>
-              <Input
-                id="min-reach-input"
-                type="number"
-                step={0.01}
-                min={0}
-                max={0.5}
-                {...register("min_reach_ratio", { valueAsNumber: true })}
-              />
-              {errors.min_reach_ratio && (
-                <p className="text-xs text-destructive">
-                  {errors.min_reach_ratio.message}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor="radius-input" className="text-xs">
-                Map radius (m, optional)
-              </Label>
-              <Controller
-                control={control}
-                name="radius_m"
-                render={({ field }) => (
-                  <Input
-                    id="radius-input"
-                    type="number"
-                    min={1000}
-                    max={50000}
-                    placeholder="Auto"
-                    value={field.value ?? ""}
-                    onChange={(e) => {
-                      const raw = e.target.value.trim()
-                      field.onChange(raw === "" ? null : Number(raw))
-                    }}
-                  />
+        <div className="grid gap-3 sm:grid-cols-3">
+          {ALL_PROFILES.map((profile) => {
+            const checked = selectedProfiles.includes(profile)
+            const Icon = PROFILE_ICONS[profile]
+            const profileCopy = copy.generate.profiles[profile]
+            return (
+              <button
+                key={profile}
+                type="button"
+                aria-pressed={checked}
+                onClick={() => toggleProfile(profile)}
+                className={cn(
+                  "flex flex-col items-start gap-2 rounded-xl border p-4 text-left transition-colors",
+                  checked
+                    ? "border-primary bg-primary/5 ring-1 ring-primary"
+                    : "border-border bg-card opacity-70 hover:opacity-100",
                 )}
-              />
-              {errors.radius_m && (
-                <p className="text-xs text-destructive">{errors.radius_m.message}</p>
-              )}
-            </div>
-          </div>
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold">
+                    <Icon className="size-4 shrink-0" />
+                    {profileCopy.title}
+                  </span>
+                  <span
+                    className="inline-block size-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: PROFILE_COLORS[profile] }}
+                  />
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {profileCopy.description}
+                </p>
+              </button>
+            )
+          })}
+        </div>
+
+        {errors.profiles && (
+          <p className="text-xs text-destructive" role="alert">
+            {errors.profiles.message}
+          </p>
         )}
-      </div>
+      </section>
+
+      <AdvancedOptionsSection
+        control={control}
+        register={register}
+        watch={watch}
+        setValue={setValue}
+        errors={errors}
+        country={country}
+        onCountryChange={onCountryChange}
+      />
     </div>
   )
 }

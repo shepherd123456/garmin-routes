@@ -1,0 +1,215 @@
+import { ArrowDown, ArrowUp, ArrowUpDown, Download } from "lucide-react"
+import { useMemo, useState } from "react"
+import { PROFILE_COLORS } from "@/components/map"
+import { Badge } from "@/components/ui/badge"
+import { buttonVariants } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { routeGpxUrl, type RouteFeature } from "@/lib/api"
+import { cn } from "@/lib/utils"
+import type { RouteProfile } from "@/stores/ui"
+import { RESULTS_COPY } from "../copy"
+
+interface RouteRow {
+  id: string
+  profile: "mixed" | "nature" | "far"
+  length_km: number
+  green_pct: number
+  unpaved_pct: number
+  max_dist_km: number
+  overlap_pct: number
+  hotspots_used: number
+  geometry: {
+    type: "LineString"
+    coordinates: number[][]
+  }
+}
+
+interface RoutesTableProps {
+  routes: RouteFeature[]
+  visibleProfiles: RouteProfile[]
+  selectedRouteId: string | null
+  onSelectRoute: (routeId: string | null) => void
+}
+
+function SortIcon({ direction }: { direction: false | "asc" | "desc" }) {
+  if (direction === "asc") {
+    return <ArrowUp className="size-3.5" aria-hidden="true" />
+  }
+  if (direction === "desc") {
+    return <ArrowDown className="size-3.5" aria-hidden="true" />
+  }
+  return <ArrowUpDown className="size-3.5 opacity-50" aria-hidden="true" />
+}
+
+type SortableColumn =
+  | "profile"
+  | "length_km"
+  | "green_pct"
+  | "unpaved_pct"
+  | "max_dist_km"
+  | "overlap_pct"
+  | "hotspots_used"
+
+export function RoutesTable({
+  routes,
+  visibleProfiles,
+  selectedRouteId,
+  onSelectRoute,
+}: RoutesTableProps) {
+  const [sortKey, setSortKey] = useState<SortableColumn>("length_km")
+  const [sortDesc, setSortDesc] = useState<boolean>(false)
+
+  const handleSort = (column: SortableColumn) => {
+    if (sortKey === column) {
+      setSortDesc((prev) => !prev)
+    } else {
+      setSortKey(column)
+      setSortDesc(false)
+    }
+  }
+
+  const sortedRoutes = useMemo<RouteRow[]>(() => {
+    const filtered = routes
+      .filter((route) => visibleProfiles.includes(route.properties.profile))
+      .map((route) => route.properties as RouteRow)
+
+    return [...filtered].sort((a, b) => {
+      const valA = a[sortKey]
+      const valB = b[sortKey]
+
+      let cmp = 0
+      if (typeof valA === "string" && typeof valB === "string") {
+        cmp = valA.localeCompare(valB)
+      } else if (typeof valA === "number" && typeof valB === "number") {
+        cmp = valA - valB
+      }
+      return sortDesc ? -cmp : cmp
+    })
+  }, [routes, visibleProfiles, sortKey, sortDesc])
+
+  const renderSortHeader = (column: SortableColumn, label: string) => {
+    const isSorted = sortKey === column
+    const direction: false | "asc" | "desc" = isSorted
+      ? sortDesc
+        ? "desc"
+        : "asc"
+      : false
+
+    return (
+      <TableHead>
+        <button
+          type="button"
+          onClick={() => handleSort(column)}
+          className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+        >
+          <span>{label}</span>
+          <SortIcon direction={direction} />
+        </button>
+      </TableHead>
+    )
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{RESULTS_COPY.table.title}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {sortedRoutes.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            {RESULTS_COPY.table.emptyFiltered}
+          </p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {renderSortHeader("profile", RESULTS_COPY.table.columns.profile)}
+                {renderSortHeader("length_km", RESULTS_COPY.table.columns.lengthKm)}
+                {renderSortHeader("green_pct", RESULTS_COPY.table.columns.greenPct)}
+                {renderSortHeader("unpaved_pct", RESULTS_COPY.table.columns.unpavedPct)}
+                {renderSortHeader("max_dist_km", RESULTS_COPY.table.columns.maxDistKm)}
+                {renderSortHeader("overlap_pct", RESULTS_COPY.table.columns.overlapPct)}
+                {renderSortHeader("hotspots_used", RESULTS_COPY.table.columns.hotspots)}
+                <TableHead>{RESULTS_COPY.table.columns.actions}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {sortedRoutes.map((row) => {
+                const routeId = row.id
+                const isSelected = selectedRouteId === routeId
+                return (
+                  <TableRow
+                    key={routeId}
+                    data-state={isSelected ? "selected" : undefined}
+                    onClick={() => onSelectRoute(isSelected ? null : routeId)}
+                    className={cn(
+                      "cursor-pointer",
+                      isSelected && "bg-primary/10 hover:bg-primary/15",
+                    )}
+                  >
+                    <TableCell>
+                      <Badge variant="outline" className="gap-1.5">
+                        <span
+                          className="inline-block size-2 rounded-full"
+                          style={{ backgroundColor: PROFILE_COLORS[row.profile] }}
+                        />
+                        <span>{RESULTS_COPY.profiles[row.profile]}</span>
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <span className="font-mono font-medium tabular-nums">
+                        {row.length_km.toFixed(1)} km
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <span className="tabular-nums">
+                        {Math.round(row.green_pct)} %
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <span className="tabular-nums">
+                        {Math.round(row.unpaved_pct)} %
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <span className="tabular-nums">
+                        {row.max_dist_km.toFixed(1)} km
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <span className="tabular-nums">
+                        {Math.round(row.overlap_pct)} %
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <span className="tabular-nums">{row.hotspots_used}</span>
+                    </TableCell>
+                    <TableCell>
+                      <a
+                        href={routeGpxUrl(row.id)}
+                        download
+                        onClick={(event) => event.stopPropagation()}
+                        className={buttonVariants({ variant: "outline", size: "sm" })}
+                      >
+                        <Download className="size-3.5" aria-hidden="true" />
+                        <span>{RESULTS_COPY.table.downloadGpx}</span>
+                      </a>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
+  )
+}

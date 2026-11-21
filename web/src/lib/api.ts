@@ -27,7 +27,33 @@ export class ApiError extends Error {
   }
 }
 
-export const apiClient = createClient<paths>({ baseUrl: "" })
+const rawApiBaseUrl =
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ?? ""
+
+export const API_BASE_URL = rawApiBaseUrl.replace(/\/+$/, "")
+
+export function joinUrl(base: string, path: string): string {
+  const normalizedBase = base.replace(/\/+$/, "")
+  const normalizedPath = path.replace(/^\/+/, "")
+  return normalizedPath ? `${normalizedBase}/${normalizedPath}` : normalizedBase || "/"
+}
+
+export const apiClient = createClient<paths>({
+  baseUrl: API_BASE_URL,
+  fetch: async (input: Request) => {
+    const fixed = input.url.replace(/([^:]\/)\/+/g, "$1")
+    if (fixed === input.url) return globalThis.fetch(input)
+    const hasBody = input.method !== "GET" && input.method !== "HEAD"
+    return globalThis.fetch(
+      new Request(fixed, {
+        method: input.method,
+        headers: input.headers,
+        body: hasBody ? await input.clone().arrayBuffer() : undefined,
+        signal: input.signal,
+      }),
+    )
+  },
+})
 
 function extractErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === "object" && error !== null && "detail" in error) {
@@ -98,14 +124,14 @@ export async function triggerDataBuild(
 }
 
 export function jobEventsUrl(jobId: string): string {
-  return `/api/jobs/${encodeURIComponent(jobId)}/events`
+  return joinUrl(API_BASE_URL, `/api/jobs/${encodeURIComponent(jobId)}/events`)
 }
 
 export function routeGpxUrl(routeId: string): string {
-  return `/api/routes/${encodeURIComponent(routeId)}.gpx`
+  return joinUrl(API_BASE_URL, `/api/routes/${encodeURIComponent(routeId)}.gpx`)
 }
 
 export function jobRoutesZipUrl(jobId: string): string {
-  return `/api/jobs/${encodeURIComponent(jobId)}/routes.zip`
+  return joinUrl(API_BASE_URL, `/api/jobs/${encodeURIComponent(jobId)}/routes.zip`)
 }
 

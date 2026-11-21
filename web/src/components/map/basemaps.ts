@@ -10,6 +10,20 @@ export interface BasemapConfig {
   style: BasemapStyle
 }
 
+const OSM_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    osm: {
+      type: "raster",
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: "© OpenStreetMap contributors",
+    },
+  },
+  layers: [{ id: "osm-layer", type: "raster", source: "osm" }],
+}
+
 const OPENTOPOMAP_STYLE: StyleSpecification = {
   version: 8,
   sources: {
@@ -59,22 +73,22 @@ const ESRI_WORLD_IMAGERY_STYLE: StyleSpecification = {
 }
 
 export const BASEMAP_CONFIGS: Record<BasemapId, BasemapConfig> = {
-  openfreemap: {
-    id: "openfreemap",
-    label: "OpenFreeMap",
-    attribution: "OpenFreeMap © OpenMapTiles Data from OpenStreetMap",
-    style: "https://tiles.openfreemap.org/styles/liberty",
+  osm: {
+    id: "osm",
+    label: "Mapa",
+    attribution: "© OpenStreetMap contributors",
+    style: OSM_STYLE,
   },
   opentopomap: {
     id: "opentopomap",
-    label: "OpenTopoMap",
+    label: "Topo",
     attribution:
       "Map data: © OpenStreetMap contributors, SRTM | Map style: © OpenTopoMap (CC-BY-SA)",
     style: OPENTOPOMAP_STYLE,
   },
   esri: {
     id: "esri",
-    label: "Esri Imagery",
+    label: "Satelit",
     attribution:
       "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community",
     style: ESRI_WORLD_IMAGERY_STYLE,
@@ -82,11 +96,11 @@ export const BASEMAP_CONFIGS: Record<BasemapId, BasemapConfig> = {
 }
 
 export const BASEMAP_OPTIONS: BasemapConfig[] = [
-  BASEMAP_CONFIGS.openfreemap,
+  BASEMAP_CONFIGS.osm,
   BASEMAP_CONFIGS.opentopomap,
   BASEMAP_CONFIGS.esri,
 ]
 
 export function getBasemapConfig(id: BasemapId): BasemapConfig {
-  return BASEMAP_CONFIGS[id] ?? BASEMAP_CONFIGS.openfreemap
+  return BASEMAP_CONFIGS[id] ?? BASEMAP_CONFIGS.osm
 }

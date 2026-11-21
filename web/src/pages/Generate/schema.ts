@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { copy } from "@/lib/copy"
 
 export const startPointSchema = z.object({
   lat: z.number().min(-90).max(90),
@@ -12,21 +13,38 @@ export const generateFormSchema = z
     start: startPointSchema
       .nullable()
       .refine((value) => value !== null, {
-        message: "Search for a start address or click on the map",
+        message: copy.generate.validation.startRequired,
       }),
-    min_km: z.number().min(3, "Minimum distance is 3 km").max(50, "Maximum distance is 50 km"),
-    max_km: z.number().min(3, "Minimum distance is 3 km").max(50, "Maximum distance is 50 km"),
+    min_km: z
+      .number()
+      .min(3, copy.generate.validation.minDistance)
+      .max(50, copy.generate.validation.maxDistance),
+    max_km: z
+      .number()
+      .min(3, copy.generate.validation.minDistance)
+      .max(50, copy.generate.validation.maxDistance),
     steps: z.number().int().min(1).max(5),
     profiles: z
       .array(z.enum(["nature", "mixed", "far"]))
-      .min(1, "Select at least one route profile"),
+      .min(1, copy.generate.validation.profilesRequired),
     variants: z.number().int().min(1).max(3),
-    tolerance: z.number().min(0.01, "Min 0.01").max(0.5, "Max 0.50"),
-    min_reach_ratio: z.number().min(0, "Min 0").max(0.5, "Max 0.50"),
-    radius_m: z.number().int().min(1000, "Min 1000 m").max(50000, "Max 50000 m").nullable(),
+    tolerance: z
+      .number()
+      .min(0.01, copy.generate.validation.toleranceMin)
+      .max(0.5, copy.generate.validation.toleranceMax),
+    min_reach_ratio: z
+      .number()
+      .min(0, copy.generate.validation.reachMin)
+      .max(0.5, copy.generate.validation.reachMax),
+    radius_m: z
+      .number()
+      .int()
+      .min(1000, copy.generate.validation.radiusMin)
+      .max(50000, copy.generate.validation.radiusMax)
+      .nullable(),
   })
   .refine((data) => data.max_km >= data.min_km, {
-    message: "Max distance must be greater than or equal to min distance",
+    message: copy.generate.validation.maxGteMin,
     path: ["max_km"],
   })
 

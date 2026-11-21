@@ -1,26 +1,192 @@
-import { useEffect } from "react"
-import { useParams } from "react-router"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { useUiStore } from "@/stores/ui"
+import { useEffect, useMemo, useRef } from "react"
+import { Archive, Plus } from "lucide-react"
+import { Link, useParams } from "react-router"
+import { useShallow } from "zustand/react/shallow"
+import { buttonVariants } from "@/components/ui/button"
+import { jobRoutesZipUrl, type RouteFeature } from "@/lib/api"
+import { formatRoutesCountHeadline, mapErrorToPlainCzech, RESULTS_COPY } from "./copy"
+import { useJobRoutesQuery } from "@/lib/queries"
+import { ALL_PROFILES, useUiStore } from "@/stores/ui"
+import { GarminGuide } from "./components/GarminGuide"
+import { JobProgressCard } from "./components/JobProgressCard"
+import { RecommendedRoutesSection } from "./components/RecommendedRoutesSection"
+import { ResultsMapSection } from "./components/ResultsMapSection"
+import {
+  ResultsEmptyRoutesState,
+  ResultsErrorState,
+  ResultsLoadingSkeleton,
+  ResultsNotFoundState,
+} from "./components/ResultsStates"
+import { RoutesTable } from "./components/RoutesTable"
+import { useJobProgress } from "./hooks/useJobProgress"
+import { extractRouteFeatures, isNotFoundError, pickRecommendedRoutes } from "./utils"
 
 export function ResultsPage() {
   const { jobId } = useParams<{ jobId: string }>()
-  const setSelectedRouteId = useUiStore((state) => state.setSelectedRouteId)
+  const mapSectionRef = useRef<HTMLDivElement | null>(null)
+
+  const {
+    selectedRouteId,
+    visibleProfiles,
+    basemap,
+    setSelectedRouteId,
+    toggleProfile,
+    setVisibleProfiles,
+    setBasemap,
+  } = useUiStore(
+    useShallow((state) => ({
+      selectedRouteId: state.selectedRouteId,
+      visibleProfiles: state.visibleProfiles,
+      basemap: state.basemap,
+      setSelectedRouteId: state.setSelectedRouteId,
+      toggleProfile: state.toggleProfile,
+      setVisibleProfiles: state.setVisibleProfiles,
+      setBasemap: state.setBasemap,
+    })),
+  )
 
   useEffect(() => {
     setSelectedRouteId(null)
   }, [jobId, setSelectedRouteId])
 
+  const progress = useJobProgress(jobId)
+  const isDone = progress.status?.state === "done"
+  const routesQuery = useJobRoutesQuery(jobId, isDone)
+
+  const routeFeatures = useMemo(
+    () => extractRouteFeatures(routesQuery.data),
+    [routesQuery.data],
+  )
+  const recommendedRoutes = useMemo(
+    () => pickRecommendedRoutes(routeFeatures),
+    [routeFeatures],
+  )
+  const availableProfiles = useMemo(
+    () => Array.from(new Set(routeFeatures.map((route) => route.properties.profile))),
+    [routeFeatures],
+  )
+
+  const handleShowOnMap = (route: RouteFeature) => {
+    const profile = route.properties.profile
+    if (!visibleProfiles.includes(profile)) {
+      setVisibleProfiles([...visibleProfiles, profile])
+    }
+    setSelectedRouteId(route.properties.id)
+    mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+  }
+
+  const renderBody = () => {
+    if (!jobId || progress.isNotFound || isNotFoundError(routesQuery.error)) {
+      return <ResultsNotFoundState />
+    }
+
+    if (progress.isLoading && !progress.status) {
+      return <ResultsLoadingSkeleton />
+    }
+
+    if (progress.error && !progress.status) {
+      return (
+        <ResultsErrorState
+          message={mapErrorToPlainCzech(progress.error.message)}
+          onRetry={progress.retry}
+        />
+      )
+    }
+
+    if (progress.status?.state === "error") {
+      return (
+        <ResultsErrorState
+          message={mapErrorToPlainCzech(progress.status.error ?? progress.status.message)}
+          onRetry={progress.retry}
+        />
+      )
+    }
+
+    if (progress.status && progress.status.state !== "done") {
+      return <JobProgressCard status={progress.status} />
+    }
+
+    if (routesQuery.isLoading && !routesQuery.data) {
+      return <ResultsLoadingSkeleton />
+    }
+
+    if (routesQuery.error) {
+      return (
+        <ResultsErrorState
+          message={mapErrorToPlainCzech(routesQuery.error.message)}
+          onRetry={() => {
+            void routesQuery.refetch()
+          }}
+        />
+      )
+    }
+
+    if (routeFeatures.length === 0) {
+      return <ResultsEmptyRoutesState />
+    }
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-5">
+          <h2 className="text-xl font-bold tracking-tight">
+            {formatRoutesCountHeadline(routeFeatures.length)}
+          </h2>
+          <a
+            href={jobRoutesZipUrl(jobId)}
+            download
+            className={buttonVariants({ variant: "default" })}
+          >
+            <Archive className="size-4" aria-hidden="true" />
+            <span>{RESULTS_COPY.downloads.downloadAllZip}</span>
+          </a>
+        </div>
+
+        <RecommendedRoutesSection
+          routes={recommendedRoutes}
+          selectedRouteId={selectedRouteId}
+          onShowOnMap={handleShowOnMap}
+        />
+
+        {routesQuery.data ? (
+          <div ref={mapSectionRef}>
+            <ResultsMapSection
+              routes={routesQuery.data}
+              visibleProfiles={visibleProfiles}
+              selectedRouteId={selectedRouteId}
+              basemap={basemap}
+              availableProfiles={availableProfiles}
+              onToggleProfile={toggleProfile}
+              onResetProfiles={() => setVisibleProfiles([...ALL_PROFILES])}
+              onBasemapChange={setBasemap}
+              onSelectRoute={setSelectedRouteId}
+            />
+          </div>
+        ) : null}
+
+        <RoutesTable
+          routes={routeFeatures}
+          visibleProfiles={visibleProfiles}
+          selectedRouteId={selectedRouteId}
+          onSelectRoute={setSelectedRouteId}
+        />
+
+        <GarminGuide />
+      </div>
+    )
+  }
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Results</CardTitle>
-        <CardDescription>Job ID: {jobId ?? "unknown"}</CardDescription>
-      </CardHeader>
-      <CardContent className="text-sm text-muted-foreground">
-        Job progress, interactive route map, and GPX downloads will appear here.
-      </CardContent>
-    </Card>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight">{RESULTS_COPY.pageTitle}</h1>
+        <Link to="/" className={buttonVariants({ variant: "outline" })}>
+          <Plus className="size-4" aria-hidden="true" />
+          <span>{RESULTS_COPY.newRouteButton}</span>
+        </Link>
+      </div>
+
+      {renderBody()}
+    </div>
   )
 }
 

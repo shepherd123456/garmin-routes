@@ -17,9 +17,9 @@ export const PROFILE_COLORS: Record<RouteProfile, string> = {
 }
 
 export const PROFILE_LABELS: Record<RouteProfile, string> = {
-  nature: "Nature",
-  mixed: "Mixed",
-  far: "Far",
+  nature: "Příroda a parky",
+  mixed: "Mix",
+  far: "Co nejdál",
 }
 
 export interface MapProviderProps {

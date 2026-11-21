@@ -1,0 +1,106 @@
+import type { RouteProfile } from "@/stores/ui"
+
+export const RESULTS_COPY = {
+  pageTitle: "Naplánované trasy",
+  newRouteButton: "Nová trasa",
+  profiles: {
+    nature: "Příroda a parky",
+    mixed: "Mix",
+    far: "Co nejdál od startu",
+  } satisfies Record<RouteProfile, string>,
+  phases: {
+    queued: "Čeká ve frontě",
+    tile_cache: "Jednorázová příprava mapových dat",
+    tiles: "Jednorázová příprava mapových dat",
+    data_build: "Jednorázová příprava mapových dat",
+    graph: "Načítání sítě cest",
+    routing: "Hledání běžeckých okruhů",
+    search: "Hledání běžeckých okruhů",
+    export: "Ukládání GPX tras",
+    done: "Hotovo",
+    error: "Chyba",
+  } as Record<string, string>,
+  progress: {
+    title: "Generuji trasy",
+    buildingDataNote:
+      "Probíhá jednorázové stažení a příprava mapových dat pro tuto zemi (zhruba 20 minut). Příští generování už bude rychlé.",
+  },
+  recommended: {
+    title: "Doporučené trasy",
+    subtitle: "Nejlepší výběr pro každý zvolený typ trasy.",
+    showOnMap: "Zobrazit na mapě",
+    selectedOnMap: "Vybráno na mapě",
+    downloadGpx: "GPX",
+  },
+  map: {
+    title: "Mapa tras",
+    filterLabel: "Zobrazené typy:",
+    resetFilters: "Zobrazit vše",
+    allHiddenHint: "Všechny typy tras jsou skryté. Zapni alespoň jeden filtr.",
+  },
+  table: {
+    title: "Všechny nalezené trasy",
+    emptyFiltered: "Pro zvolené filtry nejsou žádné trasy.",
+    columns: {
+      profile: "Typ",
+      lengthKm: "Délka",
+      greenPct: "Zeleň",
+      unpavedPct: "Nezpevněné",
+      maxDistKm: "Max. dosah",
+      overlapPct: "Překryv",
+      hotspots: "Hotspoty",
+      actions: "Stáhnout",
+    },
+    downloadGpx: "GPX",
+  },
+  downloads: {
+    downloadAllZip: "Stáhnout vše (.zip)",
+  },
+  states: {
+    notFoundTitle: "Úloha nebyla nalezena",
+    notFoundDescription:
+      "Toto generování tras neexistuje nebo už vypršelo (výsledky se uchovávají 7 dní).",
+    backHome: "Naplánovat novou trasu",
+    errorTitle: "Generování tras selhalo",
+    retry: "Zkusit znovu",
+    emptyTitle: "Nenašli jsme žádné vhodné okruhy",
+    emptyDescription:
+      "Zkus posunout bod startu, zvětšit toleranci délky nebo upravit požadovanou vzdálenost.",
+  },
+  guide: {
+    title: "Jak dostat trasu do hodinek Garmin",
+    subtitle: "Vybranou GPX trasu nahraješ do hodinek během chvilky.",
+    steps: [
+      "Stáhni si soubor .gpx u vybrané trasy (nebo celý balíček .zip).",
+      "Otevři Garmin Connect na webu (Trénink a plánování → Trasy → Importovat) nebo soubor otevři v mobilní aplikaci Garmin Connect.",
+      "Ulož trasu a odešli ji do hodinek přes tlačítko Odeslat do zařízení.",
+    ],
+  },
+} as const
+
+export function formatRoutesCountHeadline(count: number): string {
+  if (count === 1) {
+    return "Nalezena 1 trasa"
+  }
+  if (count >= 2 && count <= 4) {
+    return `Nalezeny ${count} trasy`
+  }
+  return `Nalezeno ${count} tras`
+}
+
+export function mapErrorToPlainCzech(raw: string | null | undefined): string {
+  if (!raw || !raw.trim()) {
+    return "Při zpracování došlo k neočekávané chybě."
+  }
+  const lower = raw.toLowerCase()
+  if (lower.includes("not found") || lower.includes("404")) {
+    return "Požadovaná úloha nebo výsledky nebyly nalezeny."
+  }
+  if (lower.includes("timeout") || lower.includes("timed out")) {
+    return "Výpočet nebo stahování dat trvalo příliš dlouho. Zkus to prosím znovu."
+  }
+  if (lower.includes("no routes") || lower.includes("no loops")) {
+    return "V okolí startu se nepodařilo najít žádné okruhy splňující zadané parametry."
+  }
+  return raw
+}

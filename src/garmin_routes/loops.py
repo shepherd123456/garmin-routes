@@ -4,6 +4,7 @@ from __future__ import annotations
 import itertools
 import logging
 import math
+import time
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -111,13 +112,47 @@ class LoopPlanner:
     def __init__(self, graph: nx.MultiDiGraph | nx.Graph) -> None:
         if graph.number_of_nodes() == 0:
             raise RoutingError("Graph contains no nodes.")
-        self._graph = self._largest_connected_component(graph)
+        self._raw_graph = graph
+        self._graph: nx.MultiDiGraph | nx.Graph = graph
+        self._node_ids: list[int] = []
+        self._node_to_idx: dict[int, int] = {}
+        self._node_coords: list[Coordinate] = []
+        self._ky: float = 110_540.0
+        self._kx: float = 111_320.0
+        self._node_xy: np.ndarray = np.empty((0, 2), dtype=np.float64)
+        self._kdtree: scipy.spatial.cKDTree | None = None
+        self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
+
+    def _prepare_for_area(self, start: Coordinate, pad_m: float | None) -> None:
+        """Crop the cached graph to start +/- pad_m at routing time and build spatial indices."""
+        t0 = time.perf_counter()
+        working_graph: nx.MultiDiGraph | nx.Graph = self._raw_graph
+        if pad_m is not None:
+            dlat = pad_m / 110_540.0
+            kx_start = 111_320.0 * max(0.01, math.cos(math.radians(start.lat)))
+            dlon = pad_m / kx_start
+            min_lat, max_lat = start.lat - dlat, start.lat + dlat
+            min_lon, max_lon = start.lon - dlon, start.lon + dlon
+            pad_sq = pad_m * pad_m
+            keep_nodes = [
+                nid
+                for nid, ndata in self._raw_graph.nodes(data=True)
+                if min_lat <= float(ndata["y"]) <= max_lat
+                and min_lon <= float(ndata["x"]) <= max_lon
+                and ((float(ndata["x"]) - start.lon) * kx_start) ** 2
+                + ((float(ndata["y"]) - start.lat) * 110_540.0) ** 2
+                <= pad_sq
+            ]
+            if keep_nodes:
+                working_graph = self._raw_graph.subgraph(keep_nodes)
+
+        self._graph = self._largest_connected_component(working_graph)
         if "crs" not in self._graph.graph:
             self._graph.graph["crs"] = "epsg:4326"
 
-        self._node_ids: list[int] = list(self._graph.nodes())
-        self._node_to_idx: dict[int, int] = {nid: idx for idx, nid in enumerate(self._node_ids)}
-        self._node_coords: list[Coordinate] = [
+        self._node_ids = list(self._graph.nodes())
+        self._node_to_idx = {nid: idx for idx, nid in enumerate(self._node_ids)}
+        self._node_coords = [
             Coordinate(
                 lat=float(self._graph.nodes[nid]["y"]),
                 lon=float(self._graph.nodes[nid]["x"]),
@@ -132,6 +167,15 @@ class LoopPlanner:
         self._node_xy = np.column_stack((lons * self._kx, lats * self._ky))
         self._kdtree = scipy.spatial.cKDTree(self._node_xy)
         self._node_green_score = self._compute_node_green_scores(_GREEN_SCORE_RADIUS_M)
+        logger.info(
+            "Prepared routing subgraph around %.4f, %.4f (pad=%.0f m, %d nodes, %d edges) in %.2fs",
+            start.lat,
+            start.lon,
+            pad_m or 0.0,
+            self._graph.number_of_nodes(),
+            self._graph.number_of_edges(),
+            time.perf_counter() - t0,
+        )
 
     @staticmethod
     def _largest_connected_component(graph: nx.MultiDiGraph | nx.Graph) -> nx.MultiDiGraph | nx.Graph:
@@ -910,21 +954,15 @@ class LoopPlanner:
         progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> list[LoopResult]:
         """Generate and select diverse running loops for each profile and target distance."""
+        t_total = time.perf_counter()
+        pad_m = (
+            max(1200.0, max(float(t) for t in targets_km) * 1000.0 * 0.65 * (1.0 + tolerance))
+            if targets_km
+            else None
+        )
+        self._prepare_for_area(start, pad_m)
         start_idx = self._nearest_node_idx(start)
         start_coord = self._node_coords[start_idx]
-
-        profile_graphs: dict[LoopProfile, _ProfileGraph] = {}
-        start_preds_by_profile: dict[LoopProfile, np.ndarray] = {}
-        for profile in profiles:
-            pg = self._prepare_profile_graph(profile)
-            profile_graphs[profile] = pg
-            _, start_preds = scipy.sparse.csgraph.dijkstra(
-                pg.base_csr,
-                directed=True,
-                indices=start_idx,
-                return_predecessors=True,
-            )
-            start_preds_by_profile[profile] = start_preds
 
         results: list[LoopResult] = []
         total_rejected_reach = 0
@@ -932,8 +970,14 @@ class LoopPlanner:
         completed_tasks = 0
 
         for profile in profiles:
-            pg = profile_graphs[profile]
-            start_preds = start_preds_by_profile[profile]
+            t_prof = time.perf_counter()
+            pg = self._prepare_profile_graph(profile)
+            _, start_preds = scipy.sparse.csgraph.dijkstra(
+                pg.base_csr,
+                directed=True,
+                indices=start_idx,
+                return_predecessors=True,
+            )
             for target_km in targets_km:
                 if progress_cb is not None:
                     progress_cb(
@@ -1012,6 +1056,15 @@ class LoopPlanner:
                         )
                     )
 
+            prof_elapsed = time.perf_counter() - t_prof
+            logger.info("Routing profile %s finished in %.2fs", profile.value, prof_elapsed)
+            if progress_cb is not None:
+                progress_cb(
+                    "routing",
+                    completed_tasks / total_tasks,
+                    f"Routing {profile.value}: {prof_elapsed:.1f}s",
+                )
+
         if min_reach_ratio > 0.0 and any(p != LoopProfile.FAR for p in profiles):
             logger.info(
                 "Total candidates rejected by --min-reach-ratio (%.2f): %d",
@@ -1033,6 +1086,8 @@ class LoopPlanner:
                 r.variant_index,
             )
         )
+        total_elapsed = time.perf_counter() - t_total
+        logger.info("Routing completed %d loop(s) in %.2fs", len(results), total_elapsed)
         if progress_cb is not None:
-            progress_cb("routing", 1.0, f"Generated {len(results)} loop(s)")
+            progress_cb("routing", 1.0, f"Generated {len(results)} loop(s) ({total_elapsed:.1f}s)")
         return results

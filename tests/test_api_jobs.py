@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from garmin_routes.api.app import create_app
 from garmin_routes.api.schemas import JobCreateRequest, JobStatus
 from garmin_routes.api.settings import Settings
-from garmin_routes.api.storage import write_status
+from garmin_routes.api.storage import read_status, write_status
 
 
 class FakeJobRunner:
@@ -141,11 +141,12 @@ def test_job_lifecycle_routes_gpx_and_zip(tmp_path: Path) -> None:
     gpx_resp = client.get(f"/api/routes/{route_id}.gpx")
     assert gpx_resp.status_code == 200
     assert "<gpx" in gpx_resp.text
+    assert 'filename="olomouc_priroda_10km_1.gpx"' in gpx_resp.headers["content-disposition"]
 
     zip_resp = client.get(f"/api/jobs/{job_id}/routes.zip")
     assert zip_resp.status_code == 200
     with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
-        assert zf.namelist() == [f"{route_id}.gpx"]
+        assert zf.namelist() == ["olomouc_priroda_10km_1.gpx"]
 
 
 def test_job_sse_emits_first_event(tmp_path: Path) -> None:
@@ -174,7 +175,113 @@ def test_job_sse_emits_first_event(tmp_path: Path) -> None:
     assert events[0][1]["state"] == "done"
 
 
+def test_friendly_gpx_and_zip_filenames_for_all_profiles_and_diacritics(tmp_path: Path) -> None:
+    runner = FakeJobRunner(complete_immediately=False)
+    client = _make_client(tmp_path, runner)
+
+    create_resp = client.post(
+        "/api/jobs",
+        json={
+            "start": {"lat": 48.9745, "lon": 14.4743, "label": "České Budějovice"},
+            "profiles": ["nature", "mixed", "far"],
+        },
+    )
+    assert create_resp.status_code == 202
+    job_id = create_resp.json()["job_id"]
+    job_dir = tmp_path / "jobs" / job_id
+    gpx_dir = job_dir / "gpx"
+    gpx_dir.mkdir(parents=True, exist_ok=True)
+
+    specs = [
+        (f"{job_id}-nature-1", "nature", 12.0, "ceske-budejovice_priroda_12km_1.gpx"),
+        (f"{job_id}-nature-2", "nature", 12.1, "ceske-budejovice_priroda_12km_2.gpx"),
+        (f"{job_id}-mixed-3", "mixed", 12.0, "ceske-budejovice_mix_12km_1.gpx"),
+        (f"{job_id}-far-4", "far", 15.0, "ceske-budejovice_nejdal_15km_1.gpx"),
+    ]
+    features: list[dict[str, object]] = [
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [14.4743, 48.9745]},
+            "properties": {"kind": "start", "label": "České Budějovice"},
+        }
+    ]
+    for rid, profile, length_km, _ in specs:
+        (gpx_dir / f"{rid}.gpx").write_text(
+            '<?xml version="1.0"?><gpx version="1.1"></gpx>', encoding="utf-8"
+        )
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[14.4743, 48.9745], [14.4843, 48.9845], [14.4743, 48.9745]],
+                },
+                "properties": {
+                    "id": rid,
+                    "profile": profile,
+                    "length_km": length_km,
+                    "green_pct": 50.0,
+                    "unpaved_pct": 30.0,
+                    "max_dist_km": 4.0,
+                    "overlap_pct": 5.0,
+                    "hotspots_used": 1,
+                },
+            }
+        )
+
+    (job_dir / "routes.geojson").write_text(
+        json.dumps({"type": "FeatureCollection", "features": features}),
+        encoding="utf-8",
+    )
+    write_status(job_dir, JobStatus(state="done", phase="done", progress=1.0, message="Done"))
+
+    for rid, _profile, _length, expected_name in specs:
+        resp = client.get(f"/api/routes/{rid}.gpx")
+        assert resp.status_code == 200
+        disp = resp.headers["content-disposition"]
+        assert disp.isascii()
+        assert f'filename="{expected_name}"' in disp
+
+    zip_resp = client.get(f"/api/jobs/{job_id}/routes.zip")
+    assert zip_resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
+        assert sorted(zf.namelist()) == sorted(expected for _, _, _, expected in specs)
+
+
 def test_path_traversal_rejected(tmp_path: Path) -> None:
     client = _make_client(tmp_path, FakeJobRunner())
     assert client.get("/api/jobs/bad..id").status_code == 400
     assert client.get("/api/routes/bad..id.gpx").status_code == 400
+
+
+def test_read_status_retries_and_falls_back_to_last_known(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job_dir = tmp_path / "jobs" / "readretry"
+    prev = JobStatus(state="running", phase="routing", progress=0.5, message="Halfway")
+    write_status(job_dir, prev)
+    status_path = job_dir / "status.json"
+
+    # Transient PermissionError twice then succeed
+    real_open = Path.open
+    calls = {"n": 0}
+
+    def flaky_open(self: Path, *args: object, **kwargs: object):
+        if self == status_path and calls["n"] < 2:
+            calls["n"] += 1
+            raise PermissionError(13, "Locked")
+        return real_open(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "open", flaky_open)
+    assert read_status(job_dir, last_known=prev).progress == 0.5
+    assert calls["n"] == 2
+
+    # Persistent JSONDecodeError returns last_known after 5 retries
+    status_path.write_text("{truncated", encoding="utf-8")
+    monkeypatch.setattr(Path, "open", real_open)
+    assert read_status(job_dir, last_known=prev) == prev
+
+    # Persistent FileNotFoundError returns last_known if provided
+    status_path.unlink()
+    assert read_status(job_dir, last_known=prev) == prev

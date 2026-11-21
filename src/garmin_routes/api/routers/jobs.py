@@ -25,6 +25,7 @@ from garmin_routes.api.storage import (
     read_routes_geojson,
     read_status,
     resolve_job_dir,
+    resolve_route_download_filename,
     write_status,
 )
 
@@ -102,14 +103,16 @@ async def stream_job_events(
 
     async def event_generator() -> AsyncIterator[dict[str, str]]:
         last_payload: str | None = None
+        last_status: JobStatus = initial_status
         current: JobStatus | None = initial_status
         while True:
             if await request.is_disconnected():
                 break
 
             if current is None:
-                current = read_status(job_dir)
+                current = read_status(job_dir, last_known=last_status)
 
+            last_status = current
             serialized = json.dumps(current.model_dump(), sort_keys=True)
             if serialized != last_payload:
                 last_payload = serialized
@@ -149,10 +152,11 @@ def download_route_gpx(
 ) -> FileResponse:
     """Download a persisted GPX file by server-generated route_id."""
     gpx_path = find_route_gpx(settings.jobs_dir, route_id)
+    download_name = resolve_route_download_filename(gpx_path.parent.parent, route_id)
     return FileResponse(
         path=gpx_path,
         media_type="application/gpx+xml",
-        filename=f"{route_id}.gpx",
+        filename=download_name,
     )
 
 

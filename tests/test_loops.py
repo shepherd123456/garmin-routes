@@ -124,6 +124,30 @@ class LoopsAndExtractTests(unittest.TestCase):
         self.assertGreater(best_nature.green_share_pct, best_far.green_share_pct)
         self.assertGreater(best_far.max_distance_from_start_km, best_nature.max_distance_from_start_km)
 
+    def test_loop_planner_crops_at_routing_time_and_reports_profile_timing(self) -> None:
+        big_graph = self.graph.copy()
+        # Add an uncropped distant cluster ~15 km north that should be excluded at routing time
+        far_a, far_b = 900_001, 900_002
+        big_graph.add_node(far_a, x=self.start.lon, y=self.start.lat + 0.15)
+        big_graph.add_node(far_b, x=self.start.lon + 0.001, y=self.start.lat + 0.15)
+        big_graph.add_edge(far_a, far_b, length=100.0, highway="path", green_share=1.0, unpaved=True)
+        big_graph.add_edge(far_b, far_a, length=100.0, highway="path", green_share=1.0, unpaved=True)
+
+        events: list[tuple[str, float, str]] = []
+        planner = LoopPlanner(big_graph)
+        results = planner.build_loops(
+            start=self.start,
+            targets_km=[2.4],
+            profiles=[LoopProfile.NATURE, LoopProfile.FAR],
+            variants=1,
+            tolerance=0.07,
+            progress_cb=lambda phase, frac, msg: events.append((phase, frac, msg)),
+        )
+        self.assertGreater(len(results), 0)
+        self.assertLess(planner._graph.number_of_nodes(), big_graph.number_of_nodes())
+        self.assertTrue(any("Routing nature:" in msg and "s" in msg for _, _, msg in events))
+        self.assertTrue(any("Routing far:" in msg and "s" in msg for _, _, msg in events))
+
     def test_csr_dijkstra_multi_target_closure_and_tolerance(self) -> None:
         planner = LoopPlanner(self.graph)
         targets = [1.8, 2.4]

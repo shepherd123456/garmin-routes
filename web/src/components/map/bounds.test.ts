@@ -59,15 +59,18 @@ const SAMPLE_ROUTES: RoutesGeoJson = {
 }
 
 describe("map basemaps and bounds", () => {
-  it("provides OpenFreeMap liberty as default and raster basemaps with attribution", () => {
+  it("provides OSM, Topo and Esri raster basemaps with Czech labels and attribution", () => {
     expect(BASEMAP_OPTIONS.map((item) => item.id)).toEqual([
-      "openfreemap",
+      "osm",
       "opentopomap",
       "esri",
     ])
-    expect(getBasemapConfig("openfreemap").style).toBe(
-      "https://tiles.openfreemap.org/styles/liberty",
-    )
+    expect(BASEMAP_OPTIONS.map((item) => item.label)).toEqual([
+      "Mapa",
+      "Topo",
+      "Satelit",
+    ])
+    expect(typeof getBasemapConfig("osm").style).toBe("object")
     expect(typeof getBasemapConfig("opentopomap").style).toBe("object")
     expect(getBasemapConfig("esri").attribution).toContain("Esri")
   })
