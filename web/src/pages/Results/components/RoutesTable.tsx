@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Download } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useMemo, useState, type KeyboardEvent } from "react"
 import { PROFILE_COLORS } from "@/components/map"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
@@ -95,6 +95,27 @@ export function RoutesTable({
     })
   }, [routes, visibleProfiles, sortKey, sortDesc])
 
+  const handleRowKeyDown = (
+    event: KeyboardEvent<HTMLTableRowElement>,
+    routeId: string,
+    index: number,
+  ) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault()
+      onSelectRoute(routeId)
+      return
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault()
+      const nextIndex = index + (event.key === "ArrowDown" ? 1 : -1)
+      const next = sortedRoutes[nextIndex]
+      if (!next) return
+      onSelectRoute(next.id)
+      const sibling = event.currentTarget.parentElement?.children[nextIndex]
+      if (sibling instanceof HTMLElement) sibling.focus()
+    }
+  }
+
   const renderSortHeader = (column: SortableColumn, label: string) => {
     const isSorted = sortKey === column
     const direction: false | "asc" | "desc" = isSorted
@@ -142,20 +163,29 @@ export function RoutesTable({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {sortedRoutes.map((row) => {
+              {sortedRoutes.map((row, index) => {
                 const routeId = row.id
                 const isSelected = selectedRouteId === routeId
                 return (
                   <TableRow
                     key={routeId}
                     data-state={isSelected ? "selected" : undefined}
-                    onClick={() => onSelectRoute(isSelected ? null : routeId)}
+                    aria-selected={isSelected}
+                    tabIndex={0}
+                    onClick={() => onSelectRoute(routeId)}
+                    onKeyDown={(event) => handleRowKeyDown(event, routeId, index)}
                     className={cn(
-                      "cursor-pointer",
+                      "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
                       isSelected && "bg-primary/10 hover:bg-primary/15",
                     )}
                   >
-                    <TableCell>
+                    <TableCell
+                      style={{
+                        boxShadow: isSelected
+                          ? `inset 4px 0 0 ${PROFILE_COLORS[row.profile]}`
+                          : undefined,
+                      }}
+                    >
                       <Badge variant="outline" className="gap-1.5">
                         <span
                           className="inline-block size-2 rounded-full"

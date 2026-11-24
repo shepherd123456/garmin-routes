@@ -21,10 +21,12 @@ export const ALL_PROFILES: readonly RouteProfile[] = ["nature", "mixed", "far"]
 
 export interface UiState {
   selectedRouteId: string | null
+  showOtherRoutes: boolean
   visibleProfiles: RouteProfile[]
   basemap: BasemapId
   theme: ThemePreference
   setSelectedRouteId: (routeId: string | null) => void
+  setShowOtherRoutes: (value: boolean) => void
   toggleProfile: (profile: RouteProfile) => void
   setVisibleProfiles: (profiles: RouteProfile[]) => void
   setBasemap: (basemap: BasemapId) => void
@@ -36,10 +38,12 @@ export const useUiStore = create<UiState>()(
     persist(
       (set) => ({
         selectedRouteId: null,
+        showOtherRoutes: false,
         visibleProfiles: [...ALL_PROFILES],
         basemap: "osm",
         theme: "system",
         setSelectedRouteId: (routeId) => set({ selectedRouteId: routeId }),
+        setShowOtherRoutes: (value) => set({ showOtherRoutes: value }),
         toggleProfile: (profile) =>
           set((state) => {
             const exists = state.visibleProfiles.includes(profile)

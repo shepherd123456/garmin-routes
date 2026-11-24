@@ -33,7 +33,7 @@ export function RecommendedRoutesSection({
         </p>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-1">
         {routes.map((route) => {
           const props = route.properties
           const isSelected = selectedRouteId === props.id

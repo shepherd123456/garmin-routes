@@ -30,6 +30,7 @@ export interface MapProviderProps {
   start?: MapStartPoint | null
   visibleProfiles: RouteProfile[]
   selectedRouteId: string | null
+  showOtherRoutes?: boolean
   interactive: boolean
   fitBoundsPadding: number
   onMapClick?: (coord: MapCoordinate) => void
@@ -45,6 +46,7 @@ export interface MapViewProps {
   start?: MapStartPoint | null
   visibleProfiles?: RouteProfile[]
   selectedRouteId?: string | null
+  showOtherRoutes?: boolean
   basemap?: BasemapId
   onBasemapChange?: (basemap: BasemapId) => void
   onMapClick?: (coord: MapCoordinate) => void

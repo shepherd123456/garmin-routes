@@ -11,10 +11,13 @@ interface ResultsMapSectionProps {
   visibleProfiles: RouteProfile[]
   selectedRouteId: string | null
   basemap: BasemapId
+  showOtherRoutes: boolean
+  mapClassName?: string
   availableProfiles: RouteProfile[]
   onToggleProfile: (profile: RouteProfile) => void
   onResetProfiles: () => void
   onBasemapChange: (basemap: BasemapId) => void
+  onShowOtherRoutesChange: (value: boolean) => void
   onSelectRoute: (routeId: string | null) => void
 }
 
@@ -23,10 +26,13 @@ export function ResultsMapSection({
   visibleProfiles,
   selectedRouteId,
   basemap,
+  showOtherRoutes,
+  mapClassName,
   availableProfiles,
   onToggleProfile,
   onResetProfiles,
   onBasemapChange,
+  onShowOtherRoutesChange,
   onSelectRoute,
 }: ResultsMapSectionProps) {
   const hasAllVisible = availableProfiles.every((profile) =>
@@ -79,19 +85,31 @@ export function ResultsMapSection({
       </CardHeader>
 
       <CardContent className="space-y-2">
-        <p className="text-xs text-muted-foreground">
-          Barevné čáry jsou tvoje smyčky. Klikni na čáru nebo na kartu trasy pro zvýraznění.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            Na mapě je jen vybraná trasa. Klikni na kartu, řádek tabulky nebo čáru a trasa se přepne.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant={showOtherRoutes ? "secondary" : "outline"}
+            aria-pressed={showOtherRoutes}
+            onClick={() => onShowOtherRoutesChange(!showOtherRoutes)}
+          >
+            Zobrazit i ostatní trasy
+          </Button>
+        </div>
         {noneVisible && (
           <p className="text-xs text-muted-foreground">
             {RESULTS_COPY.map.allHiddenHint}
           </p>
         )}
         <MapView
-          className="h-[28rem]"
+          className={mapClassName ?? "h-[28rem]"}
           routes={routes}
           visibleProfiles={visibleProfiles}
           selectedRouteId={selectedRouteId}
+          showOtherRoutes={showOtherRoutes}
           basemap={basemap}
           onBasemapChange={onBasemapChange}
           onSelectRoute={(routeId) => onSelectRoute(routeId)}

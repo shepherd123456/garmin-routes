@@ -51,6 +51,24 @@ export function pickRecommendedRoutes(routes: RouteFeature[]): RouteFeature[] {
   return picked
 }
 
+export function pickSelectedRouteId(
+  routes: RouteFeature[],
+  visibleProfiles: RouteProfile[],
+  recommended: RouteFeature[],
+  currentId: string | null,
+): string | null {
+  const visible = routes.filter((route) =>
+    visibleProfiles.includes(route.properties.profile),
+  )
+  if (currentId && visible.some((route) => route.properties.id === currentId)) {
+    return currentId
+  }
+  const fallback =
+    recommended.find((route) => visibleProfiles.includes(route.properties.profile)) ??
+    visible[0]
+  return fallback ? fallback.properties.id : null
+}
+
 export function getPhaseLabel(phase: string): string {
   const normalized = phase.trim().toLowerCase()
   return RESULTS_COPY.phases[normalized] ?? (phase || RESULTS_COPY.progress.title)

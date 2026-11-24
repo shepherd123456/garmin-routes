@@ -1,0 +1,126 @@
+"""Click CLI entrypoint for garmin-tools."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import click
+from rich.console import Console
+
+from garmin_routes.tools import ProjectRootError, find_project_root
+from garmin_routes.tools.archive import ArchiveError, create_archive
+from garmin_routes.tools.clean import run_clean
+
+
+def _resolve_root(console: Console) -> Path:
+    try:
+        return find_project_root()
+    except ProjectRootError as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        raise SystemExit(1) from exc
+
+
+@click.group(help="Nástroje pro údržbu a distribuci projektu garmin-routes.")
+def main() -> None:
+    """Root command group for garmin-tools."""
+
+
+@main.command("clean", help="Vyčistí dočasné soubory a cache projektu (nebo vytvoří ZIP).")
+@click.option("--outputs", is_flag=True, help="Smaže i vygenerované trasy (routes*/, *.gpx, *.zip).")
+@click.option(
+    "--data",
+    is_flag=True,
+    help="Smaže i aplikační data a cache (platformdirs) po dvojím potvrzení.",
+)
+@click.option("--dry-run", is_flag=True, help="Pouze vypíše položky ke smazání, nic nesmaže.")
+@click.option("-y", "--yes", is_flag=True, help="Přeskočí potvrzovací dotazy.")
+@click.option(
+    "--zip",
+    "create_zip",
+    is_flag=True,
+    help="Vytvoří distribuční ZIP archiv mimo projekt a nic nesmaže.",
+)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Cílová cesta ZIP archivu (pouze s --zip).",
+)
+@click.option("--with-git", is_flag=True, help="Zahrne adresář .git (pouze s --zip).")
+@click.option("--no-dist", is_flag=True, help="Vynechá web/dist (pouze s --zip).")
+@click.option("--build", is_flag=True, help="Před archivací spustí npm run build ve web/.")
+def clean_cmd(
+    outputs: bool,
+    data: bool,
+    dry_run: bool,
+    yes: bool,
+    create_zip: bool,
+    output: Path | None,
+    with_git: bool,
+    no_dist: bool,
+    build: bool,
+) -> None:
+    """Clean recoverable project caches or create a distribution zip."""
+    console = Console()
+    root = _resolve_root(console)
+
+    if create_zip:
+        try:
+            create_archive(
+                root=root,
+                output=output,
+                with_git=with_git,
+                no_dist=no_dist,
+                build=build,
+                console=console,
+            )
+        except ArchiveError as exc:
+            console.print(f"[bold red]{exc}[/bold red]")
+            raise SystemExit(1) from exc
+        return
+
+    code = run_clean(
+        root=root,
+        include_outputs=outputs,
+        include_data=data,
+        dry_run=dry_run,
+        yes=yes,
+        console=console,
+    )
+    if code != 0:
+        raise SystemExit(code)
+
+
+@main.command("zip", help="Vytvoří čistý distribuční ZIP archiv mimo projekt.")
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Cílová cesta výstupního ZIP souboru.",
+)
+@click.option("--with-git", is_flag=True, help="Zahrne adresář .git.")
+@click.option("--no-dist", is_flag=True, help="Vynechá web/dist.")
+@click.option("--build", is_flag=True, help="Před archivací spustí npm run build ve web/.")
+def zip_cmd(
+    output: Path | None,
+    with_git: bool,
+    no_dist: bool,
+    build: bool,
+) -> None:
+    """Create a clean distribution archive without deleting any files."""
+    console = Console()
+    root = _resolve_root(console)
+    try:
+        create_archive(
+            root=root,
+            output=output,
+            with_git=with_git,
+            no_dist=no_dist,
+            build=build,
+            console=console,
+        )
+    except ArchiveError as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        raise SystemExit(1) from exc

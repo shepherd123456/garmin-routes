@@ -133,6 +133,18 @@ uv run garmin-routes-web
 - **Local-only binding & no authentication**: `garmin-routes-web` binds to `127.0.0.1:8000` by default and has no authentication, as it is designed as a single-user local application.
 - When `web/dist` exists, the server also serves the compiled frontend at `/` with an SPA fallback to `index.html`.
 
+## Distribuce projektu
+
+Úklid dočasných souborů a příprava čistého distribučního ZIP archivu:
+
+```bash
+uv run garmin-tools clean --dry-run
+uv run garmin-tools clean
+uv run garmin-tools clean --outputs
+uv run garmin-tools clean --data
+uv run garmin-tools zip
+uv run garmin-tools clean --zip --build
+
 ## Development & Tests
 
 Run the offline test suite:

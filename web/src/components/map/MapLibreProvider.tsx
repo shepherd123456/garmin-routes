@@ -14,6 +14,7 @@ import Map, {
 } from "react-map-gl/maplibre"
 import { getBasemapConfig } from "./basemaps"
 import { computeGeoJsonBounds, filterVisibleRouteFeatures } from "./bounds"
+import { computeKmMarkers } from "./kmMarkers"
 import { PROFILE_COLORS, type MapProviderProps } from "./types"
 
 type LineLayerProps = Extract<LayerProps, { type: "line" }>
@@ -28,8 +29,8 @@ const CASING_LAYER: LineLayerProps = {
   },
   paint: {
     "line-color": "#ffffff",
-    "line-width": 7,
-    "line-opacity": 0.9,
+    "line-width": 10,
+    "line-opacity": 0.95,
   },
 }
 
@@ -53,8 +54,8 @@ const UNSELECTED_LAYER: LineLayerProps = {
       PROFILE_COLORS.far,
       PROFILE_COLORS.mixed,
     ],
-    "line-width": 4,
-    "line-opacity": 0.85,
+    "line-width": 3,
+    "line-opacity": 0.35,
   },
 }
 
@@ -78,7 +79,7 @@ const SELECTED_LAYER: LineLayerProps = {
       PROFILE_COLORS.far,
       PROFILE_COLORS.mixed,
     ],
-    "line-width": 6,
+    "line-width": 7,
     "line-opacity": 1,
   },
 }
@@ -91,6 +92,7 @@ export function MapLibreProvider({
   start,
   visibleProfiles,
   selectedRouteId,
+  showOtherRoutes = false,
   interactive,
   fitBoundsPadding,
   onMapClick,
@@ -134,6 +136,18 @@ export function MapLibreProvider({
     () => ["==", ["get", "id"], selectedRouteId ?? "__none__"],
     [selectedRouteId],
   )
+
+  // Without a selection every route stays visible, so the map is never empty.
+  const othersVisible = showOtherRoutes || !selectedRouteId
+  const casingFilter = selectedRouteId ? selectedFilter : unselectedFilter
+
+  const kmMarkers = useMemo(() => {
+    if (!selectedRouteId) return []
+    const selected = routeCollection.features.find(
+      (feature) => feature.properties.id === selectedRouteId,
+    )
+    return selected ? computeKmMarkers(selected.geometry.coordinates) : []
+  }, [routeCollection, selectedRouteId])
 
   const fitToRoutes = useCallback(() => {
     const map = mapRef.current
@@ -191,7 +205,11 @@ export function MapLibreProvider({
         mapStyle={basemapConfig.style}
         interactive={interactive}
         interactiveLayerIds={
-          hasVisibleRoutes ? ["routes-unselected", "routes-selected"] : undefined
+          hasVisibleRoutes
+            ? othersVisible
+              ? ["routes-unselected", "routes-selected"]
+              : ["routes-selected"]
+            : undefined
         }
         onLoad={() => {
           setLoaded(true)
@@ -206,8 +224,14 @@ export function MapLibreProvider({
 
         {hasVisibleRoutes && (
           <Source id="routes-source" type="geojson" data={routeCollection}>
-            <Layer {...CASING_LAYER} />
-            <Layer {...UNSELECTED_LAYER} filter={unselectedFilter} />
+            <Layer {...CASING_LAYER} filter={casingFilter} />
+            {othersVisible && (
+              <Layer
+                {...UNSELECTED_LAYER}
+                filter={unselectedFilter}
+                beforeId="routes-casing"
+              />
+            )}
             <Layer {...SELECTED_LAYER} filter={selectedFilter} />
           </Source>
         )}
@@ -226,6 +250,22 @@ export function MapLibreProvider({
             </div>
           </Marker>
         )}
+
+        {kmMarkers.map((marker) => (
+          <Marker
+            key={`km-${marker.km}`}
+            longitude={marker.lon}
+            latitude={marker.lat}
+            anchor="center"
+          >
+            <span
+              title={`${marker.km}. kilometr`}
+              className="flex size-5 items-center justify-center rounded-full border border-white bg-slate-900 text-[10px] font-semibold text-white shadow"
+            >
+              {marker.km}
+            </span>
+          </Marker>
+        ))}
       </Map>
 
       {hasRoutes && !hasVisibleRoutes && (

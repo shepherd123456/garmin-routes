@@ -32,6 +32,7 @@ garmin-routes = "garmin_routes.cli:main"
 garmin-loops = "garmin_routes.loops_cli:main"
 garmin-loops-show = "garmin_routes.show_cli:main"
 garmin-routes-web = "garmin_routes.api.main:run"
+garmin-tools = "garmin_routes.tools.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]

@@ -15,6 +15,7 @@ export function MapView({
   start,
   visibleProfiles,
   selectedRouteId,
+  showOtherRoutes = false,
   basemap,
   onBasemapChange,
   onMapClick,
@@ -59,6 +60,7 @@ export function MapView({
         start={effectiveStart}
         visibleProfiles={effectiveProfiles}
         selectedRouteId={effectiveSelectedId}
+        showOtherRoutes={showOtherRoutes}
         interactive={interactive}
         fitBoundsPadding={fitBoundsPadding}
         onMapClick={onMapClick}

@@ -1,0 +1,6 @@
+Use exact paths with forward slashes. Focused edits, new files under 250 lines. web/src/lib/api-types.ts is generated (already regenerated) and read-only. Run no commands. Texts Czech.
+TASK: add the straightness option and show turns.
+1. schema.ts and form defaults: straightness (0, 1, 2, 3, default 1), sent as straightness in the job request.
+2. In step 3 of the form, next to the path width block, add "Jak plynulá má trasa být?": a segmented control with "Je mi to jedno", "Méně zatáček", "Plynulá", "Co nejplynulejší" and a help popover: "Penalizuje změny směru. Čím plynulejší trasa, tím méně brzdění a zatáčení, ale někdy se oklikou vyhne zkratkám přes parky. Vyšší hodnoty prodlužují hledání." Show a calm note for the two highest levels: "Hledání může trvat o něco déle."
+3. Results: SelectedRouteBar shows "Zatáček na km: X" and "z toho ostrých: Y" (one decimal), both fields optional (older jobs have none); RoutesTable gets a sortable column "Zatáčky / km" with a header popover: "Kolik výraznějších změn směru (nad 45 stupňů) připadá na kilometr. Méně = plynulejší běh. Ostré zatáčky jsou nad 90 stupňů."
+4. Tests: the form sends straightness; the bar shows the turns only when the field exists.

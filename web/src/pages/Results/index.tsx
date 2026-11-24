@@ -18,8 +18,14 @@ import {
   ResultsNotFoundState,
 } from "./components/ResultsStates"
 import { RoutesTable } from "./components/RoutesTable"
+import { SelectedRouteBar } from "./components/SelectedRouteBar"
 import { useJobProgress } from "./hooks/useJobProgress"
-import { extractRouteFeatures, isNotFoundError, pickRecommendedRoutes } from "./utils"
+import {
+  extractRouteFeatures,
+  isNotFoundError,
+  pickRecommendedRoutes,
+  pickSelectedRouteId,
+} from "./utils"
 
 export function ResultsPage() {
   const { jobId } = useParams<{ jobId: string }>()
@@ -27,18 +33,22 @@ export function ResultsPage() {
 
   const {
     selectedRouteId,
+    showOtherRoutes,
     visibleProfiles,
     basemap,
     setSelectedRouteId,
+    setShowOtherRoutes,
     toggleProfile,
     setVisibleProfiles,
     setBasemap,
   } = useUiStore(
     useShallow((state) => ({
       selectedRouteId: state.selectedRouteId,
+      showOtherRoutes: state.showOtherRoutes,
       visibleProfiles: state.visibleProfiles,
       basemap: state.basemap,
       setSelectedRouteId: state.setSelectedRouteId,
+      setShowOtherRoutes: state.setShowOtherRoutes,
       toggleProfile: state.toggleProfile,
       setVisibleProfiles: state.setVisibleProfiles,
       setBasemap: state.setBasemap,
@@ -64,6 +74,23 @@ export function ResultsPage() {
   const availableProfiles = useMemo(
     () => Array.from(new Set(routeFeatures.map((route) => route.properties.profile))),
     [routeFeatures],
+  )
+
+  // There is always exactly one selected route: the first recommended one at start,
+  // and a valid fallback when the selected route is hidden by a profile filter.
+  const selectionTarget = useMemo(
+    () => pickSelectedRouteId(routeFeatures, visibleProfiles, recommendedRoutes, selectedRouteId),
+    [routeFeatures, visibleProfiles, recommendedRoutes, selectedRouteId],
+  )
+  useEffect(() => {
+    if (selectionTarget !== selectedRouteId) {
+      setSelectedRouteId(selectionTarget)
+    }
+  }, [selectionTarget, selectedRouteId, setSelectedRouteId])
+
+  const selectedRoute = useMemo(
+    () => routeFeatures.find((route) => route.properties.id === selectedRouteId) ?? null,
+    [routeFeatures, selectedRouteId],
   )
 
   const handleShowOnMap = (route: RouteFeature) => {
@@ -141,34 +168,45 @@ export function ResultsPage() {
           </a>
         </div>
 
-        <RecommendedRoutesSection
-          routes={recommendedRoutes}
-          selectedRouteId={selectedRouteId}
-          onShowOnMap={handleShowOnMap}
-        />
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
+          <div className="order-2 min-w-0 space-y-6 lg:order-1">
+            <RecommendedRoutesSection
+              routes={recommendedRoutes}
+              selectedRouteId={selectedRouteId}
+              onShowOnMap={handleShowOnMap}
+            />
 
-        {routesQuery.data ? (
-          <div ref={mapSectionRef}>
-            <ResultsMapSection
-              routes={routesQuery.data}
+            <RoutesTable
+              routes={routeFeatures}
               visibleProfiles={visibleProfiles}
               selectedRouteId={selectedRouteId}
-              basemap={basemap}
-              availableProfiles={availableProfiles}
-              onToggleProfile={toggleProfile}
-              onResetProfiles={() => setVisibleProfiles([...ALL_PROFILES])}
-              onBasemapChange={setBasemap}
               onSelectRoute={setSelectedRouteId}
             />
           </div>
-        ) : null}
 
-        <RoutesTable
-          routes={routeFeatures}
-          visibleProfiles={visibleProfiles}
-          selectedRouteId={selectedRouteId}
-          onSelectRoute={setSelectedRouteId}
-        />
+          <div
+            ref={mapSectionRef}
+            className="sticky top-0 z-20 order-1 min-w-0 space-y-3 bg-background pb-2 lg:top-4 lg:order-2"
+          >
+            <SelectedRouteBar route={selectedRoute} />
+            {routesQuery.data ? (
+              <ResultsMapSection
+                routes={routesQuery.data}
+                visibleProfiles={visibleProfiles}
+                selectedRouteId={selectedRouteId}
+                basemap={basemap}
+                showOtherRoutes={showOtherRoutes}
+                mapClassName="h-[40vh] lg:h-[calc(100vh-14rem)]"
+                availableProfiles={availableProfiles}
+                onToggleProfile={toggleProfile}
+                onResetProfiles={() => setVisibleProfiles([...ALL_PROFILES])}
+                onBasemapChange={setBasemap}
+                onShowOtherRoutesChange={setShowOtherRoutes}
+                onSelectRoute={setSelectedRouteId}
+              />
+            ) : null}
+          </div>
+        </div>
 
         <GarminGuide />
       </div>
