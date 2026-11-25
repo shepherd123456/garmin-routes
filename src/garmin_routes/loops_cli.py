@@ -10,12 +10,12 @@ import click
 from rich.console import Console
 from rich.table import Table
 
-from garmin_routes.config import LoopProfile
+from garmin_routes.config import MAX_MIN_PATH_WIDTH_M, LoopProfile
 from garmin_routes.exceptions import RoutePlannerError
 from garmin_routes.extract import LoopMapLoader
 from garmin_routes.geocoding import NominatimGeocoder
 from garmin_routes.gpx import GpxExporter
-from garmin_routes.loops import LoopPlanner, LoopResult
+from garmin_routes.loops import LoopPlanner, LoopResult, width_limit_hint
 from garmin_routes.map_export import write_loops_map
 
 _PROFILE_CHOICES = [p.value for p in LoopProfile]
@@ -63,6 +63,10 @@ def _write_summary_csv(out_dir: Path, results: list[LoopResult]) -> Path:
                 "unpaved_share_pct",
                 "max_distance_from_start_km",
                 "overlap_pct",
+                "narrowest_m",
+                "width_estimated_pct",
+                "turns_per_km",
+                "sharp_turns_per_km",
             ]
         )
         for r in results:
@@ -75,6 +79,10 @@ def _write_summary_csv(out_dir: Path, results: list[LoopResult]) -> Path:
                     f"{r.unpaved_share_pct:.1f}",
                     f"{r.max_distance_from_start_km:.2f}",
                     f"{r.overlap_pct:.1f}",
+                    "" if r.narrowest_m is None else f"{r.narrowest_m:.1f}",
+                    "" if r.width_estimated_pct is None else f"{r.width_estimated_pct:.0f}",
+                    "" if r.turns_per_km is None else f"{r.turns_per_km:.1f}",
+                    "" if r.sharp_turns_per_km is None else f"{r.sharp_turns_per_km:.1f}",
                 ]
             )
     return csv_path
@@ -89,6 +97,8 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
     table.add_column("Unpaved (%)", justify="right")
     table.add_column("Max Dist (km)", justify="right", style="yellow")
     table.add_column("Overlap (%)", justify="right")
+    table.add_column("Narrowest (m)", justify="right")
+    table.add_column("Turns/km", justify="right")
 
     for r in results:
         table.add_row(
@@ -99,6 +109,8 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
             f"{r.unpaved_share_pct:.1f}",
             f"{r.max_distance_from_start_km:.2f}",
             f"{r.overlap_pct:.1f}",
+            "-" if r.narrowest_m is None else f"{r.narrowest_m:.1f}",
+            "-" if r.turns_per_km is None else f"{r.turns_per_km:.1f}",
         )
     console.print(table)
 
@@ -117,6 +129,26 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
     default=0.12,
     show_default=True,
     help="Reject nature/mixed candidates whose max distance from start is below this fraction of loop length.",
+)
+@click.option(
+    "--min-width",
+    "min_width",
+    type=click.FloatRange(0.0, MAX_MIN_PATH_WIDTH_M),
+    default=0.0,
+    show_default=True,
+    help="Minimum path width in metres (0 = off, max 6); narrower edges are never used.",
+)
+@click.option(
+    "--straightness",
+    type=click.IntRange(0, 3),
+    default=1,
+    show_default=True,
+    help="Avoid turns: 0 = off (node-based routing), 1 to 3 = increasingly straight routes.",
+)
+@click.option(
+    "--avoid-soft-surfaces",
+    is_flag=True,
+    help="Never route over soft surfaces (grass, ground, dirt, earth, mud, sand).",
 )
 @click.option("--out-dir", default="routes", show_default=True)
 @click.option("--radius", type=int, default=None, help="Map radius in meters (default: 0.6 * max-km * 1000).")
@@ -140,6 +172,9 @@ def main(
     variants: int,
     tolerance: float,
     min_reach_ratio: float,
+    min_width: float,
+    straightness: int,
+    avoid_soft_surfaces: bool,
     out_dir: str,
     radius: int | None,
     country: str | None,
@@ -195,13 +230,19 @@ def main(
             variants=variants,
             tolerance=tolerance,
             min_reach_ratio=min_reach_ratio,
+            min_path_width_m=min_width,
+            avoid_soft_surfaces=avoid_soft_surfaces,
+            straightness=straightness,
         )
     except RoutePlannerError as exc:
         click.echo(f"Error: {exc}", err=True)
         sys.exit(1)
 
     if not results:
-        click.echo("No loops could be generated within the requested tolerance.", err=True)
+        if min_width > 0.0 or avoid_soft_surfaces:
+            click.echo(width_limit_hint(min_width, avoid_soft_surfaces), err=True)
+        else:
+            click.echo("No loops could be generated within the requested tolerance.", err=True)
         sys.exit(1)
 
     output_dir = Path(out_dir)
@@ -217,6 +258,16 @@ def main(
             f"Max distance: {res.max_distance_from_start_km:.2f} km | "
             f"Overlap: {res.overlap_pct:.1f}%"
         )
+        if res.narrowest_m is not None:
+            desc += (
+                f" | Narrowest: {res.narrowest_m:.1f} m"
+                f" | Width estimated: {res.width_estimated_pct or 0.0:.0f}%"
+            )
+        if res.turns_per_km is not None:
+            desc += (
+                f" | Turns/km: {res.turns_per_km:.1f}"
+                f" | Sharp turns/km: {res.sharp_turns_per_km or 0.0:.1f}"
+            )
         exporter.write(
             output_dir / res.file_name,
             name=f"{res.profile.value} {res.length_km:.1f} km #{res.variant_index}",

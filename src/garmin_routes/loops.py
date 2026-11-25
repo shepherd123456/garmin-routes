@@ -17,10 +17,27 @@ import scipy.sparse.csgraph
 import scipy.spatial
 from sklearn.cluster import DBSCAN, KMeans
 
-from garmin_routes.config import LoopProfile, compute_edge_cost
+from garmin_routes.config import (
+    MAX_MIN_PATH_WIDTH_M,
+    LoopProfile,
+    compute_edge_cost,
+    is_soft_surface,
+    resolve_edge_width,
+)
+from garmin_routes.edge_routing import (
+    MAX_ARCS,
+    TURN_PENALTIES_M,
+    EdgeGraph,
+    EdgeSearch,
+    build_edge_graph,
+    cached_edge_graph,
+    count_arcs,
+    csr_digest,
+)
 from garmin_routes.exceptions import RoutingError
 from garmin_routes.geometry import haversine, path_length_m, simplify_rdp
 from garmin_routes.models import Coordinate, Route, Waypoint
+from garmin_routes.turns import compute_turn_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +46,50 @@ _BEARINGS_DEG: tuple[int, ...] = tuple(range(0, 360, 30))
 _REUSE_PENALTY = 5.0
 _MAX_SHARED_EDGE_RATIO = 0.60
 _GREEN_SCORE_RADIUS_M = 400.0
+_START_SNAP_MAX_M = 300.0
+_TURN_SCORE_WEIGHT = 0.01  # score lost per (turn per km) and straightness level
+_SHARP_TURN_REJECT_PER_KM = 1.5  # straightness 3 rejects candidates above this
+_MAX_STRAIGHTNESS = 3
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
+
+
+def _edge_width_info(data: dict[str, Any]) -> tuple[float, bool]:
+    """Return (width_m, is_estimate) for an edge, enriched or not."""
+    raw = data.get("width_m")
+    if raw is not None:
+        source = data.get("width_source")
+        return float(raw), source in (None, "estimate")
+    width_m, source = resolve_edge_width(data)
+    return width_m, source == "estimate"
+
+
+def _edge_is_soft(data: dict[str, Any]) -> bool:
+    raw = data.get("soft_surface")
+    return is_soft_surface(data) if raw is None else _truthy(raw)
+
+
+def width_limit_hint(min_path_width_m: float, avoid_soft_surfaces: bool) -> str:
+    """Czech message explaining that the width constraints may be too strict."""
+    if min_path_width_m > 0.0:
+        suggested = max(0.0, min_path_width_m - 1.0)
+        text = (
+            f"Žádná trasa nevyhovuje minimální šířce {min_path_width_m:g} m. "
+            f"Limit šířky může být příliš přísný, zkus menší hodnotu (například {suggested:g} m)"
+        )
+        if avoid_soft_surfaces:
+            text += " nebo povol měkké povrchy"
+        return text + "."
+    if avoid_soft_surfaces:
+        return (
+            "Žádná trasa nevyhovuje při vyhýbání se měkkým povrchům. "
+            "Omezení může být příliš přísné, zkus ho vypnout."
+        )
+    return "Žádná trasa nevyhovuje."
 
 
 @dataclass(slots=True)
@@ -41,6 +102,8 @@ class _ProfileGraph:
     edge_length: np.ndarray
     edge_green_share: np.ndarray
     edge_unpaved: np.ndarray
+    edge_width: np.ndarray
+    edge_width_estimated: np.ndarray
     edge_geom_coords: list[list[Coordinate] | None]
     edge_canonical: list[tuple[int, int]]
 
@@ -60,6 +123,10 @@ class LoopCandidate:
     score: float
     unique_edges: frozenset[tuple[int, int]]
     hotspots_used: int = 0
+    narrowest_m: float | None = None
+    width_estimated_pct: float = 0.0
+    turns_per_km: float | None = None
+    sharp_turns_per_km: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +144,33 @@ class LoopResult:
     max_distance_from_start_km: float
     overlap_pct: float
     hotspots_used: int = 0
+    narrowest_m: float | None = None
+    width_estimated_pct: float | None = None
+    turns_per_km: float | None = None
+    sharp_turns_per_km: float | None = None
+
+
+def _end_bearings(
+    coords: Sequence[Coordinate], kx: float, ky: float
+) -> tuple[float, float] | None:
+    """Heading (degrees) of the first and of the last non-degenerate segment of a polyline."""
+
+    def bearing(a: Coordinate, b: Coordinate) -> float | None:
+        dx, dy = (b.lon - a.lon) * kx, (b.lat - a.lat) * ky
+        return None if dx == 0.0 and dy == 0.0 else math.degrees(math.atan2(dx, dy))
+
+    first = next(
+        (br for a, b in zip(coords, coords[1:], strict=False) if (br := bearing(a, b)) is not None), None
+    )
+    last = next(
+        (
+            br
+            for a, b in zip(reversed(coords[:-1]), reversed(coords[1:]), strict=False)
+            if (br := bearing(a, b)) is not None
+        ),
+        None,
+    )
+    return None if first is None or last is None else (first, last)
 
 
 def _destination_point(origin: Coordinate, bearing_deg: float, distance_m: float) -> Coordinate:
@@ -119,12 +213,49 @@ class LoopPlanner:
         self._node_coords: list[Coordinate] = []
         self._ky: float = 110_540.0
         self._kx: float = 111_320.0
+        self._straightness: int = 0
+        self._turn_penalties: tuple[float, float, float, float] = TURN_PENALTIES_M
+        self._edge_graph: EdgeGraph | None = None
+        self._edge_start: EdgeSearch | None = None
         self._node_xy: np.ndarray = np.empty((0, 2), dtype=np.float64)
         self._kdtree: scipy.spatial.cKDTree | None = None
         self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
 
-    def _prepare_for_area(self, start: Coordinate, pad_m: float | None) -> None:
-        """Crop the cached graph to start +/- pad_m at routing time and build spatial indices."""
+    @staticmethod
+    def _filter_graph_by_width(
+        graph: nx.MultiDiGraph | nx.Graph,
+        min_path_width_m: float,
+        avoid_soft_surfaces: bool,
+    ) -> nx.MultiDiGraph | nx.Graph:
+        """Return a view of graph without edges that are too narrow (or soft when avoided)."""
+        if graph.is_multigraph():
+            edge_iter = (((u, v, k), d) for u, v, k, d in graph.edges(keys=True, data=True))
+        else:
+            edge_iter = (((u, v), d) for u, v, d in graph.edges(data=True))
+        keep = []
+        for key, data in edge_iter:
+            if min_path_width_m > 0.0 and _edge_width_info(data)[0] < min_path_width_m:
+                continue
+            if avoid_soft_surfaces and _edge_is_soft(data):
+                continue
+            keep.append(key)
+        if not keep:
+            raise RoutingError(width_limit_hint(min_path_width_m, avoid_soft_surfaces))
+        return graph.edge_subgraph(keep)
+
+    def _prepare_for_area(
+        self,
+        start: Coordinate,
+        pad_m: float | None,
+        min_path_width_m: float = 0.0,
+        avoid_soft_surfaces: bool = False,
+    ) -> None:
+        """Crop the cached graph to start +/- pad_m at routing time and build spatial indices.
+
+        Edges excluded by the width / soft-surface limits are removed here, before the largest
+        connected component, the nearest-node index and the green scores are computed, so every
+        profile, hotspot and the way back can only use allowed edges.
+        """
         t0 = time.perf_counter()
         working_graph: nx.MultiDiGraph | nx.Graph = self._raw_graph
         if pad_m is not None:
@@ -146,6 +277,10 @@ class LoopPlanner:
             if keep_nodes:
                 working_graph = self._raw_graph.subgraph(keep_nodes)
 
+        if min_path_width_m > 0.0 or avoid_soft_surfaces:
+            working_graph = self._filter_graph_by_width(
+                working_graph, min_path_width_m, avoid_soft_surfaces
+            )
         self._graph = self._largest_connected_component(working_graph)
         if "crs" not in self._graph.graph:
             self._graph.graph["crs"] = "epsg:4326"
@@ -319,6 +454,8 @@ class LoopPlanner:
         edge_length = np.empty(nnz, dtype=np.float64)
         edge_green_share = np.empty(nnz, dtype=np.float64)
         edge_unpaved = np.empty(nnz, dtype=bool)
+        edge_width = np.empty(nnz, dtype=np.float64)
+        edge_width_estimated = np.empty(nnz, dtype=bool)
         edge_geom_coords: list[list[Coordinate] | None] = [None] * nnz
         edge_canonical: list[tuple[int, int]] = [(0, 0)] * nnz
 
@@ -333,6 +470,7 @@ class LoopPlanner:
             )
             edge_green_share[pos] = max(0.0, min(1.0, float(data.get("green_share", 0.0))))
             edge_unpaved[pos] = bool(data.get("unpaved", False))
+            edge_width[pos], edge_width_estimated[pos] = _edge_width_info(data)
             edge_geom_coords[pos] = self._orient_geometry(u_idx, data)
             edge_canonical[pos] = _canonical_edge(u_idx, v_idx)
 
@@ -343,9 +481,85 @@ class LoopPlanner:
             edge_length=edge_length,
             edge_green_share=edge_green_share,
             edge_unpaved=edge_unpaved,
+            edge_width=edge_width,
+            edge_width_estimated=edge_width_estimated,
             edge_geom_coords=edge_geom_coords,
             edge_canonical=edge_canonical,
         )
+
+    def _edge_bearings(self, pg: _ProfileGraph) -> tuple[np.ndarray, np.ndarray]:
+        """First and last segment heading in degrees for every edge of the profile CSR."""
+        csr = pg.base_csr
+        tails = np.repeat(np.arange(csr.shape[0]), np.diff(csr.indptr))
+        delta = self._node_xy[csr.indices] - self._node_xy[tails]
+        straight = np.degrees(np.arctan2(delta[:, 0], delta[:, 1]))
+        first, last = straight.copy(), straight.copy()
+        for e_idx, coords in enumerate(pg.edge_geom_coords):
+            if coords is None or len(coords) < 3:
+                continue
+            ends = _end_bearings(coords, self._kx, self._ky)
+            if ends is not None:
+                first[e_idx], last[e_idx] = ends
+        return first, last
+
+    def _activate_edge_routing(
+        self,
+        pg: _ProfileGraph,
+        profile: LoopProfile,
+        start_idx: int,
+        min_path_width_m: float,
+        avoid_soft_surfaces: bool,
+        progress_cb: Callable[[str, float, str], None] | None,
+    ) -> None:
+        """Switch legs to turn-aware routing for this profile, or fall back to node-based."""
+        self._edge_graph = None
+        self._edge_start = None
+        if self._straightness <= 0:
+            return
+        arcs = count_arcs(pg.base_csr)
+        if arcs > MAX_ARCS:
+            logger.warning(
+                "Edge-based graph has %d arcs (limit %d); using node-based routing", arcs, MAX_ARCS
+            )
+            if progress_cb is not None:
+                progress_cb(
+                    "routing",
+                    0.0,
+                    f"Graf pro hladké trasy je příliš velký ({arcs / 1e6:.1f} mil. oblouků), "
+                    "trasy se hledají rychlejším způsobem bez ohledu na zatáčky.",
+                )
+            return
+        key = (
+            profile.value,
+            round(min_path_width_m, 3),
+            avoid_soft_surfaces,
+            self._straightness,
+            self._turn_penalties,
+            csr_digest(pg.base_csr),
+        )
+
+        def builder() -> EdgeGraph:
+            first, last = self._edge_bearings(pg)
+            return build_edge_graph(
+                pg.base_csr, first, last, self._straightness, self._turn_penalties
+            )
+
+        self._edge_graph = cached_edge_graph(key, builder)
+        logger.info(
+            "Edge-based routing for %s: %d edges, %d arcs",
+            profile.value,
+            pg.base_csr.nnz,
+            self._edge_graph.n_arcs,
+        )
+        self._edge_start = self._edge_graph.search(start_idx, pg.base_csr.data)
+
+    @staticmethod
+    def _reject_sharp_turn_candidates(candidates: list[LoopCandidate]) -> list[LoopCandidate]:
+        """Drop candidates with too many sharp turns, but never all of them."""
+        kept = [
+            c for c in candidates if (c.sharp_turns_per_km or 0.0) <= _SHARP_TURN_REJECT_PER_KM
+        ]
+        return kept if kept else candidates
 
     @staticmethod
     def _reconstruct_path(predecessors: np.ndarray, source_idx: int, target_idx: int) -> list[int] | None:
@@ -392,23 +606,32 @@ class LoopPlanner:
         edge_lengths: list[float] = []
         green_lengths: list[float] = []
         unpaved_lengths: list[float] = []
+        width_values: list[float] = []
+        width_estimated_lengths: list[float] = []
         track: list[Coordinate] = []
 
         for leg_idx, (a, b) in enumerate(zip(legs, legs[1:])):
             if a == b:
                 continue
 
-            if leg_idx == 0 and not traversed_edges:
-                preds = start_predecessors
-            else:
-                _, preds = scipy.sparse.csgraph.dijkstra(
-                    work_csr,
-                    directed=True,
-                    indices=a,
-                    return_predecessors=True,
+            if self._edge_graph is not None:
+                search = (
+                    self._edge_start
+                    if leg_idx == 0 and not traversed_edges
+                    else self._edge_graph.search(a, work_csr.data)
                 )
-
-            node_path = self._reconstruct_path(preds, a, b)
+                node_path = None if search is None else self._edge_graph.path_to(search, b)
+            else:
+                if leg_idx == 0 and not traversed_edges:
+                    preds = start_predecessors
+                else:
+                    _, preds = scipy.sparse.csgraph.dijkstra(
+                        work_csr,
+                        directed=True,
+                        indices=a,
+                        return_predecessors=True,
+                    )
+                node_path = self._reconstruct_path(preds, a, b)
             if node_path is None:
                 return None
 
@@ -427,6 +650,10 @@ class LoopPlanner:
                 edge_lengths.append(seg_len)
                 green_lengths.append(seg_len * green_share)
                 unpaved_lengths.append(seg_len if is_unpaved else 0.0)
+                width_values.append(float(profile_graph.edge_width[e_idx]))
+                width_estimated_lengths.append(
+                    seg_len if bool(profile_graph.edge_width_estimated[e_idx]) else 0.0
+                )
 
                 geom_coords = profile_graph.edge_geom_coords[e_idx]
                 seg_coords = (
@@ -460,6 +687,8 @@ class LoopPlanner:
 
         green_frac = sum(green_lengths) / length_m
         unpaved_frac = sum(unpaved_lengths) / length_m
+        narrowest_m = min(width_values) if width_values else None
+        width_estimated_frac = min(1.0, sum(width_estimated_lengths) / length_m)
 
         counts: Counter[tuple[int, int]] = Counter()
         repeated_m = 0.0
@@ -470,6 +699,7 @@ class LoopPlanner:
         overlap_frac = repeated_m / length_m
 
         max_dist_m = max(haversine(start_coord, pt) for pt in track)
+        turn_metrics = compute_turn_metrics(track, length_m)
 
         tol = 1.0
         simplified_track = track
@@ -486,6 +716,8 @@ class LoopPlanner:
         else:
             reach_ratio = max_dist_m / max(target_km * 1000.0, 1.0)
             score = reach_ratio - 0.15 * overlap_frac
+        if turn_metrics is not None:
+            score -= _TURN_SCORE_WEIGHT * self._straightness * turn_metrics.turns_per_km
 
         route = Route(
             track=simplified_track,
@@ -504,6 +736,10 @@ class LoopPlanner:
             score=score,
             unique_edges=frozenset(traversed_edges),
             hotspots_used=hotspots_used,
+            narrowest_m=narrowest_m,
+            width_estimated_pct=width_estimated_frac * 100.0,
+            turns_per_km=None if turn_metrics is None else turn_metrics.turns_per_km,
+            sharp_turns_per_km=None if turn_metrics is None else turn_metrics.sharp_turns_per_km,
         )
 
     def _find_green_hotspots(
@@ -952,17 +1188,49 @@ class LoopPlanner:
         tolerance: float = 0.07,
         min_reach_ratio: float = 0.12,
         progress_cb: Callable[[str, float, str], None] | None = None,
+        min_path_width_m: float = 0.0,
+        avoid_soft_surfaces: bool = False,
+        straightness: int = 1,
     ) -> list[LoopResult]:
-        """Generate and select diverse running loops for each profile and target distance."""
+        """Generate and select diverse running loops for each profile and target distance.
+
+        min_path_width_m (0 = off, max 6) and avoid_soft_surfaces remove edges from the routing
+        graph for all profiles; the start must snap to the filtered graph within 300 m.
+
+        straightness (0..3) adds turn penalties to the routing: 0 keeps plain node-based routing,
+        1 to 3 route on directed edges and make turns progressively more expensive.
+        """
+        if not 0 <= straightness <= _MAX_STRAIGHTNESS:
+            raise RoutingError(f"Hladkost tras musí být v rozmezí 0 až {_MAX_STRAIGHTNESS}.")
+        self._straightness = int(straightness)
+        if not 0.0 <= min_path_width_m <= MAX_MIN_PATH_WIDTH_M:
+            raise RoutingError(
+                f"Minimální šířka cesty musí být v rozmezí 0 až {MAX_MIN_PATH_WIDTH_M:g} m."
+            )
+        width_limited = min_path_width_m > 0.0 or avoid_soft_surfaces
         t_total = time.perf_counter()
         pad_m = (
             max(1200.0, max(float(t) for t in targets_km) * 1000.0 * 0.65 * (1.0 + tolerance))
             if targets_km
             else None
         )
-        self._prepare_for_area(start, pad_m)
+        self._prepare_for_area(start, pad_m, min_path_width_m, avoid_soft_surfaces)
         start_idx = self._nearest_node_idx(start)
         start_coord = self._node_coords[start_idx]
+        if width_limited:
+            snap_m = haversine(start, start_coord)
+            if snap_m > _START_SNAP_MAX_M:
+                raise RoutingError(
+                    f"Start je {snap_m:.0f} m od nejbližší cesty, která vyhovuje omezení šířky "
+                    f"(limit {_START_SNAP_MAX_M:.0f} m). "
+                    "Zkus menší minimální šířku nebo jiný start."
+                )
+            if progress_cb is not None:
+                progress_cb(
+                    "routing",
+                    0.0,
+                    f"Start přichycen na vyhovující cestu ve vzdálenosti {snap_m:.0f} m.",
+                )
 
         results: list[LoopResult] = []
         total_rejected_reach = 0
@@ -977,6 +1245,9 @@ class LoopPlanner:
                 directed=True,
                 indices=start_idx,
                 return_predecessors=True,
+            )
+            self._activate_edge_routing(
+                pg, profile, start_idx, min_path_width_m, avoid_soft_surfaces, progress_cb
             )
             for target_km in targets_km:
                 if progress_cb is not None:
@@ -1028,6 +1299,8 @@ class LoopPlanner:
                     )
 
                 completed_tasks += 1
+                if self._straightness >= _MAX_STRAIGHTNESS:
+                    cands = self._reject_sharp_turn_candidates(cands)
                 picked = self._select_variants(cands, variants)
                 if not picked:
                     logger.warning(
@@ -1053,6 +1326,10 @@ class LoopPlanner:
                             max_distance_from_start_km=cand.max_distance_from_start_km,
                             overlap_pct=cand.overlap_pct,
                             hotspots_used=cand.hotspots_used,
+                            narrowest_m=cand.narrowest_m,
+                            width_estimated_pct=cand.width_estimated_pct,
+                            turns_per_km=cand.turns_per_km,
+                            sharp_turns_per_km=cand.sharp_turns_per_km,
                         )
                     )
 
@@ -1064,6 +1341,9 @@ class LoopPlanner:
                     completed_tasks / total_tasks,
                     f"Routing {profile.value}: {prof_elapsed:.1f}s",
                 )
+
+        self._edge_graph = None
+        self._edge_start = None
 
         if min_reach_ratio > 0.0 and any(p != LoopProfile.FAR for p in profiles):
             logger.info(
@@ -1089,5 +1369,12 @@ class LoopPlanner:
         total_elapsed = time.perf_counter() - t_total
         logger.info("Routing completed %d loop(s) in %.2fs", len(results), total_elapsed)
         if progress_cb is not None:
-            progress_cb("routing", 1.0, f"Generated {len(results)} loop(s) ({total_elapsed:.1f}s)")
+            if not results and width_limited:
+                progress_cb(
+                    "routing", 1.0, width_limit_hint(min_path_width_m, avoid_soft_surfaces)
+                )
+            else:
+                progress_cb(
+                    "routing", 1.0, f"Generated {len(results)} loop(s) ({total_elapsed:.1f}s)"
+                )
         return results

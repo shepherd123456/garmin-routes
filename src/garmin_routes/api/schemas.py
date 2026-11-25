@@ -57,6 +57,9 @@ class JobCreateRequest(BaseModel):
     tolerance: float = Field(default=0.07, gt=0.0, le=0.5)
     min_reach_ratio: float = Field(default=0.12, ge=0.0, le=1.0)
     radius_m: int | None = Field(default=None, ge=500, le=50000)
+    min_path_width_m: float = Field(default=0.0, ge=0.0, le=6.0)
+    avoid_soft_surfaces: bool = False
+    straightness: int = Field(default=1, ge=0, le=3)
 
     @model_validator(mode="after")
     def _validate_ranges(self) -> JobCreateRequest:
@@ -91,6 +94,10 @@ class RouteFeatureProperties(BaseModel):
     max_dist_km: float
     overlap_pct: float
     hotspots_used: int
+    narrowest_m: float | None = None
+    width_estimated_pct: float | None = None
+    turns_per_km: float | None = None
+    sharp_turns_per_km: float | None = None
 
 
 class StartFeatureProperties(BaseModel):

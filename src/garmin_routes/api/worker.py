@@ -30,7 +30,7 @@ from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
 from garmin_routes.exceptions import RoutingError
 from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore, get_data_dir
 from garmin_routes.gpx import GpxExporter
-from garmin_routes.loops import LoopPlanner, LoopResult
+from garmin_routes.loops import LoopPlanner, LoopResult, width_limit_hint
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import get_cache_dir
 
@@ -79,6 +79,22 @@ def _build_routes_geojson(
                     max_dist_km=round(res.max_distance_from_start_km, 2),
                     overlap_pct=round(res.overlap_pct, 1),
                     hotspots_used=res.hotspots_used,
+                    narrowest_m=(
+                        round(res.narrowest_m, 2) if res.narrowest_m is not None else None
+                    ),
+                    width_estimated_pct=(
+                        round(res.width_estimated_pct, 1)
+                        if res.width_estimated_pct is not None
+                        else None
+                    ),
+                    turns_per_km=(
+                        round(res.turns_per_km, 2) if res.turns_per_km is not None else None
+                    ),
+                    sharp_turns_per_km=(
+                        round(res.sharp_turns_per_km, 2)
+                        if res.sharp_turns_per_km is not None
+                        else None
+                    ),
                 ),
             )
         )
@@ -185,6 +201,16 @@ def execute_job(
         targets_km = _compute_target_lengths(request.min_km, request.max_km, request.steps)
         profiles = [LoopProfile(p) for p in request.profiles]
         planner = planner_factory(graph) if planner_factory else LoopPlanner(graph)
+        # Optional planner settings are passed only when they differ from the planner defaults,
+        # so planners without them keep working.
+        width_kwargs: dict[str, Any] = {}
+        if request.min_path_width_m > 0.0:
+            width_kwargs["min_path_width_m"] = request.min_path_width_m
+        if request.avoid_soft_surfaces:
+            width_kwargs["avoid_soft_surfaces"] = True
+        extra_kwargs: dict[str, Any] = dict(width_kwargs)
+        if request.straightness != 1:
+            extra_kwargs["straightness"] = request.straightness
         results = planner.build_loops(
             start=start_coord,
             targets_km=targets_km,
@@ -193,8 +219,13 @@ def execute_job(
             tolerance=request.tolerance,
             min_reach_ratio=request.min_reach_ratio,
             progress_cb=on_core_progress,
+            **extra_kwargs,
         )
         if not results:
+            if width_kwargs:
+                raise RoutingError(
+                    width_limit_hint(request.min_path_width_m, request.avoid_soft_surfaces)
+                )
             raise RoutingError("No loops could be generated within the requested tolerance.")
 
         report("export", 0.92, "Writing GPX and GeoJSON files...")
@@ -216,6 +247,16 @@ def execute_job(
                 f"Max distance: {res.max_distance_from_start_km:.2f} km | "
                 f"Overlap: {res.overlap_pct:.1f}%"
             )
+            if res.narrowest_m is not None:
+                desc += (
+                    f" | Narrowest: {res.narrowest_m:.1f} m"
+                    f" | Width estimated: {res.width_estimated_pct or 0.0:.0f}%"
+                )
+            if res.turns_per_km is not None:
+                desc += (
+                    f" | Turns/km: {res.turns_per_km:.1f}"
+                    f" | Sharp turns/km: {res.sharp_turns_per_km or 0.0:.1f}"
+                )
             exporter.write(
                 gpx_dir / f"{route_id}.gpx",
                 name=format_route_title(
