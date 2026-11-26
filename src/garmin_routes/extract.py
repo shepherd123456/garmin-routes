@@ -11,7 +11,7 @@ import time
 from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import geopandas as gpd
 import networkx as nx
@@ -61,7 +61,7 @@ from garmin_routes.osm import (
 logger = logging.getLogger(__name__)
 
 TILE_DEG = 0.25
-_TILE_CACHE_VERSION = 2  # v2: ways keep width and est_width tags.
+_TILE_CACHE_VERSION = 3  # v2: width tags on ways; v3: context points (signals, crossings).
 _WAY_BUFFER_LIMIT = 100_000
 _GREEN_BUFFER_LIMIT = 40_000
 _ENRICHED_GRAPH_MEMORY_MAX = 2
@@ -263,6 +263,50 @@ def _is_green_tags(tags: dict[str, str]) -> bool:
     return False
 
 
+class ContextPoint(NamedTuple):
+    """An OSM node that explains why a runner stops there (signals, crossing, level crossing)."""
+
+    lat: float
+    lon: float
+    kind: str  # traffic_signals, crossing, level_crossing or stop
+
+
+_CONTEXT_SCHEMA = pa.schema(
+    [
+        pa.field("node_id", pa.int64()),
+        pa.field("lon", pa.float64()),
+        pa.field("lat", pa.float64()),
+        pa.field("kind", pa.string()),
+    ]
+)
+
+
+def _context_kind(tags: dict[str, str]) -> str | None:
+    """Classify an OSM node by the tags that matter for stops; None if it is irrelevant."""
+    highway, railway, crossing = tags.get("highway"), tags.get("railway"), tags.get("crossing")
+    if railway in ("level_crossing", "crossing"):
+        return "level_crossing"
+    if highway == "traffic_signals" or crossing == "traffic_signals":
+        return "traffic_signals"
+    if highway == "stop":
+        return "stop"
+    if highway == "crossing" or crossing is not None:
+        return "crossing"
+    return None
+
+
+def context_points_from_graph(graph: nx.MultiDiGraph | nx.Graph) -> list[ContextPoint]:
+    """Collect context points from node attributes (graphs that came from Overpass/osmnx)."""
+    points: list[ContextPoint] = []
+    for _, data in graph.nodes(data=True):
+        kind = _context_kind(
+            {k: str(data[k]) for k in ("highway", "railway", "crossing") if data.get(k) is not None}
+        )
+        if kind is not None and "x" in data and "y" in data:
+            points.append(ContextPoint(lat=float(data["y"]), lon=float(data["x"]), kind=kind))
+    return points
+
+
 def _tile_indices(lat: float, lon: float, tile_deg: float = TILE_DEG) -> tuple[int, int]:
     return math.floor(lat / tile_deg), math.floor(lon / tile_deg)
 
@@ -335,6 +379,8 @@ def _build_graph_from_ways(
         split_indices.append(len(nodes) - 1)
 
         edge_attrs = {k: tags[k] for k in _KEEP_WAY_KEYS if tags.get(k) is not None}
+        if tags.get("way_id") is not None:
+            edge_attrs["way_id"] = int(tags["way_id"])
 
         for i0, i1 in zip(split_indices, split_indices[1:]):
             seg = nodes[i0 : i1 + 1]
@@ -534,7 +580,7 @@ class OsmTileStore:
             progress_cb(
                 "tile_build",
                 0.0,
-                f"Mapová data se doplňují o šířku cest ({label}). "
+                f"Mapová data se doplňují o šířku cest a přechody ({label}). "
                 "Stává se to jen jednou, trvá asi 20 minut...",
             )
         elif progress_cb is not None:
@@ -671,6 +717,8 @@ class OsmTileStore:
                 description=f"2/3 Scanned green polygons ({green_count:,})",
             )
 
+        context_count = self._scan_context_points(osm_path, tile_dir, label, progress_cb)
+
         all_tiles = sorted(set(way_part_counts) | set(green_part_counts))
         total_tiles = max(1, len(all_tiles))
         tile_report_step = max(1, total_tiles // 10)
@@ -734,6 +782,7 @@ class OsmTileStore:
             "pbf_mtime_ns": stat.st_mtime_ns,
             "way_count": way_count,
             "green_count": green_count,
+            "context_count": context_count,
             "tile_count": len(all_tiles),
         }
         tmp_manifest = manifest_path.with_suffix(".json.tmp")
@@ -742,6 +791,57 @@ class OsmTileStore:
         if progress_cb is not None:
             progress_cb("tile_build", 1.0, f"Tile cache ready for {label}")
         return tile_dir
+
+    def _scan_context_points(
+        self,
+        osm_path: Path,
+        tile_dir: Path,
+        label: str,
+        progress_cb: Callable[[str, float, str], None] | None,
+    ) -> int:
+        """Write context_<ty>_<tx>.parquet files (signals, crossings, stops); return the count."""
+        if progress_cb is not None:
+            progress_cb(
+                "tile_build", 0.62, f"Building tile cache for {label}: scanning crossings..."
+            )
+        node_proc = (
+            osmium.FileProcessor(str(osm_path))
+            .with_filter(osmium.filter.EntityFilter(osmium.osm.NODE))
+            .with_filter(osmium.filter.KeyFilter("highway", "railway", "crossing"))
+        )
+        rows_by_tile: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+        count = 0
+        for node in node_proc:
+            if not node.location.valid():
+                continue
+            kind = _context_kind({t.k: t.v for t in node.tags})
+            if kind is None:
+                continue
+            lon, lat = float(node.location.lon), float(node.location.lat)
+            tile = _tile_indices(lat, lon, self._tile_deg)
+            rows_by_tile[tile].append(
+                {"node_id": int(node.id), "lon": lon, "lat": lat, "kind": kind}
+            )
+            count += 1
+        for (ty, tx), rows in rows_by_tile.items():
+            table = pa.Table.from_pylist(rows, schema=_CONTEXT_SCHEMA)
+            pq.write_table(table, tile_dir / f"context_{ty}_{tx}.parquet", compression="zstd")
+        return count
+
+    def load_context_points(
+        self, tile_dir: Path, center: Coordinate, radius_m: int
+    ) -> list[ContextPoint]:
+        """Load signal, crossing and stop nodes within radius_m of center from the tile cache."""
+        points: list[ContextPoint] = []
+        for ty, tx in self.tile_ids_for_area(center, radius_m):
+            context_file = tile_dir / f"context_{ty}_{tx}.parquet"
+            if not context_file.exists():
+                continue
+            for row in pq.read_table(context_file).to_pylist():
+                point = ContextPoint(lat=row["lat"], lon=row["lon"], kind=row["kind"])
+                if haversine(center, Coordinate(lat=point.lat, lon=point.lon)) <= radius_m:
+                    points.append(point)
+        return points
 
     def tile_ids_for_area(self, center: Coordinate, radius_m: int) -> tuple[tuple[int, int], ...]:
         """Return sorted unique tile (ty, tx) coordinates covering center +/- radius_m."""
@@ -786,6 +886,7 @@ class OsmTileStore:
                 seen_way_ids.add(way_id)
                 nodes = list(zip(row["node_ids"], row["lons"], row["lats"]))
                 tags = {k: row[k] for k in _KEEP_WAY_KEYS if row.get(k) is not None}
+                tags["way_id"] = str(way_id)
                 ways.append((nodes, tags))
 
         graph = _build_graph_from_ways(ways)
@@ -891,7 +992,7 @@ class OsmExtractReader:
             if len(nodes) < 2:
                 continue
             if any(min_lon <= lon <= max_lon and min_lat <= lat <= max_lat for _, lon, lat in nodes):
-                ways.append((nodes, tags))
+                ways.append((nodes, {**tags, "way_id": str(int(w.id))}))
 
         green_polys: list[shapely.Polygon] = []
         area_proc = (

@@ -15,6 +15,15 @@ class JobRunner(Protocol):
         """Schedule execution for `job_id` using `request` and `job_dir`."""
 
 
+class RunAnalysisRunner(Protocol):
+    """Schedules the analysis of an uploaded run."""
+
+    def submit_analysis(
+        self, run_id: str, run_dir: Path, filename: str, route_id: str | None
+    ) -> None:
+        """Schedule the analysis of run `run_id` whose files live in `run_dir`."""
+
+
 class DataBuildRunner(Protocol):
     """Schedules background country tile-cache builds."""
 

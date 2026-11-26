@@ -127,6 +127,7 @@ class LoopCandidate:
     width_estimated_pct: float = 0.0
     turns_per_km: float | None = None
     sharp_turns_per_km: float | None = None
+    node_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +149,7 @@ class LoopResult:
     width_estimated_pct: float | None = None
     turns_per_km: float | None = None
     sharp_turns_per_km: float | None = None
+    node_ids: tuple[int, ...] = ()
 
 
 def _end_bearings(
@@ -160,7 +162,12 @@ def _end_bearings(
         return None if dx == 0.0 and dy == 0.0 else math.degrees(math.atan2(dx, dy))
 
     first = next(
-        (br for a, b in zip(coords, coords[1:], strict=False) if (br := bearing(a, b)) is not None), None
+        (
+            br
+            for a, b in zip(coords, coords[1:], strict=False)
+            if (br := bearing(a, b)) is not None
+        ),
+        None,
     )
     last = next(
         (
@@ -608,6 +615,7 @@ class LoopPlanner:
         unpaved_lengths: list[float] = []
         width_values: list[float] = []
         width_estimated_lengths: list[float] = []
+        route_node_ids: list[int] = []
         track: list[Coordinate] = []
 
         for leg_idx, (a, b) in enumerate(zip(legs, legs[1:])):
@@ -634,6 +642,9 @@ class LoopPlanner:
                 node_path = self._reconstruct_path(preds, a, b)
             if node_path is None:
                 return None
+            route_node_ids.extend(
+                self._node_ids[i] for i in (node_path[1:] if route_node_ids else node_path)
+            )
 
             used_edge_positions: list[int] = []
             for u_idx, v_idx in zip(node_path, node_path[1:]):
@@ -740,6 +751,7 @@ class LoopPlanner:
             width_estimated_pct=width_estimated_frac * 100.0,
             turns_per_km=None if turn_metrics is None else turn_metrics.turns_per_km,
             sharp_turns_per_km=None if turn_metrics is None else turn_metrics.sharp_turns_per_km,
+            node_ids=tuple(route_node_ids),
         )
 
     def _find_green_hotspots(
@@ -1330,6 +1342,7 @@ class LoopPlanner:
                             width_estimated_pct=cand.width_estimated_pct,
                             turns_per_km=cand.turns_per_km,
                             sharp_turns_per_km=cand.sharp_turns_per_km,
+                            node_ids=cand.node_ids,
                         )
                     )
 

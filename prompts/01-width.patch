@@ -1,0 +1,1491 @@
+diff --git a/src/garmin_routes/api/schemas.py b/src/garmin_routes/api/schemas.py
+index 364adeb..3beadc5 100644
+--- a/src/garmin_routes/api/schemas.py
++++ b/src/garmin_routes/api/schemas.py
+@@ -57,6 +57,8 @@ class JobCreateRequest(BaseModel):
+     tolerance: float = Field(default=0.07, gt=0.0, le=0.5)
+     min_reach_ratio: float = Field(default=0.12, ge=0.0, le=1.0)
+     radius_m: int | None = Field(default=None, ge=500, le=50000)
++    min_path_width_m: float = Field(default=0.0, ge=0.0, le=6.0)
++    avoid_soft_surfaces: bool = False
+ 
+     @model_validator(mode="after")
+     def _validate_ranges(self) -> JobCreateRequest:
+@@ -91,6 +93,8 @@ class RouteFeatureProperties(BaseModel):
+     max_dist_km: float
+     overlap_pct: float
+     hotspots_used: int
++    narrowest_m: float | None = None
++    width_estimated_pct: float | None = None
+ 
+ 
+ class StartFeatureProperties(BaseModel):
+diff --git a/src/garmin_routes/api/worker.py b/src/garmin_routes/api/worker.py
+index 2aa85fb..80d8bf2 100644
+--- a/src/garmin_routes/api/worker.py
++++ b/src/garmin_routes/api/worker.py
+@@ -30,7 +30,7 @@ from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
+ from garmin_routes.exceptions import RoutingError
+ from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore, get_data_dir
+ from garmin_routes.gpx import GpxExporter
+-from garmin_routes.loops import LoopPlanner, LoopResult
++from garmin_routes.loops import LoopPlanner, LoopResult, width_limit_hint
+ from garmin_routes.models import Coordinate
+ from garmin_routes.osm import get_cache_dir
+ 
+@@ -79,6 +79,14 @@ def _build_routes_geojson(
+                     max_dist_km=round(res.max_distance_from_start_km, 2),
+                     overlap_pct=round(res.overlap_pct, 1),
+                     hotspots_used=res.hotspots_used,
++                    narrowest_m=(
++                        round(res.narrowest_m, 2) if res.narrowest_m is not None else None
++                    ),
++                    width_estimated_pct=(
++                        round(res.width_estimated_pct, 1)
++                        if res.width_estimated_pct is not None
++                        else None
++                    ),
+                 ),
+             )
+         )
+@@ -185,6 +193,12 @@ def execute_job(
+         targets_km = _compute_target_lengths(request.min_km, request.max_km, request.steps)
+         profiles = [LoopProfile(p) for p in request.profiles]
+         planner = planner_factory(graph) if planner_factory else LoopPlanner(graph)
++        # Width limits are passed only when active, so planners without them keep working.
++        width_kwargs: dict[str, Any] = {}
++        if request.min_path_width_m > 0.0:
++            width_kwargs["min_path_width_m"] = request.min_path_width_m
++        if request.avoid_soft_surfaces:
++            width_kwargs["avoid_soft_surfaces"] = True
+         results = planner.build_loops(
+             start=start_coord,
+             targets_km=targets_km,
+@@ -193,8 +207,13 @@ def execute_job(
+             tolerance=request.tolerance,
+             min_reach_ratio=request.min_reach_ratio,
+             progress_cb=on_core_progress,
++            **width_kwargs,
+         )
+         if not results:
++            if width_kwargs:
++                raise RoutingError(
++                    width_limit_hint(request.min_path_width_m, request.avoid_soft_surfaces)
++                )
+             raise RoutingError("No loops could be generated within the requested tolerance.")
+ 
+         report("export", 0.92, "Writing GPX and GeoJSON files...")
+@@ -216,6 +235,11 @@ def execute_job(
+                 f"Max distance: {res.max_distance_from_start_km:.2f} km | "
+                 f"Overlap: {res.overlap_pct:.1f}%"
+             )
++            if res.narrowest_m is not None:
++                desc += (
++                    f" | Narrowest: {res.narrowest_m:.1f} m"
++                    f" | Width estimated: {res.width_estimated_pct or 0.0:.0f}%"
++                )
+             exporter.write(
+                 gpx_dir / f"{route_id}.gpx",
+                 name=format_route_title(
+diff --git a/src/garmin_routes/config.py b/src/garmin_routes/config.py
+index a237139..f0f54e3 100644
+--- a/src/garmin_routes/config.py
++++ b/src/garmin_routes/config.py
+@@ -2,6 +2,7 @@
+ from __future__ import annotations
+ 
+ import os
++import re
+ from collections.abc import Mapping
+ from enum import StrEnum
+ from typing import Any
+@@ -66,6 +67,9 @@ EXTRA_WAY_TAGS: tuple[str, ...] = (
+     "tracktype",
+     "smoothness",
+     "sac_scale",
++    "width",
++    "est_width",
++    "footway",
+ )
+ 
+ UNPAVED_SURFACES: frozenset[str] = frozenset(
+@@ -94,6 +98,59 @@ TRAIL_HIGHWAYS: frozenset[str] = frozenset(
+     }
+ )
+ 
++# Surfaces counted as paved / soft when estimating path width and avoiding soft ground.
++PAVED_SURFACES: frozenset[str] = frozenset(
++    {
++        "asphalt",
++        "concrete",
++        "paving_stones",
++        "sett",
++        "paved",
++        "concrete:plates",
++        "concrete:lanes",
++        "metal",
++        "wood",
++    }
++)
++SOFT_SURFACES: frozenset[str] = frozenset(
++    {"grass", "ground", "dirt", "earth", "mud", "sand", "grass_paver"}
++)
++
++# Default widths in metres per OSM highway class, used only when an edge has no width tag.
++# Classes with special rules (path, footway, track) are handled in estimate_width_m().
++PATH_WIDTH_ESTIMATES: dict[str, float] = {
++    "primary": 8.0,
++    "secondary": 7.0,
++    "tertiary": 6.0,
++    "residential": 5.0,
++    "unclassified": 5.0,
++    "living_street": 4.5,
++    "service": 3.5,
++    "pedestrian": 4.0,
++    "cycleway": 2.5,
++    "bridleway": 2.0,
++    "steps": 1.5,
++    "corridor": 1.5,
++}
++PATH_WIDTH_PATH_M = 1.0
++PATH_WIDTH_PATH_PAVED_M = 1.5
++FOOTWAY_WIDTH_SIDEWALK_M = 1.5
++FOOTWAY_WIDTH_CROSSING_M = 2.0
++FOOTWAY_WIDTH_PAVED_M = 2.0
++FOOTWAY_WIDTH_UNPAVED_M = 1.2
++TRACK_WIDTH_BY_TRACKTYPE: dict[str, float] = {
++    "grade1": 3.5,
++    "grade2": 3.0,
++    "grade3": 2.5,
++    "grade4": 2.0,
++    "grade5": 2.0,
++}
++TRACK_WIDTH_DEFAULT_M = 2.5
++# Used for highway classes that are not in any table above (never below this guess).
++UNKNOWN_HIGHWAY_WIDTH_M = 3.0
++MAX_PLAUSIBLE_WIDTH_M = 100.0
++MAX_MIN_PATH_WIDTH_M = 6.0
++
+ GREEN_TAGS: dict[str, list[str]] = {
+     "leisure": ["park", "garden", "nature_reserve", "recreation_ground"],
+     "landuse": ["forest", "meadow", "grass"],
+@@ -147,6 +204,80 @@ def normalize_tag_values(value: Any) -> list[str]:
+     return [part.strip() for part in text.split(";") if part.strip()]
+ 
+ 
++_WIDTH_RE = re.compile(r"^(\d+(?:[.,]\d+)?)\s*(?:m|meter|meters|metre|metres)?$")
++
++
++def parse_width_m(value: Any) -> float | None:
++    """Parse an OSM width value into metres; return None when it is missing or unusable.
++
++    Accepts "2", "2.5", "2,5", "2 m" and "2.5m". Anything with feet or inches ("6'", "6 ft",
++    "6'6\"") and any other unparsable or non-positive value yields None. With several values
++    (list or "a;b") the narrowest one is used, but a single unusable value makes the result None.
++    """
++    tokens = normalize_tag_values(value)
++    if not tokens:
++        return None
++    widths: list[float] = []
++    for token in tokens:
++        match = _WIDTH_RE.match(token.strip())
++        if match is None:
++            return None
++        width = float(match.group(1).replace(",", "."))
++        if not 0.0 < width <= MAX_PLAUSIBLE_WIDTH_M:
++            return None
++        widths.append(width)
++    return min(widths)
++
++
++def is_paved_edge(edge_data: Mapping[str, Any]) -> bool:
++    """Return True when every surface token of the edge is a known paved surface."""
++    surfaces = normalize_tag_values(edge_data.get("surface"))
++    return bool(surfaces) and all(s in PAVED_SURFACES for s in surfaces)
++
++
++def is_soft_surface(edge_data: Mapping[str, Any]) -> bool:
++    """Return True when any surface token of the edge is a soft surface (grass, dirt, ...)."""
++    return any(s in SOFT_SURFACES for s in normalize_tag_values(edge_data.get("surface")))
++
++
++def _estimate_single_highway_width(highway: str, edge_data: Mapping[str, Any]) -> float:
++    paved = is_paved_edge(edge_data)
++    if highway == "path":
++        return PATH_WIDTH_PATH_PAVED_M if paved else PATH_WIDTH_PATH_M
++    if highway == "footway":
++        footway_tags = normalize_tag_values(edge_data.get("footway"))
++        if "sidewalk" in footway_tags:
++            return FOOTWAY_WIDTH_SIDEWALK_M
++        if "crossing" in footway_tags:
++            return FOOTWAY_WIDTH_CROSSING_M
++        return FOOTWAY_WIDTH_PAVED_M if paved else FOOTWAY_WIDTH_UNPAVED_M
++    if highway == "track":
++        tracktypes = normalize_tag_values(edge_data.get("tracktype"))
++        known = [TRACK_WIDTH_BY_TRACKTYPE[t] for t in tracktypes if t in TRACK_WIDTH_BY_TRACKTYPE]
++        return min(known) if known else TRACK_WIDTH_DEFAULT_M
++    base = highway.removesuffix("_link")
++    return PATH_WIDTH_ESTIMATES.get(base, UNKNOWN_HIGHWAY_WIDTH_M)
++
++
++def estimate_width_m(edge_data: Mapping[str, Any]) -> float:
++    """Estimate the width in metres from highway class, surface and tags (narrowest class wins)."""
++    highways = normalize_tag_values(edge_data.get("highway"))
++    if not highways:
++        return UNKNOWN_HIGHWAY_WIDTH_M
++    return min(_estimate_single_highway_width(hw, edge_data) for hw in highways)
++
++
++def resolve_edge_width(edge_data: Mapping[str, Any]) -> tuple[float, str]:
++    """Return (width_m, source) with priority: width tag, est_width tag, estimate table."""
++    tagged = parse_width_m(edge_data.get("width"))
++    if tagged is not None:
++        return tagged, "tag"
++    est_tag = parse_width_m(edge_data.get("est_width"))
++    if est_tag is not None:
++        return est_tag, "est_width"
++    return estimate_width_m(edge_data), "estimate"
++
++
+ def edge_cost_multiplier(edge_data: Mapping[str, Any], profile: LoopProfile) -> float:
+     """Compute the edge traversal cost multiplier for a given LoopProfile."""
+     highways = normalize_tag_values(edge_data.get("highway"))
+diff --git a/src/garmin_routes/extract.py b/src/garmin_routes/extract.py
+index 9b4df58..b78f101 100644
+--- a/src/garmin_routes/extract.py
++++ b/src/garmin_routes/extract.py
+@@ -61,7 +61,7 @@ from garmin_routes.osm import (
+ logger = logging.getLogger(__name__)
+ 
+ TILE_DEG = 0.25
+-_TILE_CACHE_VERSION = 1
++_TILE_CACHE_VERSION = 2  # v2: ways keep width and est_width tags.
+ _WAY_BUFFER_LIMIT = 100_000
+ _GREEN_BUFFER_LIMIT = 40_000
+ _ENRICHED_GRAPH_MEMORY_MAX = 2
+@@ -98,6 +98,8 @@ _KEEP_WAY_KEYS: tuple[str, ...] = (
+     "footway",
+     "sidewalk",
+     "name",
++    "width",
++    "est_width",
+ )
+ 
+ _WAYS_ARROW_SCHEMA = pa.schema(
+@@ -114,6 +116,8 @@ _WAYS_ARROW_SCHEMA = pa.schema(
+         pa.field("footway", pa.string()),
+         pa.field("sidewalk", pa.string()),
+         pa.field("name", pa.string()),
++        pa.field("width", pa.string()),
++        pa.field("est_width", pa.string()),
+     ]
+ )
+ 
+@@ -405,6 +409,17 @@ class OsmTileStore:
+             return False
+         return any(tile_dir.glob("ways_*.parquet"))
+ 
++    def is_outdated(self, tile_dir: Path) -> bool:
++        """Return True if tile_dir holds a tile cache written with an older tile format."""
++        manifest_path = self._manifest_path(tile_dir)
++        if not manifest_path.is_file():
++            return False
++        try:
++            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++        except (OSError, json.JSONDecodeError):
++            return False
++        return manifest.get("version") != _TILE_CACHE_VERSION
++
+     def find_tile_dir_for_area(self, center: Coordinate, radius_m: int) -> Path | None:
+         """Return an existing valid tile directory covering center +/- radius_m, if any."""
+         tiles_root = self._data_dir / "tiles"
+@@ -502,6 +517,7 @@ class OsmTileStore:
+             raise FileNotFoundError(f"OSM extract not found: {osm_path}")
+ 
+         tile_dir.mkdir(parents=True, exist_ok=True)
++        was_outdated = self.is_outdated(tile_dir)
+         for old_file in tile_dir.glob("*.parquet"):
+             old_file.unlink()
+         manifest_path = self._manifest_path(tile_dir)
+@@ -514,7 +530,14 @@ class OsmTileStore:
+             f"[bold cyan]Building tile cache for {label} "
+             "(this happens only once per country)...[/bold cyan]"
+         )
+-        if progress_cb is not None:
++        if progress_cb is not None and was_outdated:
++            progress_cb(
++                "tile_build",
++                0.0,
++                f"Mapová data se doplňují o šířku cest ({label}). "
++                "Stává se to jen jednou, trvá asi 20 minut...",
++            )
++        elif progress_cb is not None:
+             progress_cb(
+                 "tile_build",
+                 0.0,
+@@ -577,6 +600,8 @@ class OsmTileStore:
+                     "footway": tags.get("footway"),
+                     "sidewalk": tags.get("sidewalk"),
+                     "name": tags.get("name"),
++                    "width": tags.get("width"),
++                    "est_width": tags.get("est_width"),
+                 }
+                 for tile in touched_tiles:
+                     way_buffers[tile].append(row)
+@@ -1069,7 +1094,11 @@ class LoopMapLoader:
+             green_gdf = load_green_geojson(green_cache)
+             if graph.number_of_edges() > 0:
+                 sample_edge = next(iter(graph.edges(data=True)))[2]
+-                if "green_share" not in sample_edge or "unpaved" not in sample_edge:
++                if (
++                    "green_share" not in sample_edge
++                    or "unpaved" not in sample_edge
++                    or "width_m" not in sample_edge
++                ):
+                     if progress_cb is not None:
+                         enrich_graph_attributes(graph, green_gdf, progress_cb=progress_cb)
+                     else:
+diff --git a/src/garmin_routes/loops.py b/src/garmin_routes/loops.py
+index 8469f14..06d99f0 100644
+--- a/src/garmin_routes/loops.py
++++ b/src/garmin_routes/loops.py
+@@ -17,7 +17,13 @@ import scipy.sparse.csgraph
+ import scipy.spatial
+ from sklearn.cluster import DBSCAN, KMeans
+ 
+-from garmin_routes.config import LoopProfile, compute_edge_cost
++from garmin_routes.config import (
++    MAX_MIN_PATH_WIDTH_M,
++    LoopProfile,
++    compute_edge_cost,
++    is_soft_surface,
++    resolve_edge_width,
++)
+ from garmin_routes.exceptions import RoutingError
+ from garmin_routes.geometry import haversine, path_length_m, simplify_rdp
+ from garmin_routes.models import Coordinate, Route, Waypoint
+@@ -29,6 +35,47 @@ _BEARINGS_DEG: tuple[int, ...] = tuple(range(0, 360, 30))
+ _REUSE_PENALTY = 5.0
+ _MAX_SHARED_EDGE_RATIO = 0.60
+ _GREEN_SCORE_RADIUS_M = 400.0
++_START_SNAP_MAX_M = 300.0
++
++
++def _truthy(value: Any) -> bool:
++    if isinstance(value, str):
++        return value.strip().lower() == "true"
++    return bool(value)
++
++
++def _edge_width_info(data: dict[str, Any]) -> tuple[float, bool]:
++    """Return (width_m, is_estimate) for an edge, enriched or not."""
++    raw = data.get("width_m")
++    if raw is not None:
++        source = data.get("width_source")
++        return float(raw), source in (None, "estimate")
++    width_m, source = resolve_edge_width(data)
++    return width_m, source == "estimate"
++
++
++def _edge_is_soft(data: dict[str, Any]) -> bool:
++    raw = data.get("soft_surface")
++    return is_soft_surface(data) if raw is None else _truthy(raw)
++
++
++def width_limit_hint(min_path_width_m: float, avoid_soft_surfaces: bool) -> str:
++    """Czech message explaining that the width constraints may be too strict."""
++    if min_path_width_m > 0.0:
++        suggested = max(0.0, min_path_width_m - 1.0)
++        text = (
++            f"Žádná trasa nevyhovuje minimální šířce {min_path_width_m:g} m. "
++            f"Limit šířky může být příliš přísný, zkus menší hodnotu (například {suggested:g} m)"
++        )
++        if avoid_soft_surfaces:
++            text += " nebo povol měkké povrchy"
++        return text + "."
++    if avoid_soft_surfaces:
++        return (
++            "Žádná trasa nevyhovuje při vyhýbání se měkkým povrchům. "
++            "Omezení může být příliš přísné, zkus ho vypnout."
++        )
++    return "Žádná trasa nevyhovuje."
+ 
+ 
+ @dataclass(slots=True)
+@@ -41,6 +88,8 @@ class _ProfileGraph:
+     edge_length: np.ndarray
+     edge_green_share: np.ndarray
+     edge_unpaved: np.ndarray
++    edge_width: np.ndarray
++    edge_width_estimated: np.ndarray
+     edge_geom_coords: list[list[Coordinate] | None]
+     edge_canonical: list[tuple[int, int]]
+ 
+@@ -60,6 +109,8 @@ class LoopCandidate:
+     score: float
+     unique_edges: frozenset[tuple[int, int]]
+     hotspots_used: int = 0
++    narrowest_m: float | None = None
++    width_estimated_pct: float = 0.0
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -77,6 +128,8 @@ class LoopResult:
+     max_distance_from_start_km: float
+     overlap_pct: float
+     hotspots_used: int = 0
++    narrowest_m: float | None = None
++    width_estimated_pct: float | None = None
+ 
+ 
+ def _destination_point(origin: Coordinate, bearing_deg: float, distance_m: float) -> Coordinate:
+@@ -123,8 +176,41 @@ class LoopPlanner:
+         self._kdtree: scipy.spatial.cKDTree | None = None
+         self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
+ 
+-    def _prepare_for_area(self, start: Coordinate, pad_m: float | None) -> None:
+-        """Crop the cached graph to start +/- pad_m at routing time and build spatial indices."""
++    @staticmethod
++    def _filter_graph_by_width(
++        graph: nx.MultiDiGraph | nx.Graph,
++        min_path_width_m: float,
++        avoid_soft_surfaces: bool,
++    ) -> nx.MultiDiGraph | nx.Graph:
++        """Return a view of graph without edges that are too narrow (or soft when avoided)."""
++        if graph.is_multigraph():
++            edge_iter = (((u, v, k), d) for u, v, k, d in graph.edges(keys=True, data=True))
++        else:
++            edge_iter = (((u, v), d) for u, v, d in graph.edges(data=True))
++        keep = []
++        for key, data in edge_iter:
++            if min_path_width_m > 0.0 and _edge_width_info(data)[0] < min_path_width_m:
++                continue
++            if avoid_soft_surfaces and _edge_is_soft(data):
++                continue
++            keep.append(key)
++        if not keep:
++            raise RoutingError(width_limit_hint(min_path_width_m, avoid_soft_surfaces))
++        return graph.edge_subgraph(keep)
++
++    def _prepare_for_area(
++        self,
++        start: Coordinate,
++        pad_m: float | None,
++        min_path_width_m: float = 0.0,
++        avoid_soft_surfaces: bool = False,
++    ) -> None:
++        """Crop the cached graph to start +/- pad_m at routing time and build spatial indices.
++
++        Edges excluded by the width / soft-surface limits are removed here, before the largest
++        connected component, the nearest-node index and the green scores are computed, so every
++        profile, hotspot and the way back can only use allowed edges.
++        """
+         t0 = time.perf_counter()
+         working_graph: nx.MultiDiGraph | nx.Graph = self._raw_graph
+         if pad_m is not None:
+@@ -146,6 +232,10 @@ class LoopPlanner:
+             if keep_nodes:
+                 working_graph = self._raw_graph.subgraph(keep_nodes)
+ 
++        if min_path_width_m > 0.0 or avoid_soft_surfaces:
++            working_graph = self._filter_graph_by_width(
++                working_graph, min_path_width_m, avoid_soft_surfaces
++            )
+         self._graph = self._largest_connected_component(working_graph)
+         if "crs" not in self._graph.graph:
+             self._graph.graph["crs"] = "epsg:4326"
+@@ -319,6 +409,8 @@ class LoopPlanner:
+         edge_length = np.empty(nnz, dtype=np.float64)
+         edge_green_share = np.empty(nnz, dtype=np.float64)
+         edge_unpaved = np.empty(nnz, dtype=bool)
++        edge_width = np.empty(nnz, dtype=np.float64)
++        edge_width_estimated = np.empty(nnz, dtype=bool)
+         edge_geom_coords: list[list[Coordinate] | None] = [None] * nnz
+         edge_canonical: list[tuple[int, int]] = [(0, 0)] * nnz
+ 
+@@ -333,6 +425,7 @@ class LoopPlanner:
+             )
+             edge_green_share[pos] = max(0.0, min(1.0, float(data.get("green_share", 0.0))))
+             edge_unpaved[pos] = bool(data.get("unpaved", False))
++            edge_width[pos], edge_width_estimated[pos] = _edge_width_info(data)
+             edge_geom_coords[pos] = self._orient_geometry(u_idx, data)
+             edge_canonical[pos] = _canonical_edge(u_idx, v_idx)
+ 
+@@ -343,6 +436,8 @@ class LoopPlanner:
+             edge_length=edge_length,
+             edge_green_share=edge_green_share,
+             edge_unpaved=edge_unpaved,
++            edge_width=edge_width,
++            edge_width_estimated=edge_width_estimated,
+             edge_geom_coords=edge_geom_coords,
+             edge_canonical=edge_canonical,
+         )
+@@ -392,6 +487,8 @@ class LoopPlanner:
+         edge_lengths: list[float] = []
+         green_lengths: list[float] = []
+         unpaved_lengths: list[float] = []
++        width_values: list[float] = []
++        width_estimated_lengths: list[float] = []
+         track: list[Coordinate] = []
+ 
+         for leg_idx, (a, b) in enumerate(zip(legs, legs[1:])):
+@@ -427,6 +524,10 @@ class LoopPlanner:
+                 edge_lengths.append(seg_len)
+                 green_lengths.append(seg_len * green_share)
+                 unpaved_lengths.append(seg_len if is_unpaved else 0.0)
++                width_values.append(float(profile_graph.edge_width[e_idx]))
++                width_estimated_lengths.append(
++                    seg_len if bool(profile_graph.edge_width_estimated[e_idx]) else 0.0
++                )
+ 
+                 geom_coords = profile_graph.edge_geom_coords[e_idx]
+                 seg_coords = (
+@@ -460,6 +561,8 @@ class LoopPlanner:
+ 
+         green_frac = sum(green_lengths) / length_m
+         unpaved_frac = sum(unpaved_lengths) / length_m
++        narrowest_m = min(width_values) if width_values else None
++        width_estimated_frac = min(1.0, sum(width_estimated_lengths) / length_m)
+ 
+         counts: Counter[tuple[int, int]] = Counter()
+         repeated_m = 0.0
+@@ -504,6 +607,8 @@ class LoopPlanner:
+             score=score,
+             unique_edges=frozenset(traversed_edges),
+             hotspots_used=hotspots_used,
++            narrowest_m=narrowest_m,
++            width_estimated_pct=width_estimated_frac * 100.0,
+         )
+ 
+     def _find_green_hotspots(
+@@ -952,17 +1057,42 @@ class LoopPlanner:
+         tolerance: float = 0.07,
+         min_reach_ratio: float = 0.12,
+         progress_cb: Callable[[str, float, str], None] | None = None,
++        min_path_width_m: float = 0.0,
++        avoid_soft_surfaces: bool = False,
+     ) -> list[LoopResult]:
+-        """Generate and select diverse running loops for each profile and target distance."""
++        """Generate and select diverse running loops for each profile and target distance.
++
++        min_path_width_m (0 = off, max 6) and avoid_soft_surfaces remove edges from the routing
++        graph for all profiles; the start must snap to the filtered graph within 300 m.
++        """
++        if not 0.0 <= min_path_width_m <= MAX_MIN_PATH_WIDTH_M:
++            raise RoutingError(
++                f"Minimální šířka cesty musí být v rozmezí 0 až {MAX_MIN_PATH_WIDTH_M:g} m."
++            )
++        width_limited = min_path_width_m > 0.0 or avoid_soft_surfaces
+         t_total = time.perf_counter()
+         pad_m = (
+             max(1200.0, max(float(t) for t in targets_km) * 1000.0 * 0.65 * (1.0 + tolerance))
+             if targets_km
+             else None
+         )
+-        self._prepare_for_area(start, pad_m)
++        self._prepare_for_area(start, pad_m, min_path_width_m, avoid_soft_surfaces)
+         start_idx = self._nearest_node_idx(start)
+         start_coord = self._node_coords[start_idx]
++        if width_limited:
++            snap_m = haversine(start, start_coord)
++            if snap_m > _START_SNAP_MAX_M:
++                raise RoutingError(
++                    f"Start je {snap_m:.0f} m od nejbližší cesty, která vyhovuje omezení šířky "
++                    f"(limit {_START_SNAP_MAX_M:.0f} m). "
++                    "Zkus menší minimální šířku nebo jiný start."
++                )
++            if progress_cb is not None:
++                progress_cb(
++                    "routing",
++                    0.0,
++                    f"Start přichycen na vyhovující cestu ve vzdálenosti {snap_m:.0f} m.",
++                )
+ 
+         results: list[LoopResult] = []
+         total_rejected_reach = 0
+@@ -1053,6 +1183,8 @@ class LoopPlanner:
+                             max_distance_from_start_km=cand.max_distance_from_start_km,
+                             overlap_pct=cand.overlap_pct,
+                             hotspots_used=cand.hotspots_used,
++                            narrowest_m=cand.narrowest_m,
++                            width_estimated_pct=cand.width_estimated_pct,
+                         )
+                     )
+ 
+@@ -1089,5 +1221,12 @@ class LoopPlanner:
+         total_elapsed = time.perf_counter() - t_total
+         logger.info("Routing completed %d loop(s) in %.2fs", len(results), total_elapsed)
+         if progress_cb is not None:
+-            progress_cb("routing", 1.0, f"Generated {len(results)} loop(s) ({total_elapsed:.1f}s)")
++            if not results and width_limited:
++                progress_cb(
++                    "routing", 1.0, width_limit_hint(min_path_width_m, avoid_soft_surfaces)
++                )
++            else:
++                progress_cb(
++                    "routing", 1.0, f"Generated {len(results)} loop(s) ({total_elapsed:.1f}s)"
++                )
+         return results
+diff --git a/src/garmin_routes/loops_cli.py b/src/garmin_routes/loops_cli.py
+index e12422c..8e4da5e 100644
+--- a/src/garmin_routes/loops_cli.py
++++ b/src/garmin_routes/loops_cli.py
+@@ -10,12 +10,12 @@ import click
+ from rich.console import Console
+ from rich.table import Table
+ 
+-from garmin_routes.config import LoopProfile
++from garmin_routes.config import MAX_MIN_PATH_WIDTH_M, LoopProfile
+ from garmin_routes.exceptions import RoutePlannerError
+ from garmin_routes.extract import LoopMapLoader
+ from garmin_routes.geocoding import NominatimGeocoder
+ from garmin_routes.gpx import GpxExporter
+-from garmin_routes.loops import LoopPlanner, LoopResult
++from garmin_routes.loops import LoopPlanner, LoopResult, width_limit_hint
+ from garmin_routes.map_export import write_loops_map
+ 
+ _PROFILE_CHOICES = [p.value for p in LoopProfile]
+@@ -63,6 +63,8 @@ def _write_summary_csv(out_dir: Path, results: list[LoopResult]) -> Path:
+                 "unpaved_share_pct",
+                 "max_distance_from_start_km",
+                 "overlap_pct",
++                "narrowest_m",
++                "width_estimated_pct",
+             ]
+         )
+         for r in results:
+@@ -75,6 +77,8 @@ def _write_summary_csv(out_dir: Path, results: list[LoopResult]) -> Path:
+                     f"{r.unpaved_share_pct:.1f}",
+                     f"{r.max_distance_from_start_km:.2f}",
+                     f"{r.overlap_pct:.1f}",
++                    "" if r.narrowest_m is None else f"{r.narrowest_m:.1f}",
++                    "" if r.width_estimated_pct is None else f"{r.width_estimated_pct:.0f}",
+                 ]
+             )
+     return csv_path
+@@ -89,6 +93,7 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
+     table.add_column("Unpaved (%)", justify="right")
+     table.add_column("Max Dist (km)", justify="right", style="yellow")
+     table.add_column("Overlap (%)", justify="right")
++    table.add_column("Narrowest (m)", justify="right")
+ 
+     for r in results:
+         table.add_row(
+@@ -99,6 +104,7 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
+             f"{r.unpaved_share_pct:.1f}",
+             f"{r.max_distance_from_start_km:.2f}",
+             f"{r.overlap_pct:.1f}",
++            "-" if r.narrowest_m is None else f"{r.narrowest_m:.1f}",
+         )
+     console.print(table)
+ 
+@@ -118,6 +124,19 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
+     show_default=True,
+     help="Reject nature/mixed candidates whose max distance from start is below this fraction of loop length.",
+ )
++@click.option(
++    "--min-width",
++    "min_width",
++    type=click.FloatRange(0.0, MAX_MIN_PATH_WIDTH_M),
++    default=0.0,
++    show_default=True,
++    help="Minimum path width in metres (0 = off, max 6); narrower edges are never used.",
++)
++@click.option(
++    "--avoid-soft-surfaces",
++    is_flag=True,
++    help="Never route over soft surfaces (grass, ground, dirt, earth, mud, sand).",
++)
+ @click.option("--out-dir", default="routes", show_default=True)
+ @click.option("--radius", type=int, default=None, help="Map radius in meters (default: 0.6 * max-km * 1000).")
+ @click.option("--country", default=None, help="Optional ISO 3166-1 alpha-2 country code filter for geocoding.")
+@@ -140,6 +159,8 @@ def main(
+     variants: int,
+     tolerance: float,
+     min_reach_ratio: float,
++    min_width: float,
++    avoid_soft_surfaces: bool,
+     out_dir: str,
+     radius: int | None,
+     country: str | None,
+@@ -195,13 +216,18 @@ def main(
+             variants=variants,
+             tolerance=tolerance,
+             min_reach_ratio=min_reach_ratio,
++            min_path_width_m=min_width,
++            avoid_soft_surfaces=avoid_soft_surfaces,
+         )
+     except RoutePlannerError as exc:
+         click.echo(f"Error: {exc}", err=True)
+         sys.exit(1)
+ 
+     if not results:
+-        click.echo("No loops could be generated within the requested tolerance.", err=True)
++        if min_width > 0.0 or avoid_soft_surfaces:
++            click.echo(width_limit_hint(min_width, avoid_soft_surfaces), err=True)
++        else:
++            click.echo("No loops could be generated within the requested tolerance.", err=True)
+         sys.exit(1)
+ 
+     output_dir = Path(out_dir)
+@@ -217,6 +243,11 @@ def main(
+             f"Max distance: {res.max_distance_from_start_km:.2f} km | "
+             f"Overlap: {res.overlap_pct:.1f}%"
+         )
++        if res.narrowest_m is not None:
++            desc += (
++                f" | Narrowest: {res.narrowest_m:.1f} m"
++                f" | Width estimated: {res.width_estimated_pct or 0.0:.0f}%"
++            )
+         exporter.write(
+             output_dir / res.file_name,
+             name=f"{res.profile.value} {res.length_km:.1f} km #{res.variant_index}",
+diff --git a/src/garmin_routes/osm.py b/src/garmin_routes/osm.py
+index a6ad0e1..a7b59c2 100644
+--- a/src/garmin_routes/osm.py
++++ b/src/garmin_routes/osm.py
+@@ -23,14 +23,16 @@ from garmin_routes.config import (
+     OVERPASS_ENDPOINTS,
+     UNPAVED_SURFACES,
+     USER_AGENT,
++    is_soft_surface,
+     normalize_tag_values,
++    resolve_edge_width,
+ )
+ from garmin_routes.exceptions import OverpassError
+ from garmin_routes.models import Coordinate
+ 
+ logger = logging.getLogger(__name__)
+ 
+-ENRICHMENT_VERSION = 2  # Bump whenever enrich_graph_attributes logic changes.
++ENRICHMENT_VERSION = 3  # Bump whenever enrich_graph_attributes logic changes.
+ 
+ _RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
+ _STATUS_CODE_RE = re.compile(r"\b(429|502|503|504)\b")
+@@ -243,6 +245,14 @@ def is_unpaved_edge(edge_data: dict[str, Any]) -> bool:
+     return any(hw in {"path", "track"} for hw in highways)
+ 
+ 
++def annotate_edge_width(data: dict[str, Any]) -> None:
++    """Set width_m, width_source ("tag", "est_width" or "estimate") and soft_surface on an edge."""
++    width_m, source = resolve_edge_width(data)
++    data["width_m"] = float(width_m)
++    data["width_source"] = source
++    data["soft_surface"] = is_soft_surface(data)
++
++
+ def _edge_linestring(graph: nx.MultiDiGraph | nx.Graph, u: int, v: int, data: dict[str, Any]) -> shapely.LineString:
+     geom = data.get("geometry")
+     if geom is not None and isinstance(geom, shapely.LineString) and len(geom.coords) >= 2:
+@@ -259,7 +269,7 @@ def enrich_graph_attributes(
+     green_gdf: gpd.GeoDataFrame | None = None,
+     progress_cb: Callable[[str, float, str], None] | None = None,
+ ) -> None:
+-    """Populate 'unpaved' and 'green_share' attributes on all edges of graph."""
++    """Populate 'unpaved', 'green_share', 'width_m', 'width_source' and 'soft_surface' on edges."""
+     t0 = time.perf_counter()
+     if "crs" not in graph.graph:
+         graph.graph["crs"] = "epsg:4326"
+@@ -270,10 +280,12 @@ def enrich_graph_attributes(
+     if graph.is_multigraph():
+         for u, v, _, data in graph.edges(keys=True, data=True):
+             data["unpaved"] = is_unpaved_edge(data)
++            annotate_edge_width(data)
+             edge_records.append((data, _edge_linestring(graph, u, v, data)))
+     else:
+         for u, v, data in graph.edges(data=True):
+             data["unpaved"] = is_unpaved_edge(data)
++            annotate_edge_width(data)
+             edge_records.append((data, _edge_linestring(graph, u, v, data)))
+ 
+     if not edge_records:
+@@ -330,7 +342,7 @@ def enrich_graph_attributes(
+ 
+ 
+ def normalize_loaded_graph_types(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
+-    """Normalize loaded GraphML edge attribute types (green_share, unpaved, length)."""
++    """Normalize loaded GraphML edge attribute types (green_share, unpaved, width, length)."""
+     for _, _, _, data in graph.edges(keys=True, data=True):
+         if "green_share" in data:
+             try:
+@@ -340,6 +352,17 @@ def normalize_loaded_graph_types(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
+         if "unpaved" in data:
+             raw = data["unpaved"]
+             data["unpaved"] = raw if isinstance(raw, bool) else str(raw).strip().lower() == "true"
++        if "soft_surface" in data:
++            raw = data["soft_surface"]
++            data["soft_surface"] = (
++                raw if isinstance(raw, bool) else str(raw).strip().lower() == "true"
++            )
++        if "width_m" in data:
++            try:
++                data["width_m"] = float(data["width_m"])
++            except (TypeError, ValueError):
++                data.pop("width_m", None)
++                data.pop("width_source", None)
+         if "length" in data:
+             data["length"] = float(data["length"])
+     return graph
+diff --git a/tests/test_api_runner.py b/tests/test_api_runner.py
+index fd5f288..0e9a0b0 100644
+--- a/tests/test_api_runner.py
++++ b/tests/test_api_runner.py
+@@ -27,6 +27,7 @@ import pytest
+ from garmin_routes.config import LoopProfile
+ from garmin_routes.extract import (
+     _ENRICHED_GRAPH_MEMORY_CACHE,
++    _TILE_CACHE_VERSION,
+     LoopMapLoader,
+     _WAYS_ARROW_SCHEMA,
+ )
+@@ -456,7 +457,7 @@ def test_loop_map_loader_uses_existing_tiles_without_download_or_overpass(tmp_pa
+     ]
+     pq.write_table(pa.Table.from_pylist(rows, schema=_WAYS_ARROW_SCHEMA), tile_dir / "ways_198_69.parquet")
+     (tile_dir / "manifest.json").write_text(
+-        json.dumps({"version": 1, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
++        json.dumps({"version": _TILE_CACHE_VERSION, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
+         encoding="utf-8",
+     )
+ 
+@@ -688,7 +689,7 @@ def test_second_job_different_start_and_max_km_in_same_tiles_skips_enrichment(
+         tile_dir / "ways_198_69.parquet",
+     )
+     (tile_dir / "manifest.json").write_text(
+-        json.dumps({"version": 1, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
++        json.dumps({"version": _TILE_CACHE_VERSION, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
+         encoding="utf-8",
+     )
+ 
+@@ -796,7 +797,7 @@ def test_enriched_graph_memory_cache_keeps_last_two_entries(tmp_path: Path) -> N
+     tile_dir = data_dir / "tiles" / "europe_czech-republic"
+     tile_dir.mkdir(parents=True)
+     (tile_dir / "manifest.json").write_text(
+-        json.dumps({"version": 1, "tile_deg": 0.25, "way_count": 3, "green_count": 0, "tile_count": 3}),
++        json.dumps({"version": _TILE_CACHE_VERSION, "tile_deg": 0.25, "way_count": 3, "green_count": 0, "tile_count": 3}),
+         encoding="utf-8",
+     )
+ 
+diff --git a/tests/test_width.py b/tests/test_width.py
+new file mode 100644
+index 0000000..d3c436d
+--- /dev/null
++++ b/tests/test_width.py
+@@ -0,0 +1,618 @@
++"""Offline tests for the minimum path width / soft surface feature (stage 01)."""
++from __future__ import annotations
++
++import csv
++import json
++import xml.etree.ElementTree as ET
++from pathlib import Path
++from typing import Any
++from unittest.mock import patch
++
++import geopandas as gpd
++import networkx as nx
++import pyarrow as pa
++import pyarrow.parquet as pq
++import pytest
++import shapely
++from click.testing import CliRunner
++
++from garmin_routes.api.schemas import JobCreateRequest, RoutesGeoJson, StartPoint
++from garmin_routes.api.storage import read_routes_geojson, read_status
++from garmin_routes.api.worker import execute_job
++from garmin_routes.config import (
++    PATH_WIDTH_ESTIMATES,
++    LoopProfile,
++    estimate_width_m,
++    is_soft_surface,
++    parse_width_m,
++    resolve_edge_width,
++)
++from garmin_routes.exceptions import RoutingError
++from garmin_routes.extract import (
++    _KEEP_WAY_KEYS,
++    _TILE_CACHE_VERSION,
++    _WAYS_ARROW_SCHEMA,
++    OsmTileStore,
++)
++from garmin_routes.geometry import haversine
++from garmin_routes.gpx import GPX_NS
++from garmin_routes.loops import LoopPlanner, LoopResult
++from garmin_routes.loops_cli import main as loops_main
++from garmin_routes.models import Coordinate, Route, Waypoint
++from garmin_routes.osm import ENRICHMENT_VERSION, enrich_graph_attributes
++
++STEP_LAT, STEP_LON = 0.001, 0.00155
++LAT0, LON0 = 49.5938, 17.2509
++ALL_PROFILES = [LoopProfile.NATURE, LoopProfile.MIXED, LoopProfile.FAR]
++
++
++def _pos(i: int, j: int) -> Coordinate:
++    return Coordinate(lat=LAT0 + i * STEP_LAT, lon=LON0 + j * STEP_LON)
++
++
++def _nid(i: int, j: int) -> int:
++    return i * 100 + j + 1
++
++
++def _park_graph(
++    park_surface: str = "gravel", park_width: str = "1"
++) -> tuple[nx.MultiDiGraph, Coordinate]:
++    """11x11 grid of 3 m roads; a 4x4 park of footways joined by a single gate footway.
++
++    The only way into the green park is the gate footway (10,5)-(11,5), which is 1 m wide.
++    Returns the enriched graph and a start coordinate on the southern edge of the grid.
++    """
++    graph = nx.MultiDiGraph(crs="epsg:4326")
++
++    def node(i: int, j: int) -> None:
++        c = _pos(i, j)
++        graph.add_node(_nid(i, j), x=c.lon, y=c.lat)
++
++    def edge(a: tuple[int, int], b: tuple[int, int], **tags: str) -> None:
++        length_m = haversine(_pos(*a), _pos(*b))
++        graph.add_edge(_nid(*a), _nid(*b), length=length_m, **tags)
++        graph.add_edge(_nid(*b), _nid(*a), length=length_m, **tags)
++
++    for i in range(11):
++        for j in range(11):
++            node(i, j)
++    road = {"highway": "residential", "surface": "asphalt", "width": "3"}
++    for i in range(11):
++        for j in range(10):
++            edge((i, j), (i, j + 1), **road)
++    for j in range(11):
++        for i in range(10):
++            edge((i, j), (i + 1, j), **road)
++
++    for i in range(11, 15):
++        for j in range(3, 7):
++            node(i, j)
++    foot = {"highway": "footway", "surface": park_surface, "width": park_width}
++    for i in range(11, 15):
++        for j in range(3, 6):
++            edge((i, j), (i, j + 1), **foot)
++    for j in range(3, 7):
++        for i in range(11, 14):
++            edge((i, j), (i + 1, j), **foot)
++    edge((10, 5), (11, 5), **foot)
++
++    sw, ne = _pos(11, 3), _pos(14, 6)
++    park = shapely.box(sw.lon - 0.0003, sw.lat - 0.0003, ne.lon + 0.0003, ne.lat + 0.0003)
++    green = gpd.GeoDataFrame({"geometry": [park]}, geometry="geometry", crs="EPSG:4326")
++    enrich_graph_attributes(graph, green)
++    return graph, _pos(0, 5)
++
++
++def _row(coord: Coordinate) -> float:
++    return (coord.lat - LAT0) / STEP_LAT
++
++
++# ---------------------------------------------------------------- width parsing and estimates
++
++
++@pytest.mark.parametrize(
++    ("raw", "expected"),
++    [
++        ("2", 2.0),
++        ("2.5", 2.5),
++        ("2,5", 2.5),
++        ("2 m", 2.0),
++        ("2.5m", 2.5),
++        (" 3 ", 3.0),
++        ("2;3", 2.0),
++        (["4", "2.5"], 2.5),
++        ("6'", None),
++        ("6 ft", None),
++        ("6'6\"", None),
++        ("10 in", None),
++        ("2 feet", None),
++        ("abc", None),
++        ("", None),
++        (None, None),
++        ("0", None),
++        ("-1", None),
++        ("500", None),
++    ],
++)
++def test_parse_width_m(raw: Any, expected: float | None) -> None:
++    assert parse_width_m(raw) == expected
++
++
++@pytest.mark.parametrize(
++    ("edge", "expected"),
++    [
++        ({"highway": "primary"}, 8.0),
++        ({"highway": "secondary"}, 7.0),
++        ({"highway": "tertiary"}, 6.0),
++        ({"highway": "residential"}, 5.0),
++        ({"highway": "unclassified"}, 5.0),
++        ({"highway": "living_street"}, 4.5),
++        ({"highway": "service"}, 3.5),
++        ({"highway": "pedestrian"}, 4.0),
++        ({"highway": "cycleway"}, 2.5),
++        ({"highway": "bridleway"}, 2.0),
++        ({"highway": "steps"}, 1.5),
++        ({"highway": "corridor"}, 1.5),
++        ({"highway": "primary_link"}, 8.0),
++        ({"highway": "path"}, 1.0),
++        ({"highway": "path", "surface": "asphalt"}, 1.5),
++        ({"highway": "path", "surface": "gravel"}, 1.0),
++        ({"highway": "footway", "footway": "sidewalk"}, 1.5),
++        ({"highway": "footway", "footway": "sidewalk", "surface": "asphalt"}, 1.5),
++        ({"highway": "footway", "footway": "crossing"}, 2.0),
++        ({"highway": "footway", "surface": "paving_stones"}, 2.0),
++        ({"highway": "footway", "surface": "gravel"}, 1.2),
++        ({"highway": "footway"}, 1.2),
++        ({"highway": "track", "tracktype": "grade1"}, 3.5),
++        ({"highway": "track", "tracktype": "grade2"}, 3.0),
++        ({"highway": "track", "tracktype": "grade3"}, 2.5),
++        ({"highway": "track", "tracktype": "grade4"}, 2.0),
++        ({"highway": "track", "tracktype": "grade5"}, 2.0),
++        ({"highway": "track"}, 2.5),
++    ],
++)
++def test_estimate_table(edge: dict[str, str], expected: float) -> None:
++    assert estimate_width_m(edge) == expected
++
++
++def test_estimate_table_values_from_config() -> None:
++    assert PATH_WIDTH_ESTIMATES["residential"] == 5.0
++    assert set(PATH_WIDTH_ESTIMATES) >= {"primary", "secondary", "tertiary", "service", "steps"}
++
++
++def test_width_source_priority_tag_then_est_width_then_estimate() -> None:
++    assert resolve_edge_width({"highway": "path", "width": "2.5", "est_width": "4"}) == (2.5, "tag")
++    assert resolve_edge_width({"highway": "path", "est_width": "4"}) == (4.0, "est_width")
++    assert resolve_edge_width({"highway": "path", "width": "6'", "est_width": "3"}) == (
++        3.0,
++        "est_width",
++    )
++    assert resolve_edge_width({"highway": "path", "width": "6'"}) == (1.0, "estimate")
++    assert resolve_edge_width({"highway": "residential"}) == (5.0, "estimate")
++
++
++def test_soft_surface_detection() -> None:
++    for surface in ("grass", "ground", "dirt", "earth", "mud", "sand", "grass_paver"):
++        assert is_soft_surface({"surface": surface})
++    for surface in ("asphalt", "gravel", "compacted", None):
++        assert not is_soft_surface({"surface": surface})
++
++
++def test_enrichment_adds_width_attributes() -> None:
++    graph = nx.MultiDiGraph(crs="epsg:4326")
++    graph.add_node(1, x=17.25, y=49.59)
++    graph.add_node(2, x=17.26, y=49.59)
++    graph.add_node(3, x=17.27, y=49.59)
++    graph.add_edge(1, 2, length=700.0, highway="path", width="2,5", surface="grass")
++    graph.add_edge(2, 3, length=700.0, highway="residential")
++    enrich_graph_attributes(graph, None)
++    tagged = graph.edges[1, 2, 0]
++    assert tagged["width_m"] == 2.5
++    assert tagged["width_source"] == "tag"
++    assert tagged["soft_surface"] is True
++    estimated = graph.edges[2, 3, 0]
++    assert estimated["width_m"] == 5.0
++    assert estimated["width_source"] == "estimate"
++    assert estimated["soft_surface"] is False
++    assert ENRICHMENT_VERSION >= 3
++
++
++# ---------------------------------------------------------------- tile format
++
++
++def test_tile_format_keeps_width_tags_and_old_caches_are_outdated(tmp_path: Path) -> None:
++    assert _TILE_CACHE_VERSION >= 2
++    for key in ("width", "est_width", "footway", "surface", "tracktype"):
++        assert key in _KEEP_WAY_KEYS
++        assert key in _WAYS_ARROW_SCHEMA.names
++
++    store = OsmTileStore(data_dir=tmp_path)
++    tile_dir = tmp_path / "tiles" / "europe_czech-republic"
++    tile_dir.mkdir(parents=True)
++    assert store.is_outdated(tile_dir) is False
++    (tile_dir / "ways_1_1.parquet").write_bytes(b"x")
++    manifest = {"version": 1, "tile_deg": 0.25}
++    (tile_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
++    assert store.is_outdated(tile_dir) is True
++    assert store.has_cache(tile_dir) is False
++    manifest["version"] = _TILE_CACHE_VERSION
++    (tile_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
++    assert store.is_outdated(tile_dir) is False
++    assert store.has_cache(tile_dir) is True
++
++
++def test_width_tag_survives_tile_roundtrip_into_enriched_graph(tmp_path: Path) -> None:
++    tile_dir = tmp_path / "tiles" / "x"
++    tile_dir.mkdir(parents=True)
++    rows = [
++        {
++            "way_id": 1,
++            "node_ids": [1, 2],
++            "lons": [17.3000, 17.3050],
++            "lats": [49.6000, 49.6050],
++            "highway": "footway",
++            "surface": "grass",
++            "width": "2,5",
++            "est_width": "4",
++        },
++        {
++            "way_id": 2,
++            "node_ids": [2, 3],
++            "lons": [17.3050, 17.3100],
++            "lats": [49.6050, 49.6000],
++            "highway": "path",
++            "est_width": "3 m",
++        },
++        {
++            "way_id": 3,
++            "node_ids": [3, 4],
++            "lons": [17.3100, 17.3150],
++            "lats": [49.6000, 49.6050],
++            "highway": "track",
++            "tracktype": "grade1",
++        },
++    ]
++    pq.write_table(
++        pa.Table.from_pylist(rows, schema=_WAYS_ARROW_SCHEMA), tile_dir / "ways_198_69.parquet"
++    )
++    graph, green = OsmTileStore(data_dir=tmp_path).load_tiles_from_dir(
++        tile_dir, Coordinate(49.6000, 17.3000), 2000
++    )
++    enrich_graph_attributes(graph, green)
++    by_way = {}
++    for _, _, data in graph.edges(data=True):
++        by_way[data["highway"]] = (data["width_m"], data["width_source"], data["soft_surface"])
++    assert by_way["footway"] == (2.5, "tag", True)
++    assert by_way["path"] == (3.0, "est_width", False)
++    assert by_way["track"] == (3.5, "estimate", False)
++
++
++# ---------------------------------------------------------------- planner
++
++
++def test_width_filter_removes_edges_before_graph_is_built() -> None:
++    graph, start = _park_graph()
++    park_nodes = {_nid(i, j) for i in range(11, 15) for j in range(3, 7)}
++
++    unlimited = LoopPlanner(graph)
++    unlimited._prepare_for_area(start, None)
++    assert park_nodes <= set(unlimited._node_ids)
++
++    limited = LoopPlanner(graph)
++    limited._prepare_for_area(start, None, min_path_width_m=2.0)
++    assert not park_nodes & set(limited._node_ids)
++    for _, _, data in limited._graph.edges(data=True):
++        assert data["width_m"] >= 2.0
++
++
++def test_route_uses_road_with_min_width_and_may_use_footway_without() -> None:
++    graph, start = _park_graph()
++
++    wide = LoopPlanner(graph).build_loops(
++        start, [3.0], ALL_PROFILES, variants=2, min_path_width_m=2.0
++    )
++    assert wide
++    for res in wide:
++        assert res.narrowest_m is not None
++        assert res.narrowest_m >= 2.0
++        assert max(_row(p) for p in res.route.track) <= 10.01  # never entered the park
++
++    free = LoopPlanner(graph).build_loops(start, [3.0], ALL_PROFILES, variants=2)
++    nature = [r for r in free if r.profile == LoopProfile.NATURE]
++    assert nature
++    assert nature[0].narrowest_m == 1.0  # nature loop takes the 1 m footway into the park
++    assert max(_row(p) for p in nature[0].route.track) > 10.5
++
++
++def test_never_routes_over_excluded_edge_on_the_way_back() -> None:
++    graph, start = _park_graph()
++    planner = LoopPlanner(graph)
++    planner._prepare_for_area(start, None, min_path_width_m=2.0)
++    pg = planner._prepare_profile_graph(LoopProfile.NATURE)
++    assert float(pg.edge_width.min()) >= 2.0
++
++
++def test_avoid_soft_surfaces_removes_grass_even_when_wide_enough() -> None:
++    graph, start = _park_graph(park_surface="grass", park_width="3")
++    results = LoopPlanner(graph).build_loops(
++        start, [3.0], ALL_PROFILES, variants=2, avoid_soft_surfaces=True
++    )
++    assert results
++    for res in results:
++        assert max(_row(p) for p in res.route.track) <= 10.01
++    free = LoopPlanner(graph).build_loops(start, [3.0], [LoopProfile.NATURE], variants=1)
++    assert max(_row(p) for p in free[0].route.track) > 10.5
++
++
++def test_width_estimated_pct_counts_untagged_edges() -> None:
++    graph, start = _park_graph()
++    for _, _, data in graph.edges(data=True):
++        data.pop("width", None)  # nothing is tagged any more
++    enrich_graph_attributes(graph, None)
++    res = LoopPlanner(graph).build_loops(
++        start, [3.0], [LoopProfile.FAR], variants=1, min_path_width_m=2.0
++    )[0]
++    assert res.width_estimated_pct == pytest.approx(100.0)
++    assert res.narrowest_m == 5.0
++
++    tagged_graph, tagged_start = _park_graph()
++    tagged = LoopPlanner(tagged_graph).build_loops(
++        tagged_start, [3.0], [LoopProfile.FAR], variants=1, min_path_width_m=2.0
++    )[0]
++    assert tagged.width_estimated_pct == 0.0
++
++
++def _island_graph(island_offset_rows: float) -> tuple[nx.MultiDiGraph, Coordinate, int]:
++    """A 3 m road grid plus an island of 1 m footways around the requested start coordinate."""
++    graph, _ = _park_graph()
++    start = _pos(-island_offset_rows, 5)
++    island_ids = []
++    for k in range(3):
++        c = Coordinate(lat=start.lat, lon=start.lon + k * STEP_LON)
++        island_ids.append(9000 + k)
++        graph.add_node(9000 + k, x=c.lon, y=c.lat)
++    # The island hangs on the road grid only through 1 m footways.
++    links = [*zip(island_ids, island_ids[1:], strict=False), (island_ids[-1], _nid(0, 7))]
++    for a, b in links:
++        length_m = haversine(
++            Coordinate(graph.nodes[a]["y"], graph.nodes[a]["x"]),
++            Coordinate(graph.nodes[b]["y"], graph.nodes[b]["x"]),
++        )
++        for u, v in ((a, b), (b, a)):
++            graph.add_edge(u, v, length=length_m, highway="footway", width="1", surface="gravel")
++    enrich_graph_attributes(graph, None)
++    return graph, start, island_ids[0]
++
++
++def test_start_snaps_to_filtered_component_and_reports_distance() -> None:
++    graph, start, island_node = _island_graph(island_offset_rows=1.0)  # about 111 m below row 0
++    unfiltered = LoopPlanner(graph)
++    unfiltered._prepare_for_area(start, None)
++    assert unfiltered._nearest_node(start) == island_node
++
++    events: list[tuple[str, float, str]] = []
++    planner = LoopPlanner(graph)
++    results = planner.build_loops(
++        start,
++        [3.0],
++        [LoopProfile.FAR],
++        variants=1,
++        min_path_width_m=2.0,
++        progress_cb=lambda phase, frac, msg: events.append((phase, frac, msg)),
++    )
++    assert results
++    snapped = planner._node_ids[planner._nearest_node_idx(start)]
++    assert snapped != island_node
++    assert snapped in planner._graph.nodes
++    assert any("přichycen" in msg and "m" in msg for _, _, msg in events)
++    assert results[0].narrowest_m is not None and results[0].narrowest_m >= 2.0
++
++
++def test_start_too_far_from_filtered_graph_fails_with_czech_message() -> None:
++    graph, start, _ = _island_graph(island_offset_rows=4.0)  # about 440 m below row 0
++    with pytest.raises(RoutingError, match="Start je"):
++        LoopPlanner(graph).build_loops(
++            start, [3.0], [LoopProfile.FAR], variants=1, min_path_width_m=2.0
++        )
++
++
++def test_width_limit_too_strict_gives_czech_hint() -> None:
++    graph, start = _park_graph()
++    with pytest.raises(RoutingError) as excinfo:
++        LoopPlanner(graph).build_loops(start, [3.0], ALL_PROFILES, min_path_width_m=6.0)
++    message = str(excinfo.value)
++    assert "příliš přísný" in message
++    assert "menší hodnotu" in message
++
++    events: list[tuple[str, float, str]] = []
++    results = LoopPlanner(graph).build_loops(
++        start,
++        [40.0],  # far longer than the synthetic area allows
++        [LoopProfile.FAR],
++        variants=1,
++        min_path_width_m=2.0,
++        progress_cb=lambda phase, frac, msg: events.append((phase, frac, msg)),
++    )
++    assert results == []
++    assert "příliš přísný" in events[-1][2]
++    assert "menší hodnotu" in events[-1][2]
++
++
++def test_min_path_width_is_validated_by_planner_and_schema() -> None:
++    graph, start = _park_graph()
++    with pytest.raises(RoutingError, match="0 až 6"):
++        LoopPlanner(graph).build_loops(start, [3.0], ALL_PROFILES, min_path_width_m=7.0)
++    with pytest.raises(RoutingError, match="0 až 6"):
++        LoopPlanner(graph).build_loops(start, [3.0], ALL_PROFILES, min_path_width_m=-0.5)
++
++    point = StartPoint(lat=49.59, lon=17.25, label="Olomouc")
++    defaults = JobCreateRequest(start=point)
++    assert defaults.min_path_width_m == 0.0
++    assert defaults.avoid_soft_surfaces is False
++    assert JobCreateRequest(start=point, min_path_width_m=6.0).min_path_width_m == 6.0
++    with pytest.raises(ValueError):
++        JobCreateRequest(start=point, min_path_width_m=6.5)
++    with pytest.raises(ValueError):
++        JobCreateRequest(start=point, min_path_width_m=-1)
++
++
++def test_openapi_schema_contains_width_metrics() -> None:
++    schema = RoutesGeoJson.model_json_schema()
++    props = schema["$defs"]["RouteFeatureProperties"]["properties"]
++    assert "narrowest_m" in props
++    assert "width_estimated_pct" in props
++    request_props = JobCreateRequest.model_json_schema()["properties"]
++    assert "min_path_width_m" in request_props
++    assert "avoid_soft_surfaces" in request_props
++
++
++# ---------------------------------------------------------------- worker
++
++
++class _OneNodeLoader:
++    def load(self, center: Coordinate, **_kwargs: Any) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
++        graph = nx.MultiDiGraph(crs="epsg:4326")
++        graph.add_node(1, x=center.lon, y=center.lat)
++        return graph, gpd.GeoDataFrame({"geometry": []}, crs="EPSG:4326")
++
++
++def _recording_planner(calls: list[dict[str, Any]], results_factory: Any) -> Any:
++    class _Planner:
++        def __init__(self, _graph: nx.MultiDiGraph) -> None:
++            pass
++
++        def build_loops(self, start: Coordinate, **kwargs: Any) -> list[LoopResult]:
++            calls.append(kwargs)
++            return results_factory(start, kwargs["profiles"][0])
++
++    return _Planner
++
++
++def _one_result(start: Coordinate, profile: LoopProfile) -> list[LoopResult]:
++    route = Route(
++        track=[start, Coordinate(lat=start.lat + 0.01, lon=start.lon + 0.01), start],
++        waypoints=[Waypoint("Start/Finish", start)],
++        length_m=10_100.0,
++    )
++    return [
++        LoopResult(
++            file_name="x.gpx",
++            profile=profile,
++            target_km=10.0,
++            variant_index=1,
++            route=route,
++            length_km=10.1,
++            green_share_pct=50.0,
++            unpaved_share_pct=20.0,
++            max_distance_from_start_km=3.0,
++            overlap_pct=5.0,
++            narrowest_m=2.5,
++            width_estimated_pct=40.0,
++        )
++    ]
++
++
++def _job_request(**extra: Any) -> JobCreateRequest:
++    return JobCreateRequest(
++        start=StartPoint(lat=49.5938, lon=17.2509, label="Olomouc", country_code="cz"),
++        min_km=10.0,
++        max_km=10.0,
++        steps=1,
++        profiles=["nature"],
++        variants=1,
++        **extra,
++    )
++
++
++def test_worker_passes_width_settings_and_exports_metrics(tmp_path: Path) -> None:
++    calls: list[dict[str, Any]] = []
++    job_dir = tmp_path / "jobs" / "j1"
++    execute_job(
++        job_id="j1",
++        request=_job_request(min_path_width_m=2.0, avoid_soft_surfaces=True),
++        job_dir=job_dir,
++        data_dir=tmp_path,
++        loader_factory=lambda _d: _OneNodeLoader(),
++        planner_factory=_recording_planner(calls, _one_result),
++    )
++    assert calls[0]["min_path_width_m"] == 2.0
++    assert calls[0]["avoid_soft_surfaces"] is True
++    assert read_status(job_dir).state == "done"
++    props = read_routes_geojson(job_dir).features[1].properties
++    assert props.narrowest_m == 2.5
++    assert props.width_estimated_pct == 40.0
++    gpx_text = (job_dir / "gpx" / "j1-nature-1.gpx").read_text(encoding="utf-8")
++    assert "Narrowest: 2.5 m" in gpx_text
++    assert "Width estimated: 40%" in gpx_text
++
++
++def test_worker_omits_width_settings_by_default(tmp_path: Path) -> None:
++    calls: list[dict[str, Any]] = []
++    execute_job(
++        job_id="j2",
++        request=_job_request(),
++        job_dir=tmp_path / "jobs" / "j2",
++        data_dir=tmp_path,
++        loader_factory=lambda _d: _OneNodeLoader(),
++        planner_factory=_recording_planner(calls, _one_result),
++    )
++    assert "min_path_width_m" not in calls[0]
++    assert "avoid_soft_surfaces" not in calls[0]
++
++
++def test_worker_reports_strict_width_limit_when_no_loop_found(tmp_path: Path) -> None:
++    job_dir = tmp_path / "jobs" / "j3"
++    execute_job(
++        job_id="j3",
++        request=_job_request(min_path_width_m=4.0),
++        job_dir=job_dir,
++        data_dir=tmp_path,
++        loader_factory=lambda _d: _OneNodeLoader(),
++        planner_factory=_recording_planner([], lambda _s, _p: []),
++    )
++    status = read_status(job_dir)
++    assert status.state == "error"
++    assert status.error is not None
++    assert "příliš přísný" in status.error
++    assert "menší hodnotu" in status.error
++
++
++# ---------------------------------------------------------------- CLI
++
++
++def test_cli_min_width_flags_write_metrics(tmp_path: Path) -> None:
++    graph, start = _park_graph()
++    out_dir = tmp_path / "routes"
++    runner = CliRunner()
++    with patch("garmin_routes.loops_cli.LoopMapLoader") as loader_cls:
++        loader_cls.return_value.load.return_value = (graph, gpd.GeoDataFrame({"geometry": []}))
++        result = runner.invoke(
++            loops_main,
++            [
++                "--start", f"{start.lat},{start.lon}",
++                "--min-km", "3", "--max-km", "3", "--steps", "1",
++                "--profiles", "nature",
++                "--variants", "1",
++                "--min-width", "2",
++                "--avoid-soft-surfaces",
++                "--out-dir", str(out_dir),
++            ],
++        )  # fmt: skip
++    assert result.exit_code == 0, result.output
++    with (out_dir / "summary.csv").open(encoding="utf-8") as fh:
++        rows = list(csv.DictReader(fh))
++    assert rows
++    for row in rows:
++        assert float(row["narrowest_m"]) >= 2.0
++        assert 0.0 <= float(row["width_estimated_pct"]) <= 100.0
++        root = ET.parse(out_dir / row["file"]).getroot()
++        desc = root.find(f"{{{GPX_NS}}}metadata/{{{GPX_NS}}}desc")
++        assert desc is not None and "Narrowest:" in (desc.text or "")
++
++
++def test_cli_rejects_out_of_range_min_width(tmp_path: Path) -> None:
++    result = CliRunner().invoke(
++        loops_main,
++        ["--start", "49.59,17.25", "--min-width", "7", "--out-dir", str(tmp_path / "r")],
++    )
++    assert result.exit_code != 0

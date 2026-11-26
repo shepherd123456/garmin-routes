@@ -17,7 +17,8 @@ from garmin_routes.api.storage import (
     write_status,
     write_tile_status,
 )
-from garmin_routes.api.worker import run_data_build_task, run_job_task
+from garmin_routes.api.worker import run_analysis_task, run_data_build_task, run_job_task
+from garmin_routes.learning.store import LearningStore
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +39,13 @@ class ProcessJobRunner:
         executor_factory: Callable[[], Executor] | None = None,
         job_task_fn: Callable[..., Any] = run_job_task,
         data_task_fn: Callable[..., Any] = run_data_build_task,
+        analysis_task_fn: Callable[..., Any] = run_analysis_task,
     ) -> None:
         self._settings = settings
         self._executor_factory = executor_factory or _default_process_executor
         self._job_task_fn = job_task_fn
         self._data_task_fn = data_task_fn
+        self._analysis_task_fn = analysis_task_fn
         self._executor: Executor | None = None
         self._lock = threading.Lock()
         self._active_countries: set[str] = set()
@@ -87,6 +90,37 @@ class ProcessJobRunner:
                 error=str(exc),
             ),
         )
+
+    def submit_analysis(
+        self, run_id: str, run_dir: Path, filename: str, route_id: str | None
+    ) -> None:
+        """Schedule the analysis of an uploaded run on the worker pool."""
+        future = self._get_executor().submit(
+            self._analysis_task_fn,
+            run_id,
+            str(run_dir),
+            str(self._settings.data_dir),
+            filename,
+            route_id,
+        )
+        future.add_done_callback(lambda fut: self._on_analysis_done(run_id, run_dir, fut))
+
+    def _on_analysis_done(self, run_id: str, run_dir: Path, future: Future[Any]) -> None:
+        exc = future.exception()
+        if exc is None:
+            return
+        logger.error("Worker process crashed for run %s: %s", run_id, exc)
+        message = "Analýza záznamu selhala (pracovní proces skončil chybou)."
+        try:
+            LearningStore(self._settings.learning_db_path).set_state(run_id, "error", message)
+            write_status(
+                run_dir,
+                JobStatus(
+                    state="error", phase="error", progress=0.0, message=message, error=str(exc)
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("Could not record the failure of run %s", run_id, exc_info=True)
 
     def is_building(self, country: str) -> bool:
         """Return True if a country tile build is currently queued or running."""

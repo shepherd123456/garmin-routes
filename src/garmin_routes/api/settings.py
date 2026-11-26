@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from platformdirs import user_data_dir
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,7 @@ class Settings(BaseSettings):
         env_prefix="GARMIN_ROUTES_",
         env_file=".env",
         extra="ignore",
+        populate_by_name=True,
     )
 
     host: str = "127.0.0.1"
@@ -29,10 +30,23 @@ class Settings(BaseSettings):
     geocode_min_interval_s: float = Field(default=1.0, ge=0.0)
     job_retention_days: int = Field(default=7, ge=1)
     web_dist_dir: Path | None = None
+    # Public mode (GARMIN_PUBLIC=1) switches off everything that touches personal run data.
+    public: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("GARMIN_PUBLIC", "GARMIN_ROUTES_PUBLIC"),
+    )
 
     @property
     def jobs_dir(self) -> Path:
         return self.data_dir / "jobs"
+
+    @property
+    def runs_dir(self) -> Path:
+        return self.data_dir / "runs"
+
+    @property
+    def learning_db_path(self) -> Path:
+        return self.data_dir / "learning.sqlite"
 
     @property
     def tiles_dir(self) -> Path:

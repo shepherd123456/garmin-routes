@@ -1,0 +1,72 @@
+"""Pydantic models of the /api/runs endpoints."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, model_validator
+
+RelabelName = Literal[
+    "traffic_light",
+    "level_crossing",
+    "confusing_junction",
+    "blocked",
+    "unpleasant",
+    "liked",
+    "ignore",
+]
+PermanenceName = Literal["permanent", "occasional"]
+
+
+class RunCreatedResponse(BaseModel):
+    run_id: str
+
+
+class RunSummary(BaseModel):
+    id: str
+    created_at: str
+    filename: str
+    route_id: str | None = None
+    state: str
+    error: str | None = None
+    started_at: str | None = None
+    duration_s: float | None = None
+    distance_km: float | None = None
+    events_count: int = 0
+
+
+class EventOut(BaseModel):
+    id: int
+    kind: str
+    lat: float
+    lon: float
+    u: int | None = None
+    v: int | None = None
+    way_id: int | None = None
+    t_s: float
+    magnitude: float
+    context: str | None = None
+    extra: dict[str, Any] = {}
+    confirmed: bool = False
+    label: str | None = None
+    permanence: str | None = None
+
+
+class RunDetail(RunSummary):
+    metrics: dict[str, Any] | None = None
+    events: list[EventOut] = []
+    plan: dict[str, Any] | None = None
+    actual: dict[str, Any] | None = None
+    matched: dict[str, Any] | None = None
+
+
+class EventUpdate(BaseModel):
+    label: RelabelName | None = None
+    permanence: PermanenceName | None = None
+    confirmed: bool | None = None
+
+    @model_validator(mode="after")
+    def _at_least_one(self) -> EventUpdate:
+        if self.label is None and self.permanence is None and self.confirmed is None:
+            raise ValueError("Zadej štítek, trvalost nebo potvrzení.")
+        return self

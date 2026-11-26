@@ -1,0 +1,262 @@
+"""SQLite store for analysed runs, their events and per-edge statistics."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from garmin_routes.learning.models import PERMANENCE, RELABELS, EdgeStat, Event
+
+# Each entry upgrades the schema by one version. Append new migrations, never edit old ones.
+_MIGRATIONS: list[str] = [
+    """
+    CREATE TABLE runs (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        route_id TEXT,
+        state TEXT NOT NULL,
+        error TEXT,
+        started_at TEXT,
+        duration_s REAL,
+        distance_km REAL,
+        metrics_json TEXT,
+        plan_geojson TEXT,
+        actual_geojson TEXT,
+        matched_geojson TEXT
+    );
+    CREATE TABLE events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        lat REAL NOT NULL,
+        lon REAL NOT NULL,
+        u INTEGER,
+        v INTEGER,
+        way_id INTEGER,
+        t_s REAL NOT NULL,
+        magnitude REAL NOT NULL,
+        context TEXT,
+        extra_json TEXT NOT NULL DEFAULT '{}',
+        confirmed INTEGER NOT NULL DEFAULT 0,
+        label TEXT,
+        permanence TEXT
+    );
+    CREATE INDEX events_run ON events(run_id);
+    CREATE TABLE edge_stats (
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        u INTEGER NOT NULL,
+        v INTEGER NOT NULL,
+        way_id INTEGER,
+        n_points INTEGER NOT NULL,
+        length_m REAL NOT NULL,
+        time_s REAL NOT NULL,
+        median_speed REAL
+    );
+    CREATE INDEX edge_stats_run ON edge_stats(run_id);
+    CREATE INDEX edge_stats_edge ON edge_stats(u, v);
+    """,
+]
+
+
+class RunNotFoundError(KeyError):
+    """No run with this id."""
+
+
+class EventNotFoundError(KeyError):
+    """No event with this id in the run."""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+class LearningStore:
+    """Thread-safe by construction: every operation uses its own short-lived connection."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._migrate()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def _migrate(self) -> None:
+        with self._connect() as conn:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            for target, script in enumerate(_MIGRATIONS, start=1):
+                if target > version:
+                    conn.executescript(script)
+                    conn.execute(f"PRAGMA user_version = {target}")
+
+    @property
+    def schema_version(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+    def create_run(self, filename: str, route_id: str | None, run_id: str | None = None) -> str:
+        run_id = run_id or uuid.uuid4().hex[:12]
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO runs (id, created_at, filename, route_id, state) VALUES (?,?,?,?,?)",
+                (run_id, _now(), filename, route_id, "queued"),
+            )
+        return run_id
+
+    def set_state(self, run_id: str, state: str, error: str | None = None) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE runs SET state=?, error=? WHERE id=?", (state, error, run_id))
+
+    def save_analysis(
+        self,
+        run_id: str,
+        *,
+        started_at: str,
+        metrics: dict[str, Any],
+        events: Sequence[Event],
+        edge_stats: Sequence[EdgeStat],
+        plan_geojson: dict[str, Any] | None,
+        actual_geojson: dict[str, Any],
+        matched_geojson: dict[str, Any],
+    ) -> None:
+        with self._connect() as conn:
+            if conn.execute("SELECT 1 FROM runs WHERE id=?", (run_id,)).fetchone() is None:
+                raise RunNotFoundError(run_id)
+            conn.execute("DELETE FROM events WHERE run_id=?", (run_id,))
+            conn.execute("DELETE FROM edge_stats WHERE run_id=?", (run_id,))
+            conn.execute(
+                "UPDATE runs SET state='done', error=NULL, started_at=?, duration_s=?, "
+                "distance_km=?, metrics_json=?, plan_geojson=?, actual_geojson=?, "
+                "matched_geojson=? WHERE id=?",
+                (
+                    started_at,
+                    metrics.get("duration_s"),
+                    metrics.get("distance_km"),
+                    json.dumps(metrics),
+                    None if plan_geojson is None else json.dumps(plan_geojson),
+                    json.dumps(actual_geojson),
+                    json.dumps(matched_geojson),
+                    run_id,
+                ),
+            )
+            conn.executemany(
+                "INSERT INTO events (run_id, kind, lat, lon, u, v, way_id, t_s, magnitude, "
+                "context, extra_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                [
+                    (
+                        run_id,
+                        e.kind,
+                        e.lat,
+                        e.lon,
+                        e.u,
+                        e.v,
+                        e.way_id,
+                        e.t_s,
+                        e.magnitude,
+                        e.context,
+                        json.dumps(e.extra),
+                    )
+                    for e in events
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO edge_stats (run_id, u, v, way_id, n_points, length_m, time_s, "
+                "median_speed) VALUES (?,?,?,?,?,?,?,?)",
+                [
+                    (run_id, s.u, s.v, s.way_id, s.n_points, s.length_m, s.time_s, s.median_speed)
+                    for s in edge_stats
+                ],
+            )
+
+    def list_runs(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT r.id, r.created_at, r.filename, r.route_id, r.state, r.error, "
+                "r.started_at, r.duration_s, r.distance_km, "
+                "(SELECT COUNT(*) FROM events e WHERE e.run_id = r.id) AS events_count "
+                "FROM runs r ORDER BY r.created_at DESC, r.rowid DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_run(self, run_id: str) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+            if row is None:
+                raise RunNotFoundError(run_id)
+            events = conn.execute(
+                "SELECT * FROM events WHERE run_id=? ORDER BY t_s, id", (run_id,)
+            ).fetchall()
+        run = dict(row)
+        renamed = {
+            "metrics_json": "metrics",
+            "plan_geojson": "plan",
+            "actual_geojson": "actual",
+            "matched_geojson": "matched",
+        }
+        for column, name in renamed.items():
+            raw = run.pop(column)
+            run[name] = None if raw is None else json.loads(raw)
+        run["events"] = [
+            {**dict(e), "extra": json.loads(e["extra_json"]), "confirmed": bool(e["confirmed"])}
+            for e in events
+        ]
+        for event in run["events"]:
+            event.pop("extra_json")
+        return run
+
+    def update_event(
+        self,
+        run_id: str,
+        event_id: int,
+        *,
+        label: str | None = None,
+        permanence: str | None = None,
+        confirmed: bool | None = None,
+    ) -> None:
+        if label is not None and label not in RELABELS:
+            raise ValueError(f"Neznámý štítek: {label}")
+        if permanence is not None and permanence not in PERMANENCE:
+            raise ValueError(f"Neznámá trvalost: {permanence}")
+        sets: list[str] = []
+        args: list[Any] = []
+        if label is not None:
+            sets.append("label=?")
+            args.append(label)
+        if permanence is not None:
+            sets.append("permanence=?")
+            args.append(permanence)
+        if confirmed is None and (label is not None or permanence is not None):
+            confirmed = True  # relabelling an event is a confirmation
+        if confirmed is not None:
+            sets.append("confirmed=?")
+            args.append(int(confirmed))
+        if not sets:
+            return
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE events SET {', '.join(sets)} WHERE id=? AND run_id=?",
+                (*args, event_id, run_id),
+            )
+            if cur.rowcount == 0:
+                raise EventNotFoundError(event_id)
+
+    def delete_run(self, run_id: str) -> None:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM runs WHERE id=?", (run_id,))
+            if cur.rowcount == 0:
+                raise RunNotFoundError(run_id)

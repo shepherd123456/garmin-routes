@@ -11,10 +11,15 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
-from garmin_routes.api.routers import data, geocode, jobs
+from garmin_routes.api.routers import data, geocode, jobs, runs
 from garmin_routes.api.routers.geocode import GeocodeService
 from garmin_routes.api.runner import ProcessJobRunner
-from garmin_routes.api.runner_protocol import DataBuildRunner, GeocoderProtocol, JobRunner
+from garmin_routes.api.runner_protocol import (
+    DataBuildRunner,
+    GeocoderProtocol,
+    JobRunner,
+    RunAnalysisRunner,
+)
 from garmin_routes.api.schemas import HealthResponse
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import cleanup_old_jobs
@@ -39,6 +44,7 @@ def create_app(
     job_runner: JobRunner | None = None,
     geocoder: GeocoderProtocol | None = None,
     data_builder: DataBuildRunner | None = None,
+    analysis_runner: RunAnalysisRunner | None = None,
 ) -> FastAPI:
     """Build and configure the FastAPI application instance."""
     resolved_settings = settings or Settings()
@@ -55,6 +61,16 @@ def create_app(
     else:
         assert default_runner is not None
         resolved_builder = default_runner
+
+    if analysis_runner is not None:
+        resolved_analysis: RunAnalysisRunner = analysis_runner
+    elif hasattr(resolved_runner, "submit_analysis"):
+        resolved_analysis = resolved_runner  # type: ignore[assignment]
+    elif default_runner is not None:
+        resolved_analysis = default_runner
+    else:
+        default_runner = ProcessJobRunner(resolved_settings)
+        resolved_analysis = default_runner
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -77,6 +93,7 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.job_runner = resolved_runner
     app.state.data_builder = resolved_builder
+    app.state.analysis_runner = resolved_analysis
     app.state.geocode_service = GeocodeService(
         geocoder=geocoder,
         min_interval_s=resolved_settings.geocode_min_interval_s,
@@ -102,6 +119,7 @@ def create_app(
     app.include_router(geocode.router)
     app.include_router(jobs.router)
     app.include_router(data.router)
+    app.include_router(runs.router)
 
     web_dist = resolved_settings.resolve_web_dist_dir()
     if web_dist is not None:

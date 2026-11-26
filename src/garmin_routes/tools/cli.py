@@ -10,6 +10,7 @@ from rich.console import Console
 from garmin_routes.tools import ProjectRootError, find_project_root
 from garmin_routes.tools.archive import ArchiveError, create_archive
 from garmin_routes.tools.clean import run_clean
+from garmin_routes.tools.learn import run_learn
 
 
 def _resolve_root(console: Console) -> Path:
@@ -90,6 +91,23 @@ def clean_cmd(
     )
     if code != 0:
         raise SystemExit(code)
+
+
+@main.command("learn", help="Rozebere nahraný běh (GPX/FIT) a vypíše metriky a události.")
+@click.argument("activity", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--route", "route_id", default=None, help="Id plánované trasy, se kterou běh porovnat."
+)
+@click.option(
+    "--data-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Adresář aplikačních dat (výchozí je adresář aplikace).",
+)
+@click.option("--no-save", is_flag=True, help="Výsledek jen vypíše, neuloží ho do databáze.")
+def learn_cmd(activity: Path, route_id: str | None, data_dir: Path | None, no_save: bool) -> None:
+    """Analyse one recorded run and print its metrics and events."""
+    raise SystemExit(run_learn(Console(), activity, route_id, data_dir, save=not no_save))
 
 
 @main.command("zip", help="Vytvoří čistý distribuční ZIP archiv mimo projekt.")

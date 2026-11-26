@@ -1,6 +1,7 @@
 """Top-level picklable worker functions for ProcessPoolExecutor jobs and tile builds."""
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -30,6 +31,9 @@ from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
 from garmin_routes.exceptions import RoutingError
 from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore, get_data_dir
 from garmin_routes.gpx import GpxExporter
+from garmin_routes.learning.analysis import run_analysis
+from garmin_routes.learning.models import AnalysisError
+from garmin_routes.learning.store import LearningStore
 from garmin_routes.loops import LoopPlanner, LoopResult, width_limit_hint
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import get_cache_dir
@@ -233,6 +237,14 @@ def execute_job(
         gpx_dir.mkdir(parents=True, exist_ok=True)
         exporter = exporter_factory() if exporter_factory else GpxExporter()
 
+        paths = {
+            f"{job_id}-{res.profile.value}-{idx}": list(res.node_ids)
+            for idx, res in enumerate(results, start=1)
+            if res.node_ids
+        }
+        if paths:
+            (job_dir / "paths.json").write_text(json.dumps(paths), encoding="utf-8")
+
         title_counts: dict[tuple[str, int], int] = {}
         for idx, res in enumerate(results, start=1):
             route_id = f"{job_id}-{res.profile.value}-{idx}"
@@ -382,3 +394,82 @@ def run_data_build_task(
         data_dir=Path(data_dir_str),
         tiles_dir=Path(tiles_dir_str),
     )
+
+
+def execute_run_analysis(
+    run_id: str,
+    run_dir: Path,
+    data_dir: Path,
+    filename: str,
+    route_id: str | None,
+    loader_factory: Callable[[Path], Any] | None = None,
+    graph: Any = None,
+    context_points: list[Any] | None = None,
+    map_data_dir: Path | None = None,
+) -> None:
+    """Analyse an uploaded activity and persist the result; status goes to status.json."""
+    store = LearningStore(data_dir / "learning.sqlite")
+
+    def report(phase: str, progress: float, message: str) -> None:
+        try:
+            write_status(
+                run_dir,
+                JobStatus(
+                    state="running",
+                    phase=phase,
+                    progress=max(0.0, min(0.99, progress)),
+                    message=message,
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("Failed to write progress for run %s", run_id, exc_info=True)
+
+    def fail(message: str) -> None:
+        store.set_state(run_id, "error", message)
+        write_status(
+            run_dir,
+            JobStatus(state="error", phase="error", progress=0.0, message=message, error=message),
+        )
+
+    try:
+        store.set_state(run_id, "running")
+        report("read", 0.02, "Čtu záznam aktivity…")
+        data = (run_dir / "activity.bin").read_bytes()
+        result = run_analysis(
+            data=data,
+            filename=filename,
+            route_id=route_id,
+            data_dir=data_dir,
+            jobs_dir=data_dir / "jobs",
+            progress_cb=report,
+            loader_factory=loader_factory,
+            graph=graph,
+            context_points=context_points,
+            map_data_dir=map_data_dir,
+        )
+        store.save_analysis(
+            run_id,
+            started_at=result.started_at,
+            metrics=result.metrics,
+            events=result.events,
+            edge_stats=result.edge_stats,
+            plan_geojson=result.plan_geojson,
+            actual_geojson=result.actual_geojson,
+            matched_geojson=result.matched_geojson,
+        )
+        write_status(
+            run_dir,
+            JobStatus(state="done", phase="done", progress=1.0, message="Hotovo"),
+        )
+    except AnalysisError as exc:
+        fail(str(exc))
+    except Exception:  # noqa: BLE001
+        logger.exception("Run analysis %s failed", run_id)
+        fail("Analýza záznamu selhala. Podrobnosti jsou v logu.")
+
+
+def run_analysis_task(
+    run_id: str, run_dir: str, data_dir: str, filename: str, route_id: str | None
+) -> None:
+    """Picklable ProcessPoolExecutor entry point for a run analysis."""
+    execute_run_analysis(run_id, Path(run_dir), Path(data_dir), filename, route_id)
