@@ -7,6 +7,7 @@ Po jedne odpovedi skonci. Na "Create new file?" odpovidej Y. Pri chybe 429 (limi
 param(
   [Parameter(Mandatory = $true)][string]$Stage,
   [string]$Model = "gemini/gemini-4-hydrogen",
+  [string]$WeakModel = "gemini/gemini-3.8-flash",
   [switch]$Interactive
 )
 $ErrorActionPreference = "Stop"
@@ -41,7 +42,7 @@ $read = @($S[$Stage].read | Where-Object { Test-Path $_ })
 New-Item -ItemType Directory -Force logs | Out-Null
 
 $a = @("--model", $Model, "--edit-format", "diff", "--no-auto-commits",
-       "--weak-model", "gemini/gemini-3.8-flash", "--no-suggest-shell-commands",
+       "--weak-model", $WeakModel, "--no-suggest-shell-commands",
        "--chat-history-file", "logs/$Stage.log", "--read", $promptFile)
 foreach ($r in $read) { $a += @("--read", $r) }
 if (-not $Interactive) {
@@ -49,7 +50,7 @@ if (-not $Interactive) {
 }
 $a += $edit
 
-Write-Host "Faze: $Stage  | model: $Model"
+Write-Host "Faze: $Stage  | model: $Model  | pomocny model: $WeakModel"
 Write-Host "K uprave: $($edit.Count) souboru, jen pro cteni: $($read.Count)"
 aider @a
 Write-Host ""
