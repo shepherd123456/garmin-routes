@@ -27,6 +27,7 @@ import pytest
 from garmin_routes.config import LoopProfile
 from garmin_routes.extract import (
     _ENRICHED_GRAPH_MEMORY_CACHE,
+    _TILE_CACHE_VERSION,
     LoopMapLoader,
     _WAYS_ARROW_SCHEMA,
 )
@@ -456,7 +457,7 @@ def test_loop_map_loader_uses_existing_tiles_without_download_or_overpass(tmp_pa
     ]
     pq.write_table(pa.Table.from_pylist(rows, schema=_WAYS_ARROW_SCHEMA), tile_dir / "ways_198_69.parquet")
     (tile_dir / "manifest.json").write_text(
-        json.dumps({"version": 1, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
+        json.dumps({"version": _TILE_CACHE_VERSION, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
         encoding="utf-8",
     )
 
@@ -688,7 +689,7 @@ def test_second_job_different_start_and_max_km_in_same_tiles_skips_enrichment(
         tile_dir / "ways_198_69.parquet",
     )
     (tile_dir / "manifest.json").write_text(
-        json.dumps({"version": 1, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
+        json.dumps({"version": _TILE_CACHE_VERSION, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
         encoding="utf-8",
     )
 
@@ -796,7 +797,7 @@ def test_enriched_graph_memory_cache_keeps_last_two_entries(tmp_path: Path) -> N
     tile_dir = data_dir / "tiles" / "europe_czech-republic"
     tile_dir.mkdir(parents=True)
     (tile_dir / "manifest.json").write_text(
-        json.dumps({"version": 1, "tile_deg": 0.25, "way_count": 3, "green_count": 0, "tile_count": 3}),
+        json.dumps({"version": _TILE_CACHE_VERSION, "tile_deg": 0.25, "way_count": 3, "green_count": 0, "tile_count": 3}),
         encoding="utf-8",
     )
 

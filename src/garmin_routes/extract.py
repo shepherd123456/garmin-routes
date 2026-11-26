@@ -61,7 +61,7 @@ from garmin_routes.osm import (
 logger = logging.getLogger(__name__)
 
 TILE_DEG = 0.25
-_TILE_CACHE_VERSION = 1
+_TILE_CACHE_VERSION = 2  # v2: ways keep width and est_width tags.
 _WAY_BUFFER_LIMIT = 100_000
 _GREEN_BUFFER_LIMIT = 40_000
 _ENRICHED_GRAPH_MEMORY_MAX = 2
@@ -98,6 +98,8 @@ _KEEP_WAY_KEYS: tuple[str, ...] = (
     "footway",
     "sidewalk",
     "name",
+    "width",
+    "est_width",
 )
 
 _WAYS_ARROW_SCHEMA = pa.schema(
@@ -114,6 +116,8 @@ _WAYS_ARROW_SCHEMA = pa.schema(
         pa.field("footway", pa.string()),
         pa.field("sidewalk", pa.string()),
         pa.field("name", pa.string()),
+        pa.field("width", pa.string()),
+        pa.field("est_width", pa.string()),
     ]
 )
 
@@ -405,6 +409,17 @@ class OsmTileStore:
             return False
         return any(tile_dir.glob("ways_*.parquet"))
 
+    def is_outdated(self, tile_dir: Path) -> bool:
+        """Return True if tile_dir holds a tile cache written with an older tile format."""
+        manifest_path = self._manifest_path(tile_dir)
+        if not manifest_path.is_file():
+            return False
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        return manifest.get("version") != _TILE_CACHE_VERSION
+
     def find_tile_dir_for_area(self, center: Coordinate, radius_m: int) -> Path | None:
         """Return an existing valid tile directory covering center +/- radius_m, if any."""
         tiles_root = self._data_dir / "tiles"
@@ -502,6 +517,7 @@ class OsmTileStore:
             raise FileNotFoundError(f"OSM extract not found: {osm_path}")
 
         tile_dir.mkdir(parents=True, exist_ok=True)
+        was_outdated = self.is_outdated(tile_dir)
         for old_file in tile_dir.glob("*.parquet"):
             old_file.unlink()
         manifest_path = self._manifest_path(tile_dir)
@@ -514,7 +530,14 @@ class OsmTileStore:
             f"[bold cyan]Building tile cache for {label} "
             "(this happens only once per country)...[/bold cyan]"
         )
-        if progress_cb is not None:
+        if progress_cb is not None and was_outdated:
+            progress_cb(
+                "tile_build",
+                0.0,
+                f"Mapová data se doplňují o šířku cest ({label}). "
+                "Stává se to jen jednou, trvá asi 20 minut...",
+            )
+        elif progress_cb is not None:
             progress_cb(
                 "tile_build",
                 0.0,
@@ -577,6 +600,8 @@ class OsmTileStore:
                     "footway": tags.get("footway"),
                     "sidewalk": tags.get("sidewalk"),
                     "name": tags.get("name"),
+                    "width": tags.get("width"),
+                    "est_width": tags.get("est_width"),
                 }
                 for tile in touched_tiles:
                     way_buffers[tile].append(row)
@@ -1069,7 +1094,11 @@ class LoopMapLoader:
             green_gdf = load_green_geojson(green_cache)
             if graph.number_of_edges() > 0:
                 sample_edge = next(iter(graph.edges(data=True)))[2]
-                if "green_share" not in sample_edge or "unpaved" not in sample_edge:
+                if (
+                    "green_share" not in sample_edge
+                    or "unpaved" not in sample_edge
+                    or "width_m" not in sample_edge
+                ):
                     if progress_cb is not None:
                         enrich_graph_attributes(graph, green_gdf, progress_cb=progress_cb)
                     else:

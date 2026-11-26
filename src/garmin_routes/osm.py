@@ -23,14 +23,16 @@ from garmin_routes.config import (
     OVERPASS_ENDPOINTS,
     UNPAVED_SURFACES,
     USER_AGENT,
+    is_soft_surface,
     normalize_tag_values,
+    resolve_edge_width,
 )
 from garmin_routes.exceptions import OverpassError
 from garmin_routes.models import Coordinate
 
 logger = logging.getLogger(__name__)
 
-ENRICHMENT_VERSION = 2  # Bump whenever enrich_graph_attributes logic changes.
+ENRICHMENT_VERSION = 3  # Bump whenever enrich_graph_attributes logic changes.
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
 _STATUS_CODE_RE = re.compile(r"\b(429|502|503|504)\b")
@@ -243,6 +245,14 @@ def is_unpaved_edge(edge_data: dict[str, Any]) -> bool:
     return any(hw in {"path", "track"} for hw in highways)
 
 
+def annotate_edge_width(data: dict[str, Any]) -> None:
+    """Set width_m, width_source ("tag", "est_width" or "estimate") and soft_surface on an edge."""
+    width_m, source = resolve_edge_width(data)
+    data["width_m"] = float(width_m)
+    data["width_source"] = source
+    data["soft_surface"] = is_soft_surface(data)
+
+
 def _edge_linestring(graph: nx.MultiDiGraph | nx.Graph, u: int, v: int, data: dict[str, Any]) -> shapely.LineString:
     geom = data.get("geometry")
     if geom is not None and isinstance(geom, shapely.LineString) and len(geom.coords) >= 2:
@@ -259,7 +269,7 @@ def enrich_graph_attributes(
     green_gdf: gpd.GeoDataFrame | None = None,
     progress_cb: Callable[[str, float, str], None] | None = None,
 ) -> None:
-    """Populate 'unpaved' and 'green_share' attributes on all edges of graph."""
+    """Populate 'unpaved', 'green_share', 'width_m', 'width_source' and 'soft_surface' on edges."""
     t0 = time.perf_counter()
     if "crs" not in graph.graph:
         graph.graph["crs"] = "epsg:4326"
@@ -270,10 +280,12 @@ def enrich_graph_attributes(
     if graph.is_multigraph():
         for u, v, _, data in graph.edges(keys=True, data=True):
             data["unpaved"] = is_unpaved_edge(data)
+            annotate_edge_width(data)
             edge_records.append((data, _edge_linestring(graph, u, v, data)))
     else:
         for u, v, data in graph.edges(data=True):
             data["unpaved"] = is_unpaved_edge(data)
+            annotate_edge_width(data)
             edge_records.append((data, _edge_linestring(graph, u, v, data)))
 
     if not edge_records:
@@ -330,7 +342,7 @@ def enrich_graph_attributes(
 
 
 def normalize_loaded_graph_types(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
-    """Normalize loaded GraphML edge attribute types (green_share, unpaved, length)."""
+    """Normalize loaded GraphML edge attribute types (green_share, unpaved, width, length)."""
     for _, _, _, data in graph.edges(keys=True, data=True):
         if "green_share" in data:
             try:
@@ -340,6 +352,17 @@ def normalize_loaded_graph_types(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
         if "unpaved" in data:
             raw = data["unpaved"]
             data["unpaved"] = raw if isinstance(raw, bool) else str(raw).strip().lower() == "true"
+        if "soft_surface" in data:
+            raw = data["soft_surface"]
+            data["soft_surface"] = (
+                raw if isinstance(raw, bool) else str(raw).strip().lower() == "true"
+            )
+        if "width_m" in data:
+            try:
+                data["width_m"] = float(data["width_m"])
+            except (TypeError, ValueError):
+                data.pop("width_m", None)
+                data.pop("width_source", None)
         if "length" in data:
             data["length"] = float(data["length"])
     return graph

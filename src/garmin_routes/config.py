@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any
@@ -66,6 +67,9 @@ EXTRA_WAY_TAGS: tuple[str, ...] = (
     "tracktype",
     "smoothness",
     "sac_scale",
+    "width",
+    "est_width",
+    "footway",
 )
 
 UNPAVED_SURFACES: frozenset[str] = frozenset(
@@ -93,6 +97,59 @@ TRAIL_HIGHWAYS: frozenset[str] = frozenset(
         "bridleway",
     }
 )
+
+# Surfaces counted as paved / soft when estimating path width and avoiding soft ground.
+PAVED_SURFACES: frozenset[str] = frozenset(
+    {
+        "asphalt",
+        "concrete",
+        "paving_stones",
+        "sett",
+        "paved",
+        "concrete:plates",
+        "concrete:lanes",
+        "metal",
+        "wood",
+    }
+)
+SOFT_SURFACES: frozenset[str] = frozenset(
+    {"grass", "ground", "dirt", "earth", "mud", "sand", "grass_paver"}
+)
+
+# Default widths in metres per OSM highway class, used only when an edge has no width tag.
+# Classes with special rules (path, footway, track) are handled in estimate_width_m().
+PATH_WIDTH_ESTIMATES: dict[str, float] = {
+    "primary": 8.0,
+    "secondary": 7.0,
+    "tertiary": 6.0,
+    "residential": 5.0,
+    "unclassified": 5.0,
+    "living_street": 4.5,
+    "service": 3.5,
+    "pedestrian": 4.0,
+    "cycleway": 2.5,
+    "bridleway": 2.0,
+    "steps": 1.5,
+    "corridor": 1.5,
+}
+PATH_WIDTH_PATH_M = 1.0
+PATH_WIDTH_PATH_PAVED_M = 1.5
+FOOTWAY_WIDTH_SIDEWALK_M = 1.5
+FOOTWAY_WIDTH_CROSSING_M = 2.0
+FOOTWAY_WIDTH_PAVED_M = 2.0
+FOOTWAY_WIDTH_UNPAVED_M = 1.2
+TRACK_WIDTH_BY_TRACKTYPE: dict[str, float] = {
+    "grade1": 3.5,
+    "grade2": 3.0,
+    "grade3": 2.5,
+    "grade4": 2.0,
+    "grade5": 2.0,
+}
+TRACK_WIDTH_DEFAULT_M = 2.5
+# Used for highway classes that are not in any table above (never below this guess).
+UNKNOWN_HIGHWAY_WIDTH_M = 3.0
+MAX_PLAUSIBLE_WIDTH_M = 100.0
+MAX_MIN_PATH_WIDTH_M = 6.0
 
 GREEN_TAGS: dict[str, list[str]] = {
     "leisure": ["park", "garden", "nature_reserve", "recreation_ground"],
@@ -145,6 +202,80 @@ def normalize_tag_values(value: Any) -> list[str]:
     if not text:
         return []
     return [part.strip() for part in text.split(";") if part.strip()]
+
+
+_WIDTH_RE = re.compile(r"^(\d+(?:[.,]\d+)?)\s*(?:m|meter|meters|metre|metres)?$")
+
+
+def parse_width_m(value: Any) -> float | None:
+    """Parse an OSM width value into metres; return None when it is missing or unusable.
+
+    Accepts "2", "2.5", "2,5", "2 m" and "2.5m". Anything with feet or inches ("6'", "6 ft",
+    "6'6\"") and any other unparsable or non-positive value yields None. With several values
+    (list or "a;b") the narrowest one is used, but a single unusable value makes the result None.
+    """
+    tokens = normalize_tag_values(value)
+    if not tokens:
+        return None
+    widths: list[float] = []
+    for token in tokens:
+        match = _WIDTH_RE.match(token.strip())
+        if match is None:
+            return None
+        width = float(match.group(1).replace(",", "."))
+        if not 0.0 < width <= MAX_PLAUSIBLE_WIDTH_M:
+            return None
+        widths.append(width)
+    return min(widths)
+
+
+def is_paved_edge(edge_data: Mapping[str, Any]) -> bool:
+    """Return True when every surface token of the edge is a known paved surface."""
+    surfaces = normalize_tag_values(edge_data.get("surface"))
+    return bool(surfaces) and all(s in PAVED_SURFACES for s in surfaces)
+
+
+def is_soft_surface(edge_data: Mapping[str, Any]) -> bool:
+    """Return True when any surface token of the edge is a soft surface (grass, dirt, ...)."""
+    return any(s in SOFT_SURFACES for s in normalize_tag_values(edge_data.get("surface")))
+
+
+def _estimate_single_highway_width(highway: str, edge_data: Mapping[str, Any]) -> float:
+    paved = is_paved_edge(edge_data)
+    if highway == "path":
+        return PATH_WIDTH_PATH_PAVED_M if paved else PATH_WIDTH_PATH_M
+    if highway == "footway":
+        footway_tags = normalize_tag_values(edge_data.get("footway"))
+        if "sidewalk" in footway_tags:
+            return FOOTWAY_WIDTH_SIDEWALK_M
+        if "crossing" in footway_tags:
+            return FOOTWAY_WIDTH_CROSSING_M
+        return FOOTWAY_WIDTH_PAVED_M if paved else FOOTWAY_WIDTH_UNPAVED_M
+    if highway == "track":
+        tracktypes = normalize_tag_values(edge_data.get("tracktype"))
+        known = [TRACK_WIDTH_BY_TRACKTYPE[t] for t in tracktypes if t in TRACK_WIDTH_BY_TRACKTYPE]
+        return min(known) if known else TRACK_WIDTH_DEFAULT_M
+    base = highway.removesuffix("_link")
+    return PATH_WIDTH_ESTIMATES.get(base, UNKNOWN_HIGHWAY_WIDTH_M)
+
+
+def estimate_width_m(edge_data: Mapping[str, Any]) -> float:
+    """Estimate the width in metres from highway class, surface and tags (narrowest class wins)."""
+    highways = normalize_tag_values(edge_data.get("highway"))
+    if not highways:
+        return UNKNOWN_HIGHWAY_WIDTH_M
+    return min(_estimate_single_highway_width(hw, edge_data) for hw in highways)
+
+
+def resolve_edge_width(edge_data: Mapping[str, Any]) -> tuple[float, str]:
+    """Return (width_m, source) with priority: width tag, est_width tag, estimate table."""
+    tagged = parse_width_m(edge_data.get("width"))
+    if tagged is not None:
+        return tagged, "tag"
+    est_tag = parse_width_m(edge_data.get("est_width"))
+    if est_tag is not None:
+        return est_tag, "est_width"
+    return estimate_width_m(edge_data), "estimate"
 
 
 def edge_cost_multiplier(edge_data: Mapping[str, Any], profile: LoopProfile) -> float:
