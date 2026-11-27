@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { RunMap } from "@/components/RunMap"
-import type { EventUpdate, RunDetail } from "@/lib/api"
+import type { AnswerSuggestion, EventUpdate, RunDetail } from "@/lib/api"
 import {
   ANSWER_LABELS,
   answerToUpdate,
@@ -11,6 +11,7 @@ import {
   contextHint,
   eventTitle,
   eventWhen,
+  labelName,
   type AnswerId,
 } from "@/lib/runs"
 import { cn } from "@/lib/utils"
@@ -28,6 +29,8 @@ interface EventsStepProps {
   /** How many places the analysis found in all; the wizard asks about the top few. */
   totalFound: number
   onAnswer: (eventId: number, body: EventUpdate) => Promise<unknown>
+  /** Asks the language model about an own note; absent when none is configured. */
+  onSuggest?: (eventId: number, note: string) => Promise<AnswerSuggestion>
   onFinish: (result: EventsResult) => void
 }
 
@@ -36,6 +39,7 @@ export function EventsStep({
   questionIds,
   totalFound,
   onAnswer,
+  onSuggest,
   onFinish,
 }: EventsStepProps) {
   const copy = UPLOAD_COPY.events
@@ -45,6 +49,7 @@ export function EventsStep({
   const [writingOwn, setWritingOwn] = useState(false)
   const [note, setNote] = useState("")
   const [wholeRun, setWholeRun] = useState(false)
+  const [suggestion, setSuggestion] = useState<(AnswerSuggestion & { note: string }) | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -56,6 +61,7 @@ export function EventsStep({
     setOccasionally(false)
     setWritingOwn(false)
     setNote("")
+    setSuggestion(null)
     setWholeRun(false)
     setError(null)
     if (index + 1 >= questionIds.length) {
@@ -70,6 +76,53 @@ export function EventsStep({
     setError(null)
     try {
       await onAnswer(event.id, answerToUpdate(id, occasionally, ownNote))
+      advance({ ...counts, answered: counts.answered + 1 })
+    } catch {
+      setError(copy.saveFailed)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // The own note is saved first (so it is never lost); then the model may suggest an answer.
+  const saveOwnNote = async () => {
+    const text = note.trim()
+    setBusy(true)
+    setError(null)
+    try {
+      await onAnswer(event.id, answerToUpdate("other", false, text))
+    } catch {
+      setError(copy.saveFailed)
+      setBusy(false)
+      return
+    }
+    let suggested: AnswerSuggestion | null = null
+    if (onSuggest && text) {
+      try {
+        suggested = await onSuggest(event.id, text)
+      } catch {
+        suggested = null // no model, no answer, no problem: the note is already saved
+      }
+    }
+    setBusy(false)
+    if (suggested && suggested.label !== "ignore") {
+      setSuggestion({ ...suggested, note: text })
+    } else {
+      advance({ ...counts, answered: counts.answered + 1 })
+    }
+  }
+
+  const acceptSuggestion = async () => {
+    if (!suggestion) return
+    setBusy(true)
+    setError(null)
+    try {
+      await onAnswer(event.id, {
+        label: suggestion.label,
+        permanence: suggestion.permanence ?? "permanent",
+        confirmed: true,
+        note: suggestion.note,
+      })
       advance({ ...counts, answered: counts.answered + 1 })
     } catch {
       setError(copy.saveFailed)
@@ -134,7 +187,33 @@ export function EventsStep({
           </p>
         </div>
 
-        {writingOwn ? (
+        {suggestion ? (
+          <div className="space-y-3 rounded-lg border p-3" data-testid="suggestion">
+            <p className="text-sm font-medium">{copy.suggestTitle}</p>
+            <p className="text-sm">{suggestion.summary}</p>
+            <p className="text-sm text-muted-foreground">
+              {copy.suggestRemember}: <strong>{labelName(suggestion.label)}</strong> (
+              {suggestion.permanence === "occasional"
+                ? copy.suggestOccasional
+                : copy.suggestPermanent}
+              )
+            </p>
+            <p className="text-xs text-muted-foreground">{copy.suggestLowTrust}</p>
+            <div className="flex gap-2">
+              <Button type="button" disabled={busy} onClick={() => void acceptSuggestion()}>
+                {copy.suggestYes}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => advance({ ...counts, answered: counts.answered + 1 })}
+              >
+                {copy.suggestNo}
+              </Button>
+            </div>
+          </div>
+        ) : writingOwn ? (
           <div className="space-y-2">
             <p className="text-sm font-medium">{copy.otherTitle}</p>
             <Input
@@ -145,11 +224,16 @@ export function EventsStep({
               disabled={busy}
               onChange={(e) => setNote(e.target.value)}
             />
-            <p className="text-xs text-muted-foreground">{copy.otherHelp}</p>
-            <div className="flex gap-2">
-              <Button type="button" disabled={busy} onClick={() => void answer("other", note)}>
+            <p className="text-xs text-muted-foreground">
+              {onSuggest ? copy.otherHelpWithModel : copy.otherHelp}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button type="button" disabled={busy} onClick={() => void saveOwnNote()}>
                 {copy.otherSave}
               </Button>
+              {busy && onSuggest ? (
+                <span className="text-xs text-muted-foreground">{copy.thinking}</span>
+              ) : null}
               <Button
                 type="button"
                 variant="ghost"

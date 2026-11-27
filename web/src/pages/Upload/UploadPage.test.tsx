@@ -305,6 +305,39 @@ describe("UploadPage", () => {
     })
   })
 
+  it("offers the model's reading of an own note and saves it only after a yes", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: false, llm: true })
+    vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
+    vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([event({ id: 1 })]))
+    const updateSpy = vi.spyOn(api, "updateRunEvent").mockResolvedValue(runDetail([]))
+    const suggestSpy = vi.spyOn(api, "suggestEventAnswer").mockResolvedValue({
+      label: "level_crossing",
+      permanence: "occasional",
+      summary: "Stál tu vlak na přejezdu.",
+    })
+    renderUpload("/upload?route=job1-nature-1")
+    await pick(FIT())
+
+    await user.click(await screen.findByRole("button", { name: "Něco jiného…" }))
+    await user.type(screen.getByRole("textbox", { name: "Co se tam stalo?" }), "Stál vlak")
+    await user.click(screen.getByRole("button", { name: "Uložit" }))
+
+    expect(await screen.findByText("Stál tu vlak na přejezdu.")).toBeInTheDocument()
+    expect(suggestSpy).toHaveBeenCalledWith("run1", 1, "Stál vlak")
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole("button", { name: "Ano, zapamatovat" }))
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenLastCalledWith("run1", 1, {
+        label: "level_crossing",
+        permanence: "occasional",
+        confirmed: true,
+        note: "Stál vlak",
+      })
+    })
+  })
+
   it("shows the failure of an analysis and offers another file", async () => {
     const user = userEvent.setup()
     vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)

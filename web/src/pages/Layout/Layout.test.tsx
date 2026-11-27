@@ -26,7 +26,7 @@ function renderLayout() {
 describe("Layout", () => {
   beforeEach(() => {
     vi.restoreAllMocks()
-    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: false })
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: false, llm: false })
     localStorage.clear()
     document.documentElement.classList.remove("dark")
     useUiStore.setState(useUiStore.getInitialState(), true)
@@ -50,7 +50,7 @@ describe("Layout", () => {
       "href",
       "/learned",
     )
-    expect(screen.getByRole("link", { name: /^data$/i })).toHaveAttribute("href", "/data")
+    expect(screen.getByRole("link", { name: /mapová data/i })).toHaveAttribute("href", "/data")
     expect(screen.getByText("Generate Home")).toBeInTheDocument()
 
     const toggle = screen.getByRole("button", { name: /switch to dark mode/i })
@@ -64,7 +64,7 @@ describe("Layout", () => {
   })
 
   it("hides the personal pages in public mode", async () => {
-    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: true })
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: true, llm: false })
     renderLayout()
     await waitFor(() =>
       expect(screen.queryByRole("link", { name: /moje trasy/i })).not.toBeInTheDocument(),

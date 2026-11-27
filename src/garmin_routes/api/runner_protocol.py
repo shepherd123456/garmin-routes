@@ -6,6 +6,7 @@ from typing import Protocol
 
 from garmin_routes.api.schemas import JobCreateRequest
 from garmin_routes.geocoding import GeocodingResult
+from garmin_routes.learning.advisor import PlaceFacts, Suggestion
 
 
 class JobRunner(Protocol):
@@ -37,6 +38,13 @@ class DataBuildRunner(Protocol):
 
     def is_building(self, country: str) -> bool:
         """Return True when a tile build for `country` is currently queued or running."""
+
+
+class NoteAdvisorProtocol(Protocol):
+    """Suggests how to file a runner's own note about a place."""
+
+    def suggest(self, note: str, facts: PlaceFacts) -> Suggestion:
+        """Return a suggestion, or raise AdvisorError."""
 
 
 class GeocoderProtocol(Protocol):

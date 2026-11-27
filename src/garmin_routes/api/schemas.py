@@ -15,6 +15,8 @@ class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     # Lets the web app hide what public mode switches off.
     public: bool = False
+    # A language model is configured, so own notes can be turned into a suggested answer.
+    llm: bool = False
 
 
 class GeocodeRequest(BaseModel):

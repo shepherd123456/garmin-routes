@@ -66,6 +66,17 @@ export const UPLOAD_COPY = {
     otherHelp:
       "Z toho se plánování nic neučí, jen si to uložím k záznamu. Pro učení vyber některou z možností.",
     otherSave: "Uložit",
+    otherHelpWithModel:
+      "Jazykový model navrhne, jak si to zapamatovat. Nic se nezapamatuje, dokud to nepotvrdíš.",
+    thinking: "Čtu poznámku…",
+    suggestTitle: "Rozuměl jsem takhle:",
+    suggestRemember: "Zapamatovat jako",
+    suggestPermanent: "bude tam i příště",
+    suggestOccasional: "jen tentokrát",
+    suggestYes: "Ano, zapamatovat",
+    suggestNo: "Ne, nechat jen poznámku",
+    suggestLowTrust:
+      "Navrhl to jazykový model a může se mýlit. Poznámka se uloží tak jako tak.",
     otherBack: "Zpět",
   },
   summary: {

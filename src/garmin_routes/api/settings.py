@@ -50,6 +50,23 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GARMIN_CONTACT", "GARMIN_ROUTES_CONTACT"),
     )
 
+    # Optional language model that suggests how to file a runner's own note. Gemini by default
+    # (GEMINI_API_KEY); any OpenAI-compatible endpoint works. Off in public mode.
+    llm_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "GARMIN_LLM_API_KEY", "GEMINI_API_KEY", "GARMIN_ROUTES_LLM_API_KEY"
+        ),
+    )
+    llm_base_url: str = Field(
+        default="https://generativelanguage.googleapis.com/v1beta/openai/",
+        validation_alias=AliasChoices("GARMIN_LLM_BASE_URL", "GARMIN_ROUTES_LLM_BASE_URL"),
+    )
+    llm_model: str = Field(
+        default="gemini-3.8-flash",
+        validation_alias=AliasChoices("GARMIN_LLM_MODEL", "GARMIN_ROUTES_LLM_MODEL"),
+    )
+
     @model_validator(mode="after")
     def _require_a_password_in_public_mode(self) -> Settings:
         if self.public and (self.public_password is None or len(self.public_password) < 8):

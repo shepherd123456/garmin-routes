@@ -146,6 +146,19 @@ uv run garmin-routes-web
 - **Local-only binding & no authentication**: `garmin-routes-web` binds to `127.0.0.1:8000` by default and has no authentication, as it is designed as a single-user local application.
 - When `web/dist` exists, the server also serves the compiled frontend at `/` with an SPA fallback to `index.html`.
 
+### Jazykový model (volitelné)
+
+K vlastní poznámce u otázky po běhu umí aplikace navrhnout, jak si místo zapamatovat (semafor, přejezd, ...).
+Nic se neuloží, dokud to nepotvrdíš. Zapne se nastavením klíče ve stejném okně PowerShellu, kde spouštíš server:
+
+```powershell
+$env:GEMINI_API_KEY = "<tvůj klíč>"
+```
+
+Výchozí model je `gemini-3.8-flash` (`GARMIN_LLM_MODEL`), adresa `GARMIN_LLM_BASE_URL` (jakékoli rozhraní kompatibilní s OpenAI).
+Odesílá se jen text poznámky, druh události, délka zastavení a okolí z mapy; žádné souřadnice ani názvy souborů.
+Ve veřejném režimu je model vždy vypnutý.
+
 ## Zveřejnění přes tunel
 
 Aplikaci můžeš na pár hodin ukázat kamarádům z vlastního počítače. Server dál poslouchá jen na

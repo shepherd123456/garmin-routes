@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import type { RouteCandidate } from "@/lib/api"
+import { suggestEventAnswer, type RouteCandidate } from "@/lib/api"
 import {
   useConfirmRunMutation,
   useLearnRunMutation,
+  useLlmEnabled,
   useRoutesQuery,
   useRunQuery,
   useRunStatusQuery,
@@ -20,8 +21,6 @@ import { SummaryStep } from "./components/SummaryStep"
 import { UPLOAD_COPY } from "./copy"
 
 type Step = 1 | 2 | 3 | 4 | 5
-
-/** Asking about more events than this tires the runner out; the rest stay unconfirmed. */
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
@@ -48,6 +47,7 @@ export function UploadPage() {
   const confirm = useConfirmRunMutation()
   const updateEvent = useUpdateRunEventMutation()
   const learn = useLearnRunMutation()
+  const llmEnabled = useLlmEnabled()
 
   const statusQuery = useRunStatusQuery(runId ?? undefined, step === 3)
   const analysisDone = statusQuery.data?.state === "done"
@@ -186,6 +186,9 @@ export function UploadPage() {
           totalFound={totalFound}
           onAnswer={(eventId, body) =>
             updateEvent.mutateAsync({ runId: run.id, eventId, body })
+          }
+          onSuggest={
+            llmEnabled ? (eventId, note) => suggestEventAnswer(run.id, eventId, note) : undefined
           }
           onFinish={(finished) => {
             setResult(finished)

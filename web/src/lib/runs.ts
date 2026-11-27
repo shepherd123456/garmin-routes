@@ -78,6 +78,20 @@ export function answerToUpdate(
   return update
 }
 
+const LABEL_NAMES: Record<string, string> = {
+  traffic_light: "Semafor nebo přechod",
+  level_crossing: "Železniční přejezd",
+  confusing_junction: "Nejasná křižovatka",
+  blocked: "Neprůchodné nebo zavřené",
+  unpleasant: "Nepříjemný povrch",
+  liked: "Líbilo se mi",
+  ignore: "Nic k zapamatování",
+}
+
+export function labelName(label: string): string {
+  return LABEL_NAMES[label] ?? label
+}
+
 const CONTEXT_HINTS: Record<string, string> = {
   traffic_signals: "V mapě je tu poblíž semafor.",
   crossing: "V mapě je tu poblíž přechod pro chodce.",

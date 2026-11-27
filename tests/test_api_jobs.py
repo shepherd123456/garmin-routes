@@ -74,7 +74,7 @@ def test_health_check(tmp_path: Path) -> None:
     client = _make_client(tmp_path, FakeJobRunner())
     resp = client.get("/api/health")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok", "public": False}
+    assert resp.json() == {"status": "ok", "public": False, "llm": False}
 
 
 @pytest.mark.parametrize(

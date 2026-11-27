@@ -26,11 +26,14 @@ from garmin_routes.api.run_schemas import (
     RunCreatedResponse,
     RunDetail,
     RunSummary,
+    SuggestionOut,
+    SuggestRequest,
 )
 from garmin_routes.api.runner_protocol import RunAnalysisRunner
 from garmin_routes.api.schemas import JobStatus
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import find_route_gpx, read_status, validate_safe_id, write_status
+from garmin_routes.learning.advisor import AdvisorError, PlaceFacts
 from garmin_routes.learning.analysis import line_geojson
 from garmin_routes.learning.importer import MAX_FILE_BYTES, load_trace
 from garmin_routes.learning.matching_plan import rank_candidates
@@ -279,6 +282,55 @@ def update_event(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Událost nebyla nalezena."
         ) from exc
+
+
+@router.post(
+    "/{run_id}/events/{event_id}/suggest",
+    response_model=SuggestionOut,
+    operation_id="suggest_event_answer",
+)
+def suggest_event_answer(
+    run_id: str,
+    event_id: int,
+    body: SuggestRequest,
+    request: Request,
+    store: Annotated[LearningStore, Depends(get_store)],
+) -> SuggestionOut:
+    """Ask the language model how to file the runner's own note; nothing is saved here."""
+    advisor = getattr(request.app.state, "note_advisor", None)
+    if advisor is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Jazykový model není nastavený.",
+        )
+    run_id = _run_id(run_id)
+    try:
+        events = store.get_run(run_id)["events"]
+    except RunNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Záznam nebyl nalezen."
+        ) from exc
+    event = next((item for item in events if item["id"] == event_id), None)
+    if event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Událost nebyla nalezena."
+        )
+    facts = PlaceFacts(
+        kind=event["kind"],
+        duration_s=event["magnitude"] if event["kind"] == "stop" else None,
+        context=event.get("context"),
+    )
+    try:
+        suggestion = advisor.suggest(body.note, facts)
+    except AdvisorError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail="Návrh se nepodařilo získat."
+        ) from exc
+    return SuggestionOut(
+        label=suggestion.label,  # type: ignore[arg-type]
+        permanence=suggestion.permanence,  # type: ignore[arg-type]
+        summary=suggestion.summary,
+    )
 
 
 @router.delete("/{run_id}", status_code=status.HTTP_204_NO_CONTENT, operation_id="delete_run")

@@ -1,7 +1,5 @@
 import {
   Compass,
-  Database,
-  GraduationCap,
   Map as MapIcon,
   Moon,
   Route as RouteIcon,
@@ -59,16 +57,8 @@ export function Layout() {
                     <Upload className="size-4" aria-hidden="true" />
                     <span>Nahrát běh</span>
                   </NavLink>
-                  <NavLink to="/learned" className={navLinkClass}>
-                    <GraduationCap className="size-4" aria-hidden="true" />
-                    <span>Co se naučilo</span>
-                  </NavLink>
                 </>
               )}
-              <NavLink to="/data" className={navLinkClass}>
-                <Database className="size-4" aria-hidden="true" />
-                <span>Data</span>
-              </NavLink>
             </nav>
           </div>
 
@@ -96,6 +86,18 @@ export function Layout() {
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
         <Outlet />
       </main>
+
+      <footer className="border-t py-3 text-center text-xs text-muted-foreground">
+        {isPublic ? null : (
+          <NavLink to="/learned" className="hover:text-foreground hover:underline">
+            Co se naučilo
+          </NavLink>
+        )}
+        {isPublic ? null : <span aria-hidden="true"> · </span>}
+        <NavLink to="/data" className="hover:text-foreground hover:underline">
+          Mapová data
+        </NavLink>
+      </footer>
 
       <Toaster position="bottom-right" richColors theme={resolvedTheme} />
     </div>

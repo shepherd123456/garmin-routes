@@ -53,6 +53,12 @@ export function usePublicMode(): boolean {
   return health.data?.public ?? false
 }
 
+/** True when a language model is configured, so own notes can get a suggested answer. */
+export function useLlmEnabled(): boolean {
+  const health = useHealthQuery()
+  return health.data?.llm ?? false
+}
+
 export function useGeocodeMutation() {
   return useMutation({
     mutationFn: (payload: GeocodeRequest) => geocodeAddress(payload),

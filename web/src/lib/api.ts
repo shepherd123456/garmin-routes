@@ -25,6 +25,7 @@ export type RouteCandidate = components["schemas"]["RouteCandidateOut"]
 export type EventUpdate = components["schemas"]["EventUpdate"]
 export type EventLabel = NonNullable<EventUpdate["label"]>
 export type LearnedItem = components["schemas"]["LearnedItemOut"]
+export type AnswerSuggestion = components["schemas"]["SuggestionOut"]
 
 /** The server fills in every job field but the start, so a caller may send just a part. */
 export type JobCreateInput = Omit<Partial<JobCreateRequest>, "start"> & {
@@ -223,6 +224,20 @@ export async function updateRunEvent(
     await apiClient.PATCH("/api/runs/{run_id}/events/{event_id}", {
       params: { path: { run_id: runId, event_id: eventId } },
       body,
+    }),
+  )
+}
+
+/** The language model's idea of how to file the runner's own note; nothing is saved by it. */
+export async function suggestEventAnswer(
+  runId: string,
+  eventId: number,
+  note: string,
+): Promise<AnswerSuggestion> {
+  return unwrap(
+    await apiClient.POST("/api/runs/{run_id}/events/{event_id}/suggest", {
+      params: { path: { run_id: runId, event_id: eventId } },
+      body: { note },
     }),
   )
 }

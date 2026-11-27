@@ -409,6 +409,26 @@ export interface paths {
         patch: operations["update_run_event"];
         trace?: never;
     };
+    "/api/runs/{run_id}/events/{event_id}/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Event Answer
+         * @description Ask the language model how to file the runner's own note; nothing is saved here.
+         */
+        post: operations["suggest_event_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -539,6 +559,11 @@ export interface components {
              * @default false
              */
             public: boolean;
+            /**
+             * Llm
+             * @default false
+             */
+            llm: boolean;
         };
         /** JobCreateRequest */
         JobCreateRequest: {
@@ -944,6 +969,23 @@ export interface components {
             label: string;
             /** Country Code */
             country_code?: string | null;
+        };
+        /** SuggestRequest */
+        SuggestRequest: {
+            /** Note */
+            note: string;
+        };
+        /** SuggestionOut */
+        SuggestionOut: {
+            /**
+             * Label
+             * @enum {string}
+             */
+            label: "traffic_light" | "level_crossing" | "confusing_junction" | "blocked" | "unpleasant" | "liked" | "ignore";
+            /** Permanence */
+            permanence?: ("permanent" | "occasional") | null;
+            /** Summary */
+            summary: string;
         };
         /** TileCacheStatus */
         TileCacheStatus: {
@@ -1693,6 +1735,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_event_answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionOut"];
                 };
             };
             /** @description Validation Error */

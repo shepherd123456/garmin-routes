@@ -76,6 +76,16 @@ class RunDetail(RunSummary):
     matched: dict[str, Any] | None = None
 
 
+class SuggestRequest(BaseModel):
+    note: str = Field(min_length=1, max_length=200)
+
+
+class SuggestionOut(BaseModel):
+    label: RelabelName
+    permanence: PermanenceName | None = None
+    summary: str
+
+
 class EventUpdate(BaseModel):
     label: RelabelName | None = None
     permanence: PermanenceName | None = None

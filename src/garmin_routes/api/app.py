@@ -20,12 +20,14 @@ from garmin_routes.api.runner_protocol import (
     DataBuildRunner,
     GeocoderProtocol,
     JobRunner,
+    NoteAdvisorProtocol,
     RunAnalysisRunner,
 )
 from garmin_routes.api.schemas import HealthResponse
 from garmin_routes.api.security import BasicAuthMiddleware, SecurityHeadersMiddleware
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import cleanup_old_jobs
+from garmin_routes.learning.advisor import ChatAdvisor
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +46,20 @@ class SPAStaticFiles(StaticFiles):
             raise
 
 
+def _default_advisor(settings: Settings) -> NoteAdvisorProtocol | None:
+    """The configured language model, or None without a key (and always in public mode)."""
+    if settings.public or not settings.llm_api_key:
+        return None
+    return ChatAdvisor(settings.llm_api_key, settings.llm_base_url, settings.llm_model)
+
+
 def create_app(
     settings: Settings | None = None,
     job_runner: JobRunner | None = None,
     geocoder: GeocoderProtocol | None = None,
     data_builder: DataBuildRunner | None = None,
     analysis_runner: RunAnalysisRunner | None = None,
+    note_advisor: NoteAdvisorProtocol | None = None,
 ) -> FastAPI:
     """Build and configure the FastAPI application instance."""
     resolved_settings = settings or Settings()
@@ -103,6 +113,9 @@ def create_app(
     app.state.job_runner = resolved_runner
     app.state.data_builder = resolved_builder
     app.state.analysis_runner = resolved_analysis
+    app.state.note_advisor = note_advisor if note_advisor is not None else _default_advisor(
+        resolved_settings
+    )
     app.state.geocode_service = GeocodeService(
         geocoder=geocoder,
         min_interval_s=resolved_settings.geocode_min_interval_s,
@@ -145,7 +158,11 @@ def create_app(
         operation_id="health_check",
     )
     def health_check() -> HealthResponse:
-        return HealthResponse(status="ok", public=resolved_settings.public)
+        return HealthResponse(
+            status="ok",
+            public=resolved_settings.public,
+            llm=app.state.note_advisor is not None,
+        )
 
     app.include_router(geocode.router)
     app.include_router(jobs.router)
