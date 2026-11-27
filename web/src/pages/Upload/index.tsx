@@ -10,7 +10,7 @@ import {
   useUpdateRunEventMutation,
   useUploadRunMutation,
 } from "@/lib/queries"
-import { eventsToAsk } from "@/lib/runs"
+import { eventsToAsk, unansweredCount } from "@/lib/runs"
 import { cn } from "@/lib/utils"
 import { DropZone } from "./components/DropZone"
 import { EventsStep, type EventsResult } from "./components/EventsStep"
@@ -22,7 +22,6 @@ import { UPLOAD_COPY } from "./copy"
 type Step = 1 | 2 | 3 | 4 | 5
 
 /** Asking about more events than this tires the runner out; the rest stay unconfirmed. */
-const MAX_QUESTIONS = 15
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
@@ -40,6 +39,7 @@ export function UploadPage() {
   const [dropError, setDropError] = useState<string | null>(null)
   const [confirmError, setConfirmError] = useState<string | null>(null)
   const [questionIds, setQuestionIds] = useState<number[]>([])
+  const [totalFound, setTotalFound] = useState(0)
   const [result, setResult] = useState<EventsResult>({ answered: 0, skipped: 0 })
   const learnedFor = useRef<string | null>(null)
 
@@ -88,11 +88,10 @@ export function UploadPage() {
   // Once the analysis is done, ask about the events, or go straight to the summary.
   useEffect(() => {
     if (step !== 3 || !run || !analysisDone) return
-    const ids = eventsToAsk(run.events)
-      .slice(0, MAX_QUESTIONS)
-      .map((event) => event.id)
+    const ids = eventsToAsk(run.events).map((event) => event.id)
     if (ids.length > 0) {
       setQuestionIds(ids)
+      setTotalFound(unansweredCount(run.events))
       setStep(4)
     } else {
       setResult({ answered: 0, skipped: 0 })
@@ -184,6 +183,7 @@ export function UploadPage() {
         <EventsStep
           run={run}
           questionIds={questionIds}
+          totalFound={totalFound}
           onAnswer={(eventId, body) =>
             updateEvent.mutateAsync({ runId: run.id, eventId, body })
           }

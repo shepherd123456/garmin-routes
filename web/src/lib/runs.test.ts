@@ -5,7 +5,9 @@ import {
   answersForKind,
   contextHint,
   eventWhen,
+  MAX_QUESTIONS,
   eventsToAsk,
+  unansweredCount,
   formatDuration,
   formatKm,
   metricNumber,
@@ -102,5 +104,45 @@ describe("own words and context", () => {
     expect(contextHint("level_crossing")).toBe("V mapě je tu poblíž železniční přejezd.")
     expect(contextHint("other")).toBeNull()
     expect(contextHint(null)).toBeNull()
+  })
+})
+
+describe("which places to ask about", () => {
+  const stop = (id: number, magnitude: number) => ({
+    id,
+    kind: "stop",
+    magnitude,
+    confirmed: false,
+    label: null,
+    extra: {},
+  })
+
+  it("asks only about the longest stops, at most seven", () => {
+    const events = Array.from({ length: 12 }, (_, i) => stop(i + 1, 5 + i)) // 5 s ... 16 s
+    const asked = eventsToAsk(events as unknown as Parameters<typeof eventsToAsk>[0])
+    expect(asked).toHaveLength(MAX_QUESTIONS)
+    expect(asked.map((event) => event.id)).toEqual([12, 11, 10, 9, 8, 7, 6])
+    expect(unansweredCount(events as unknown as Parameters<typeof unansweredCount>[0])).toBe(12)
+  })
+
+  it("puts a possibly closed stretch first, then stops, then other detours", () => {
+    const events = [
+      { ...stop(1, 90), kind: "detour" },
+      stop(2, 30),
+      { ...stop(3, 250), kind: "skipped_segment", extra: { suspect_blocked: true } },
+      stop(4, 60),
+    ]
+    const asked = eventsToAsk(events as unknown as Parameters<typeof eventsToAsk>[0])
+    expect(asked.map((event) => event.id)).toEqual([3, 4, 2, 1])
+  })
+
+  it("offers at most three answers and an own one in the wizard, all of them on the run page", () => {
+    for (const kind of ["stop", "detour", "slow_segment"]) {
+      const offered = answersForKind(kind)
+      expect(offered.filter((id) => id !== "other")).toHaveLength(3)
+      expect(offered.at(-1)).toBe("other")
+      expect(answersForKind(kind, true)).not.toContain("other")
+    }
+    expect(answersForKind("stop", true)).toContain("blocked")
   })
 })

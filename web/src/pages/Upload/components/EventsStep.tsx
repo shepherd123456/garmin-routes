@@ -25,11 +25,19 @@ interface EventsStepProps {
   run: RunDetail
   /** The events to ask about, in order; fixed when the step starts so answers do not reshuffle it. */
   questionIds: number[]
+  /** How many places the analysis found in all; the wizard asks about the top few. */
+  totalFound: number
   onAnswer: (eventId: number, body: EventUpdate) => Promise<unknown>
   onFinish: (result: EventsResult) => void
 }
 
-export function EventsStep({ run, questionIds, onAnswer, onFinish }: EventsStepProps) {
+export function EventsStep({
+  run,
+  questionIds,
+  totalFound,
+  onAnswer,
+  onFinish,
+}: EventsStepProps) {
   const copy = UPLOAD_COPY.events
   const [index, setIndex] = useState(0)
   const [counts, setCounts] = useState<EventsResult>({ answered: 0, skipped: 0 })
@@ -86,6 +94,11 @@ export function EventsStep({ run, questionIds, onAnswer, onFinish }: EventsStepP
           <div className="rounded-lg bg-muted/60 p-3 text-sm" data-testid="events-intro">
             <p className="font-medium">{copy.introTitle}</p>
             <p className="mt-1 text-muted-foreground">{copy.introBody}</p>
+            {totalFound > questionIds.length ? (
+              <p className="mt-1 text-muted-foreground">
+                {copy.introLimited(questionIds.length, totalFound)}
+              </p>
+            ) : null}
           </div>
         ) : null}
 

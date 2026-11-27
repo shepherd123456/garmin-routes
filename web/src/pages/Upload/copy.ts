@@ -49,6 +49,9 @@ export const UPLOAD_COPY = {
       "příště se takovým místům při plánování vyhnu, nebo s nimi budu počítat (třeba s čekáním " +
       "na semaforu). Odpovědi zůstávají jen v téhle aplikaci na tvém počítači. " +
       "Na nic odpovídat nemusíš, otázku můžeš přeskočit.",
+    introLimited: (asked: number, found: number) =>
+      `Míst, kde ses zastavil nebo odbočil, je ${found}. Zeptám se jen na ${asked} nejdůležitějších, ` +
+      "ať neztrácíš čas.",
     mapHint: "Červená značka na mapě je místo, na které se ptám.",
     showWholeRun: "Ukázat celý běh",
     showThisSpot: "Přiblížit na toto místo",

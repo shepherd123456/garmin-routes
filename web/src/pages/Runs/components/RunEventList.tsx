@@ -42,8 +42,7 @@ export function RunEventList({
     <ul className="space-y-2">
       {events.map((event) => {
         const choice = choices[event.id] ?? { answer: null, occasionally: false }
-        // "Něco jiného" only exists while answering; it is saved like an ignored event.
-        const offered = answersForKind(event.kind).filter((id) => id !== "other")
+        const offered = answersForKind(event.kind, true)
         const ignored = choice.answer === "stopped" || choice.answer === "fine"
         return (
           <li key={event.id} data-testid={`run-event-${event.id}`}>

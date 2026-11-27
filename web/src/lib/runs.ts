@@ -35,16 +35,27 @@ const ANSWER_TO_LABEL: Record<AnswerId, EventLabel> = {
 
 const DEVIATION_KINDS = ["skipped_segment", "detour", "reversed"]
 
-/** The answers that make sense for an event; the order is the order of the buttons. */
-export function answersForKind(kind: string): AnswerId[] {
+/** How many places the wizard asks about: the ones that matter most, not every pause. */
+export const MAX_QUESTIONS = 7
+
+/**
+ * The answers that make sense for an event; the order is the order of the buttons. The wizard
+ * offers the three most common ones plus "Něco jiného…" (own words); the run page, where the
+ * runner edits answers later, offers every answer.
+ */
+export function answersForKind(kind: string, full = false): AnswerId[] {
   if (kind === "stop") {
-    return ["traffic_light", "level_crossing", "stopped", "confusing_junction", "blocked", "other"]
+    return full
+      ? ["traffic_light", "level_crossing", "stopped", "confusing_junction", "blocked"]
+      : ["traffic_light", "level_crossing", "stopped", "other"]
   }
   if (DEVIATION_KINDS.includes(kind)) {
-    return ["blocked", "unpleasant", "confusing_junction", "fine", "other"]
+    return full
+      ? ["blocked", "unpleasant", "confusing_junction", "fine"]
+      : ["blocked", "unpleasant", "fine", "other"]
   }
-  if (kind === "slow_segment") return ["unpleasant", "blocked", "fine", "other"]
-  return ["fine", "other"]
+  if (kind === "slow_segment") return ["unpleasant", "blocked", "fine", ...(full ? [] : ["other" as const])]
+  return full ? ["fine"] : ["fine", "other"]
 }
 
 /**
@@ -135,9 +146,36 @@ export function eventKindColor(kind: string): string {
   return EVENT_KIND_COLORS[kind] ?? "#64748b"
 }
 
-/** Events that need the runner's opinion first: the strongest, the longest stops first. */
-export function eventsToAsk(events: readonly RunEvent[]): RunEvent[] {
-  return events.filter((event) => !event.confirmed && !event.label)
+function isUnanswered(event: Pick<RunEvent, "confirmed" | "label">): boolean {
+  return !event.confirmed && !event.label
+}
+
+/** How many events nobody has answered yet (the wizard asks about only the top few). */
+export function unansweredCount(events: readonly RunEvent[]): number {
+  return events.filter(isUnanswered).length
+}
+
+function askPriority(event: RunEvent): number {
+  if (event.kind === "skipped_segment" && event.extra?.suspect_blocked) return 0 // maybe closed
+  return event.kind === "stop" ? 1 : 2
+}
+
+/**
+ * The events that need the runner's opinion most, at most `limit`: a possibly closed stretch
+ * first, then the longest stops, then the biggest detours. Asking about every pause is tiring.
+ */
+export function eventsToAsk(events: readonly RunEvent[], limit = MAX_QUESTIONS): RunEvent[] {
+  return events
+    .filter(isUnanswered)
+    .map((event, order) => ({ event, order }))
+    .sort(
+      (a, b) =>
+        askPriority(a.event) - askPriority(b.event) ||
+        (b.event.magnitude ?? 0) - (a.event.magnitude ?? 0) ||
+        a.order - b.order,
+    )
+    .slice(0, limit)
+    .map(({ event }) => event)
 }
 
 export function metricNumber(
