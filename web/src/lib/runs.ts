@@ -8,6 +8,7 @@ export type AnswerId =
   | "blocked"
   | "unpleasant"
   | "confusing_junction"
+  | "other"
   | "fine"
 
 export const ANSWER_LABELS: Record<AnswerId, string> = {
@@ -17,6 +18,7 @@ export const ANSWER_LABELS: Record<AnswerId, string> = {
   blocked: "Neprůchodné nebo zavřené",
   unpleasant: "Nepříjemný povrch",
   confusing_junction: "Nevěděl jsem kudy",
+  other: "Něco jiného…",
   fine: "V pořádku",
 }
 
@@ -27,6 +29,7 @@ const ANSWER_TO_LABEL: Record<AnswerId, EventLabel> = {
   blocked: "blocked",
   unpleasant: "unpleasant",
   confusing_junction: "confusing_junction",
+  other: "ignore", // the runner's own words are kept as a note; nothing is learned from them
   fine: "ignore",
 }
 
@@ -35,23 +38,50 @@ const DEVIATION_KINDS = ["skipped_segment", "detour", "reversed"]
 /** The answers that make sense for an event; the order is the order of the buttons. */
 export function answersForKind(kind: string): AnswerId[] {
   if (kind === "stop") {
-    return ["traffic_light", "level_crossing", "stopped", "confusing_junction", "blocked"]
+    return ["traffic_light", "level_crossing", "stopped", "confusing_junction", "blocked", "other"]
   }
   if (DEVIATION_KINDS.includes(kind)) {
-    return ["blocked", "unpleasant", "confusing_junction", "fine"]
+    return ["blocked", "unpleasant", "confusing_junction", "fine", "other"]
   }
-  if (kind === "slow_segment") return ["unpleasant", "blocked", "fine"]
-  return ["fine"]
+  if (kind === "slow_segment") return ["unpleasant", "blocked", "fine", "other"]
+  return ["fine", "other"]
 }
 
-/** The PATCH body for an answer; "Jen občas" makes a permanent label an occasional one. */
-export function answerToUpdate(answer: AnswerId, occasionally: boolean): EventUpdate {
+/**
+ * The PATCH body for an answer. "Only this time" (a train on the crossing, roadworks) makes the
+ * label occasional, which the planner counts for less; a note is the runner's own words.
+ */
+export function answerToUpdate(
+  answer: AnswerId,
+  occasionally: boolean,
+  note?: string,
+): EventUpdate {
   const label = ANSWER_TO_LABEL[answer]
-  return {
+  const update: EventUpdate = {
     label,
     confirmed: true,
     permanence: label === "ignore" ? null : occasionally ? "occasional" : "permanent",
   }
+  const cleaned = note?.trim()
+  if (cleaned) update.note = cleaned
+  return update
+}
+
+const CONTEXT_HINTS: Record<string, string> = {
+  traffic_signals: "V mapě je tu poblíž semafor.",
+  crossing: "V mapě je tu poblíž přechod pro chodce.",
+  level_crossing: "V mapě je tu poblíž železniční přejezd.",
+  stop: "V mapě je tu poblíž značka Stop.",
+}
+
+/** What the map knows about the spot, in words; null when there is nothing worth saying. */
+export function contextHint(context: string | null | undefined): string | null {
+  return context ? (CONTEXT_HINTS[context] ?? null) : null
+}
+
+/** Where in the run an event happened, in the time the watch showed. */
+export function eventWhen(event: Pick<RunEvent, "t_s">): string {
+  return `Po ${formatDuration(event.t_s)} od startu`
 }
 
 /** Which answer a saved event carries, or null while it is unanswered. */

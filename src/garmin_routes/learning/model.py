@@ -21,6 +21,7 @@ MULTIPLIER_MAX = 3.0
 UNPLEASANT_MAX = 3.0
 LIKED_MULTIPLIER = 0.85
 AUTO_WEIGHT = 0.3  # auto-detected, unconfirmed items count at most 30 %
+OCCASIONAL_WEIGHT = 0.35  # "only this time" (a train on the crossing) counts a third
 CONFIRMED_N = 2.0  # a user-confirmed event counts as two observations
 FALLBACK_RADIUS_M = 10.0  # nearest-edge fallback after the map was rebuilt
 
@@ -113,10 +114,16 @@ def strength_of(group: list[dict[str, Any]], now: datetime) -> float:
     n = sum(CONFIRMED_N if row["confirmed"] else 1.0 for row in group)
     confidence = min(1.0, n / CONFIRMED_N)
     weights = [
-        _decay(row.get("run_created_at"), now) * (1.0 if row["confirmed"] else AUTO_WEIGHT)
+        _decay(row.get("run_created_at"), now)
+        * (1.0 if row["confirmed"] else AUTO_WEIGHT)
+        * _occasional_factor(row)
         for row in group
     ]
     return confidence * (sum(weights) / len(weights))
+
+
+def _occasional_factor(row: dict[str, Any]) -> float:
+    return OCCASIONAL_WEIGHT if row.get("permanence") == "occasional" else 1.0
 
 
 def _mean_magnitude(group: list[dict[str, Any]], now: datetime) -> float:
@@ -124,7 +131,7 @@ def _mean_magnitude(group: list[dict[str, Any]], now: datetime) -> float:
     total_w = 0.0
     total = 0.0
     for row in group:
-        w = _decay(row.get("run_created_at"), now)
+        w = _decay(row.get("run_created_at"), now) * _occasional_factor(row)
         total_w += w
         total += w * float(row["magnitude"] or 0.0)
     return total / total_w if total_w > 0 else 0.0

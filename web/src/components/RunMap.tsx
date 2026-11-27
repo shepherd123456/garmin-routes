@@ -29,6 +29,8 @@ interface RunMapProps {
   activeEventId?: number | null
   onEventClick?: (eventId: number) => void
   className?: string
+  /** Zoom in on one spot (a question about it) instead of showing the whole run. */
+  focus?: { lat: number; lon: number; zoom?: number } | null
 }
 
 /** The plan (blue, dashed), the run (dark) and a marker for every event of the run. */
@@ -39,6 +41,7 @@ export function RunMap({
   activeEventId = null,
   onEventClick,
   className,
+  focus = null,
 }: RunMapProps) {
   const lines = useMemo<OverlayLine[]>(() => {
     const result: OverlayLine[] = []
@@ -77,6 +80,7 @@ export function RunMap({
         markers={markers}
         onMarkerClick={onEventClick ? (id) => onEventClick(Number(id)) : undefined}
         className={className}
+        focus={focus}
         emptyLabel="Mapa nemá co zobrazit."
       />
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">

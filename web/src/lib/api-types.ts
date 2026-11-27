@@ -500,6 +500,8 @@ export interface components {
             permanence?: ("permanent" | "occasional") | null;
             /** Confirmed */
             confirmed?: boolean | null;
+            /** Note */
+            note?: string | null;
         };
         /** GeocodeCandidate */
         GeocodeCandidate: {

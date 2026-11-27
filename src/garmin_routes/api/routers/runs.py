@@ -272,6 +272,7 @@ def update_event(
             label=body.label,
             permanence=body.permanence,
             confirmed=body.confirmed,
+            note=body.note,
         )
         return RunDetail(**store.get_run(run_id))
     except (RunNotFoundError, EventNotFoundError) as exc:

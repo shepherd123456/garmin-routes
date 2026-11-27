@@ -42,9 +42,28 @@ export const UPLOAD_COPY = {
     title: "Pár otázek k běhu",
     counter: (index: number, total: number) => `Otázka ${index} z ${total}`,
     skip: "Přeskočit",
-    occasionally: "Jen občas",
-    occasionallyHelp: "Zapni, když to bylo jen tentokrát (stavba, akce, špatné počasí).",
     saveFailed: "Odpověď se nepodařilo uložit.",
+    introTitle: "Proč se ptám?",
+    introBody:
+      "V záznamu jsem našel místa, kde ses zastavil nebo odbočil z trasy. Když mi řekneš proč, " +
+      "příště se takovým místům při plánování vyhnu, nebo s nimi budu počítat (třeba s čekáním " +
+      "na semaforu). Odpovědi zůstávají jen v téhle aplikaci na tvém počítači. " +
+      "Na nic odpovídat nemusíš, otázku můžeš přeskočit.",
+    mapHint: "Červená značka na mapě je místo, na které se ptám.",
+    showWholeRun: "Ukázat celý běh",
+    showThisSpot: "Přiblížit na toto místo",
+    repeatLabel: "Bude to tam i příště?",
+    repeatYes: "Asi ano",
+    repeatNo: "Spíš jen tentokrát",
+    repeatHelp:
+      "Stál tu vlak, byla stavba nebo nějaká akce? Pak zvol „jen tentokrát“. Zapamatuju si to, " +
+      "ale počítám s tím jen z malé části.",
+    otherTitle: "Co se tam stalo?",
+    otherPlaceholder: "Napiš vlastními slovy (nepovinné)",
+    otherHelp:
+      "Z toho se plánování nic neučí, jen si to uložím k záznamu. Pro učení vyber některou z možností.",
+    otherSave: "Uložit",
+    otherBack: "Zpět",
   },
   summary: {
     title: "Hotovo, díky!",

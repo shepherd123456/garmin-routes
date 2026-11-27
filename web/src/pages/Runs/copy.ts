@@ -20,7 +20,7 @@ export const RUN_COPY = {
   events: {
     title: "Co se stalo cestou",
     empty: "V tomhle běhu jsem nenašel nic, na co by se bylo potřeba ptát.",
-    occasionally: "Jen občas",
+    occasionally: "Jen tentokrát",
     answered: "Odpověď",
     unanswered: "Bez odpovědi",
   },

@@ -52,6 +52,8 @@ export interface OverlayMapProps {
   className?: string
   /** Shown when there is nothing to draw. */
   emptyLabel?: string
+  /** Zoom in on one spot instead of fitting every line and marker. */
+  focus?: { lat: number; lon: number; zoom?: number } | null
 }
 
 /** A map that draws plain lines and dots; the run and "learned" pages use it. */
@@ -62,6 +64,7 @@ export function OverlayMap({
   interactive = true,
   className,
   emptyLabel,
+  focus = null,
 }: OverlayMapProps) {
   const mapRef = useRef<MapRef | null>(null)
   // The map is rebuilt when the basemap changes, so "loaded" belongs to one basemap.
@@ -93,11 +96,20 @@ export function OverlayMap({
     [lines],
   )
 
+  const focusLat = focus?.lat
+  const focusLon = focus?.lon
+  const focusZoom = focus?.zoom ?? 17
+
   const fit = useCallback(() => {
     const map = mapRef.current
-    if (!map || !bounds) return
+    if (!map) return
+    if (focusLat !== undefined && focusLon !== undefined) {
+      map.jumpTo({ center: [focusLon, focusLat], zoom: focusZoom })
+      return
+    }
+    if (!bounds) return
     map.fitBounds(bounds, { padding: 40, duration: 0, maxZoom: 16 })
-  }, [bounds])
+  }, [bounds, focusLat, focusLon, focusZoom])
 
   useEffect(() => {
     if (loaded) fit()

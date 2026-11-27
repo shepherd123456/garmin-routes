@@ -3,6 +3,8 @@ import {
   answerOf,
   answerToUpdate,
   answersForKind,
+  contextHint,
+  eventWhen,
   eventsToAsk,
   formatDuration,
   formatKm,
@@ -38,11 +40,13 @@ describe("answers", () => {
 
   it("never offers an answer that would read back as another one", () => {
     for (const kind of ["stop", "detour", "skipped_segment", "reversed", "slow_segment"]) {
-      const readBack = answersForKind(kind).map((id: AnswerId) => {
+      // "Něco jiného" is saved like "ignore" on purpose: it only carries a note.
+      const offered = answersForKind(kind).filter((id: AnswerId) => id !== "other")
+      const readBack = offered.map((id: AnswerId) => {
         const body = answerToUpdate(id, false)
         return answerOf({ kind, label: body.label ?? null, confirmed: true })
       })
-      expect(readBack).toEqual(answersForKind(kind))
+      expect(readBack).toEqual(offered)
     }
   })
 
@@ -69,5 +73,34 @@ describe("formatting", () => {
     expect(metricNumber({ a: 1, b: "x", c: null }, "a")).toBe(1)
     expect(metricNumber({ b: "x" }, "b")).toBeNull()
     expect(metricNumber(null, "a")).toBeNull()
+  })
+})
+
+describe("own words and context", () => {
+  it("keeps a note with an answer that teaches nothing", () => {
+    expect(answerToUpdate("other", true, "  Zavazoval jsem boty ")).toEqual({
+      label: "ignore",
+      confirmed: true,
+      permanence: null,
+      note: "Zavazoval jsem boty",
+    })
+    expect(answerToUpdate("other", false, "   ")).toEqual({
+      label: "ignore",
+      confirmed: true,
+      permanence: null,
+    })
+  })
+
+  it("offers an own answer for every kind of question", () => {
+    for (const kind of ["stop", "detour", "slow_segment", "whatever"]) {
+      expect(answersForKind(kind)).toContain("other")
+    }
+  })
+
+  it("says when in the run an event happened and what the map knows about the spot", () => {
+    expect(eventWhen({ t_s: 754 })).toBe("Po 12:34 od startu")
+    expect(contextHint("level_crossing")).toBe("V mapě je tu poblíž železniční přejezd.")
+    expect(contextHint("other")).toBeNull()
+    expect(contextHint(null)).toBeNull()
   })
 })

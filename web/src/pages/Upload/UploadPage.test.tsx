@@ -230,7 +230,7 @@ describe("UploadPage", () => {
     expect(await screen.findByText("Otázka 1 z 2")).toBeInTheDocument()
     expect(screen.getByTestId("event-question")).toHaveTextContent("Tady jsi stál 42 s. Co to bylo?")
 
-    await user.click(screen.getByRole("switch", { name: /jen občas/i }))
+    await user.click(screen.getByRole("button", { name: "Spíš jen tentokrát" }))
     await user.click(screen.getByRole("button", { name: "Železniční přejezd" }))
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith("run1", 1, {
@@ -253,6 +253,56 @@ describe("UploadPage", () => {
     })
     expect(screen.getByRole("link", { name: "Co se naučilo" })).toHaveAttribute("href", "/learned")
     expect(screen.getByRole("link", { name: "Moje trasy" })).toHaveAttribute("href", "/routes")
+  })
+
+  it("explains why it asks, and says where and when each question is about", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
+    vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    vi.spyOn(api, "fetchRun").mockResolvedValue(
+      runDetail([
+        event({ id: 1, t_s: 754, context: "traffic_signals" }),
+        event({ id: 2, kind: "detour", magnitude: 120 }),
+      ]),
+    )
+    vi.spyOn(api, "updateRunEvent").mockResolvedValue(runDetail([]))
+    vi.spyOn(api, "learnRun").mockResolvedValue(runDetail([]))
+    renderUpload("/upload?route=job1-nature-1")
+    await pick(FIT())
+
+    expect(await screen.findByTestId("events-intro")).toHaveTextContent("Proč se ptám?")
+    expect(screen.getByTestId("event-when")).toHaveTextContent(
+      "Po 12:34 od startu · V mapě je tu poblíž semafor.",
+    )
+    expect(screen.getByRole("button", { name: "Ukázat celý běh" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Asi ano" })).toHaveAttribute("aria-pressed", "true")
+
+    await user.click(screen.getByRole("button", { name: "Přeskočit" }))
+    expect(await screen.findByText("Otázka 2 z 2")).toBeInTheDocument()
+    expect(screen.queryByTestId("events-intro")).not.toBeInTheDocument()
+  })
+
+  it("keeps an answer in the runner's own words as a note and learns nothing from it", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
+    vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([event({ id: 1 })]))
+    const updateSpy = vi.spyOn(api, "updateRunEvent").mockResolvedValue(runDetail([]))
+    vi.spyOn(api, "learnRun").mockResolvedValue(runDetail([]))
+    renderUpload("/upload?route=job1-nature-1")
+    await pick(FIT())
+
+    await user.click(await screen.findByRole("button", { name: "Něco jiného…" }))
+    await user.type(screen.getByRole("textbox", { name: "Co se tam stalo?" }), "Zavazoval jsem boty")
+    await user.click(screen.getByRole("button", { name: "Uložit" }))
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith("run1", 1, {
+        label: "ignore",
+        confirmed: true,
+        permanence: null,
+        note: "Zavazoval jsem boty",
+      })
+    })
   })
 
   it("shows the failure of an analysis and offers another file", async () => {

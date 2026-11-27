@@ -332,6 +332,7 @@ class LearningStore:
         label: str | None = None,
         permanence: str | None = None,
         confirmed: bool | None = None,
+        note: str | None = None,
     ) -> None:
         if label is not None and label not in RELABELS:
             raise ValueError(f"Neznámý štítek: {label}")
@@ -350,6 +351,13 @@ class LearningStore:
         if confirmed is not None:
             sets.append("confirmed=?")
             args.append(int(confirmed))
+        if note is not None:
+            cleaned = note.strip()[:200]
+            if cleaned:
+                sets.append("extra_json=json_set(COALESCE(extra_json,'{}'),'$.note',?)")
+                args.append(cleaned)
+            else:
+                sets.append("extra_json=json_remove(COALESCE(extra_json,'{}'),'$.note')")
         if not sets:
             return
         with self._connect() as conn:

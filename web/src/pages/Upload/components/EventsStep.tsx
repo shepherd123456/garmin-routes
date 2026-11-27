@@ -1,17 +1,19 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
+import { Input } from "@/components/ui/input"
 import { RunMap } from "@/components/RunMap"
 import type { EventUpdate, RunDetail } from "@/lib/api"
 import {
   ANSWER_LABELS,
   answerToUpdate,
   answersForKind,
+  contextHint,
   eventTitle,
+  eventWhen,
   type AnswerId,
 } from "@/lib/runs"
+import { cn } from "@/lib/utils"
 import { UPLOAD_COPY } from "../copy"
 
 export interface EventsResult {
@@ -32,6 +34,9 @@ export function EventsStep({ run, questionIds, onAnswer, onFinish }: EventsStepP
   const [index, setIndex] = useState(0)
   const [counts, setCounts] = useState<EventsResult>({ answered: 0, skipped: 0 })
   const [occasionally, setOccasionally] = useState(false)
+  const [writingOwn, setWritingOwn] = useState(false)
+  const [note, setNote] = useState("")
+  const [wholeRun, setWholeRun] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -41,6 +46,9 @@ export function EventsStep({ run, questionIds, onAnswer, onFinish }: EventsStepP
   const advance = (next: EventsResult) => {
     setCounts(next)
     setOccasionally(false)
+    setWritingOwn(false)
+    setNote("")
+    setWholeRun(false)
     setError(null)
     if (index + 1 >= questionIds.length) {
       onFinish(next)
@@ -49,11 +57,11 @@ export function EventsStep({ run, questionIds, onAnswer, onFinish }: EventsStepP
     }
   }
 
-  const answer = async (id: AnswerId) => {
+  const answer = async (id: AnswerId, ownNote?: string) => {
     setBusy(true)
     setError(null)
     try {
-      await onAnswer(event.id, answerToUpdate(id, occasionally))
+      await onAnswer(event.id, answerToUpdate(id, occasionally, ownNote))
       advance({ ...counts, answered: counts.answered + 1 })
     } catch {
       setError(copy.saveFailed)
@@ -61,6 +69,8 @@ export function EventsStep({ run, questionIds, onAnswer, onFinish }: EventsStepP
       setBusy(false)
     }
   }
+
+  const hint = contextHint(event.context)
 
   return (
     <Card>
@@ -72,45 +82,131 @@ export function EventsStep({ run, questionIds, onAnswer, onFinish }: EventsStepP
           </span>
         </div>
 
-        <RunMap
-          plan={run.plan}
-          actual={run.actual}
-          events={run.events}
-          activeEventId={event.id}
-          className="h-64"
-        />
+        {index === 0 ? (
+          <div className="rounded-lg bg-muted/60 p-3 text-sm" data-testid="events-intro">
+            <p className="font-medium">{copy.introTitle}</p>
+            <p className="mt-1 text-muted-foreground">{copy.introBody}</p>
+          </div>
+        ) : null}
 
-        <p className="font-medium" data-testid="event-question">
-          {eventTitle(event)}
-        </p>
-
-        <div className="flex flex-wrap gap-2">
-          {answersForKind(event.kind).map((id) => (
+        <div className="space-y-2">
+          <RunMap
+            plan={run.plan}
+            actual={run.actual}
+            events={[event]}
+            activeEventId={event.id}
+            focus={wholeRun ? null : { lat: event.lat, lon: event.lon, zoom: 17 }}
+            className="h-64"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>{copy.mapHint}</span>
             <Button
-              key={id}
               type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void answer(id)}
+              variant="ghost"
+              size="sm"
+              onClick={() => setWholeRun((value) => !value)}
             >
-              {ANSWER_LABELS[id]}
+              {wholeRun ? copy.showThisSpot : copy.showWholeRun}
             </Button>
-          ))}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Switch
-              id="occasionally"
-              checked={occasionally}
-              onCheckedChange={setOccasionally}
+        <div className="space-y-1">
+          <p className="font-medium" data-testid="event-question">
+            {eventTitle(event)}
+          </p>
+          <p className="text-sm text-muted-foreground" data-testid="event-when">
+            {eventWhen(event)}
+            {hint ? ` · ${hint}` : ""}
+          </p>
+        </div>
+
+        {writingOwn ? (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">{copy.otherTitle}</p>
+            <Input
+              value={note}
+              maxLength={200}
+              placeholder={copy.otherPlaceholder}
+              aria-label={copy.otherTitle}
               disabled={busy}
+              onChange={(e) => setNote(e.target.value)}
             />
-            <div>
-              <Label htmlFor="occasionally">{copy.occasionally}</Label>
-              <p className="text-xs text-muted-foreground">{copy.occasionallyHelp}</p>
+            <p className="text-xs text-muted-foreground">{copy.otherHelp}</p>
+            <div className="flex gap-2">
+              <Button type="button" disabled={busy} onClick={() => void answer("other", note)}>
+                {copy.otherSave}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => setWritingOwn(false)}
+              >
+                {copy.otherBack}
+              </Button>
             </div>
           </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-2">
+              {answersForKind(event.kind).map((id) =>
+                id === "other" ? (
+                  <Button
+                    key={id}
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setWritingOwn(true)}
+                  >
+                    {ANSWER_LABELS[id]}
+                  </Button>
+                ) : (
+                  <Button
+                    key={id}
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void answer(id)}
+                  >
+                    {ANSWER_LABELS[id]}
+                  </Button>
+                ),
+              )}
+            </div>
+
+            <div className="space-y-1.5" role="group" aria-label={copy.repeatLabel}>
+              <p className="text-sm font-medium">{copy.repeatLabel}</p>
+              <div className="inline-flex rounded-lg border p-0.5">
+                {(
+                  [
+                    [false, copy.repeatYes],
+                    [true, copy.repeatNo],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-pressed={occasionally === value}
+                    disabled={busy}
+                    onClick={() => setOccasionally(value)}
+                    className={cn(
+                      "rounded-md px-3 py-1 text-sm transition-colors",
+                      occasionally === value
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:bg-accent",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">{copy.repeatHelp}</p>
+            </div>
+          </>
+        )}
+
+        <div className="flex justify-end">
           <Button
             type="button"
             variant="ghost"

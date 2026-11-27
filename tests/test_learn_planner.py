@@ -18,6 +18,7 @@ from garmin_routes.config import LoopProfile
 from garmin_routes.learning.model import (
     MULTIPLIER_MAX,
     MULTIPLIER_MIN,
+    OCCASIONAL_WEIGHT,
     STOP_SECOND_COST_M,
     Anchor,
     LearnedEdge,
@@ -407,3 +408,24 @@ def test_worker_skips_learning_when_switched_off_or_unavailable(tmp_path: Path) 
         planner_factory=_recording_planner(empty),
     )
     assert "learned" not in empty[0]
+
+
+def test_an_occasional_stop_counts_less_than_a_permanent_one(tmp_path: Path) -> None:
+    store = _store(tmp_path, [([_stop(30.0)], [_pass()])])
+    _label(store, "run1", "traffic_light", "permanent")
+    permanent = build_learned_model(store, now=_ref(store)).nodes[2].stop_s
+    _label(store, "run1", "traffic_light", "occasional")
+    occasional = build_learned_model(store, now=_ref(store)).nodes[2].stop_s
+    assert 0.0 < occasional < permanent
+    assert occasional == pytest.approx(permanent * OCCASIONAL_WEIGHT)
+
+
+def test_an_event_note_is_kept_with_the_event_and_can_be_cleared(tmp_path: Path) -> None:
+    store = _store(tmp_path, [([_stop(30.0)], [_pass()])])
+    event_id = store.get_run("run1")["events"][0]["id"]
+    store.update_event("run1", event_id, label="ignore", note="  Zavazoval jsem si boty  ")
+    event = store.get_run("run1")["events"][0]
+    assert event["extra"]["note"] == "Zavazoval jsem si boty"
+    assert event["label"] == "ignore" and event["confirmed"] is True
+    store.update_event("run1", event_id, note="")
+    assert "note" not in store.get_run("run1")["events"][0]["extra"]

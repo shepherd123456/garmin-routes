@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 RelabelName = Literal[
     "traffic_light",
@@ -80,9 +80,16 @@ class EventUpdate(BaseModel):
     label: RelabelName | None = None
     permanence: PermanenceName | None = None
     confirmed: bool | None = None
+    # The runner's own words when none of the answers fit; kept with the event, never learned.
+    note: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")
     def _at_least_one(self) -> EventUpdate:
-        if self.label is None and self.permanence is None and self.confirmed is None:
+        if (
+            self.label is None
+            and self.permanence is None
+            and self.confirmed is None
+            and self.note is None
+        ):
             raise ValueError("Zadej štítek, trvalost nebo potvrzení.")
         return self
