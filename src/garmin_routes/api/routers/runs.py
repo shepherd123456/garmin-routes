@@ -11,7 +11,6 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
-    Form,
     HTTPException,
     Request,
     Response,
@@ -21,7 +20,9 @@ from fastapi import (
 
 from garmin_routes.api.routers.jobs import get_settings
 from garmin_routes.api.run_schemas import (
+    ConfirmRunRequest,
     EventUpdate,
+    RouteCandidateOut,
     RunCreatedResponse,
     RunDetail,
     RunSummary,
@@ -30,8 +31,16 @@ from garmin_routes.api.runner_protocol import RunAnalysisRunner
 from garmin_routes.api.schemas import JobStatus
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import find_route_gpx, read_status, validate_safe_id, write_status
-from garmin_routes.learning.importer import MAX_FILE_BYTES
-from garmin_routes.learning.store import EventNotFoundError, LearningStore, RunNotFoundError
+from garmin_routes.learning.importer import MAX_FILE_BYTES, load_trace
+from garmin_routes.learning.matching_plan import rank_candidates
+from garmin_routes.learning.models import AnalysisError
+from garmin_routes.learning.registry import RouteNotFoundError, RouteRegistry
+from garmin_routes.learning.store import (
+    EventNotFoundError,
+    LearningStore,
+    RunAlreadyConfirmedError,
+    RunNotFoundError,
+)
 
 _CHUNK = 1024 * 1024
 
@@ -80,19 +89,12 @@ async def create_run(
     file: Annotated[UploadFile, File()],
     settings: Annotated[Settings, Depends(get_settings)],
     store: Annotated[LearningStore, Depends(get_store)],
-    runner: Annotated[RunAnalysisRunner, Depends(get_analysis_runner)],
-    route_id: Annotated[str | None, Form()] = None,
 ) -> RunCreatedResponse:
-    """Store the uploaded activity locally and schedule its analysis."""
-    if route_id:
-        validate_safe_id(route_id, kind="route_id")
-        try:
-            find_route_gpx(settings.jobs_dir, route_id)
-        except HTTPException as exc:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Plánovaná trasa nebyla nalezena.",
-            ) from exc
+    """Store the uploaded activity and propose which planned route it might match.
+
+    This does not start the analysis yet: call POST /{run_id}/confirm with the chosen
+    route_id (or null for "no plan") once the candidates have been reviewed.
+    """
     chunks: list[bytes] = []
     size = 0
     while chunk := await file.read(_CHUNK):
@@ -105,19 +107,114 @@ async def create_run(
         chunks.append(chunk)
     if size == 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Soubor je prázdný.")
-
+    data = b"".join(chunks)
     filename = Path(file.filename or "aktivita").name[:200]
+
+    try:
+        trace = load_trace(data, filename)
+    except AnalysisError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    registry = RouteRegistry(store)
+    registry.sync_from_jobs(settings.jobs_dir)
+    candidates = rank_candidates(trace, registry.list_routes(), settings.jobs_dir)
+
     run_id = uuid.uuid4().hex[:12]
     run_dir = settings.runs_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "activity.bin").write_bytes(b"".join(chunks))
-    store.create_run(filename, route_id or None, run_id=run_id)
+    (run_dir / "activity.bin").write_bytes(data)
+    store.create_run(filename, None, run_id=run_id, state="pending_confirmation")
+    write_status(
+        run_dir,
+        JobStatus(
+            state="queued",
+            phase="pending_confirmation",
+            progress=0.0,
+            message="Čekám, než vyberete, ke které trase záznam patří…",
+        ),
+    )
+    return RunCreatedResponse(
+        run_id=run_id,
+        candidates=[
+            RouteCandidateOut(
+                route_id=c.route_id,
+                code=c.code,
+                title=c.title,
+                score=c.score,
+                suggested=c.suggested,
+            )
+            for c in candidates
+        ],
+    )
+
+
+@router.post(
+    "/{run_id}/confirm",
+    response_model=RunCreatedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="confirm_run",
+)
+def confirm_run(
+    run_id: str,
+    body: ConfirmRunRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    store: Annotated[LearningStore, Depends(get_store)],
+    runner: Annotated[RunAnalysisRunner, Depends(get_analysis_runner)],
+) -> RunCreatedResponse:
+    """Attach the chosen route (or none) to a pending run and start its analysis."""
+    run_id = _run_id(run_id)
+    route_id = body.route_id
+    if route_id:
+        validate_safe_id(route_id, kind="route_id")
+        try:
+            find_route_gpx(settings.jobs_dir, route_id)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Plánovaná trasa nebyla nalezena.",
+            ) from exc
+    try:
+        filename = store.confirm_run(run_id, route_id)
+    except RunNotFoundError as exc:
+        raise _not_found() from exc
+    except RunAlreadyConfirmedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tento záznam už byl potvrzen.",
+        ) from exc
+
+    run_dir = settings.runs_dir / run_id
     write_status(
         run_dir,
         JobStatus(state="queued", phase="queued", progress=0.0, message="Čeká na zpracování…"),
     )
-    runner.submit_analysis(run_id, run_dir, filename, route_id or None)
+    runner.submit_analysis(run_id, run_dir, filename, route_id)
     return RunCreatedResponse(run_id=run_id)
+
+
+@router.post("/{run_id}/learn", response_model=RunDetail, operation_id="learn_run")
+def learn_run(
+    run_id: str,
+    store: Annotated[LearningStore, Depends(get_store)],
+) -> RunDetail:
+    """Mark the run's confirmed events as saved; promotes its route to "learned"."""
+    run_id = _run_id(run_id)
+    try:
+        run = store.get_run(run_id)
+    except RunNotFoundError as exc:
+        raise _not_found() from exc
+    if run["state"] != "done":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Analýza záznamu ještě neskončila.",
+        )
+    route_id = run.get("route_id")
+    if route_id:
+        try:
+            RouteRegistry(store).set_status(route_id, "learned")
+        except RouteNotFoundError:
+            pass  # the route predates the registry or was removed; nothing to update
+    return RunDetail(**run)
 
 
 @router.get("", response_model=list[RunSummary], operation_id="list_runs")

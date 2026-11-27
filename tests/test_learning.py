@@ -413,7 +413,16 @@ def _make_job(data_dir: Path, route_id: str = "job1-nature-1") -> None:
             {
                 "type": "Feature",
                 "geometry": {"type": "LineString", "coordinates": [list(p) for p in PLAN.polyline]},
-                "properties": {"id": route_id},
+                "properties": {
+                    "id": route_id,
+                    "profile": "nature",
+                    "length_km": 2.4,
+                    "green_pct": 50.0,
+                    "unpaved_pct": 20.0,
+                    "max_dist_km": 0.5,
+                    "overlap_pct": 0.0,
+                    "hotspots_used": 0,
+                },
             }
         ],
     }
@@ -463,20 +472,39 @@ def _client(tmp_path: Path, *, public: bool = False) -> tuple[TestClient, Inline
     return TestClient(app), runner
 
 
-def _upload(client: TestClient, content: bytes, name: str = "run.fit", route_id: str | None = None):
-    data = {"route_id": route_id} if route_id else {}
-    return client.post("/api/runs", files={"file": (name, content)}, data=data)
+def _upload(client: TestClient, content: bytes, name: str = "run.fit"):
+    return client.post("/api/runs", files={"file": (name, content)})
+
+
+def _confirm(client: TestClient, run_id: str, route_id: str | None = None):
+    return client.post(f"/api/runs/{run_id}/confirm", json={"route_id": route_id})
 
 
 def test_upload_analyse_review_and_delete(tmp_path: Path) -> None:
     _make_job(tmp_path)
     client, runner = _client(tmp_path)
     content = fit_bytes(walk(LOOP, stops={300.0: 40}))
-    resp = _upload(client, content, route_id="job1-nature-1")
+    resp = _upload(client, content)
     assert resp.status_code == 202
     run_id = resp.json()["run_id"]
-    assert runner.calls == [(run_id, "job1-nature-1")]
     assert (tmp_path / "runs" / run_id / "activity.bin").read_bytes() == content
+
+    # Not analysed yet: waiting for the plan to be confirmed.
+    pending = client.get(f"/api/runs/{run_id}").json()
+    assert pending["state"] == "pending_confirmation"
+    assert runner.calls == []
+
+    # The matching trace follows PLAN's geometry, so the registered route (auto-migrated
+    # by sync_from_jobs) should be returned as a high-scoring, suggested candidate.
+    candidates = resp.json()["candidates"]
+    assert any(c["route_id"] == "job1-nature-1" and c["suggested"] for c in candidates)
+
+    confirmed = _confirm(client, run_id, "job1-nature-1")
+    assert confirmed.status_code == 202
+    assert runner.calls == [(run_id, "job1-nature-1")]
+
+    # Confirming twice is rejected.
+    assert _confirm(client, run_id, "job1-nature-1").status_code == 409
 
     status = client.get(f"/api/runs/{run_id}/status").json()
     assert status["state"] == "done"
@@ -486,6 +514,13 @@ def test_upload_analyse_review_and_delete(tmp_path: Path) -> None:
     assert detail["events"][0]["kind"] == "stop"
     assert detail["plan"] is not None and detail["actual"] is not None
     assert [r["id"] for r in client.get("/api/runs").json()] == [run_id]
+
+    # The analysis moved the plan on in the registry; saving the review teaches it.
+    statuses = {r["route_id"]: r["status"] for r in client.get("/api/routes").json()}
+    assert statuses["job1-nature-1"] == "ran"
+    assert client.post(f"/api/runs/{run_id}/learn").status_code == 200
+    statuses = {r["route_id"]: r["status"] for r in client.get("/api/routes").json()}
+    assert statuses["job1-nature-1"] == "learned"
 
     event_id = detail["events"][0]["id"]
     patched = client.patch(
@@ -513,6 +548,7 @@ def test_upload_analyse_review_and_delete(tmp_path: Path) -> None:
 def test_upload_without_a_route_still_finds_stops(tmp_path: Path) -> None:
     client, _ = _client(tmp_path)
     run_id = _upload(client, gpx_bytes(walk(LOOP, stops={300.0: 40})), "run.gpx").json()["run_id"]
+    assert _confirm(client, run_id, None).status_code == 202
     detail = client.get(f"/api/runs/{run_id}").json()
     assert detail["state"] == "done"
     assert [e["kind"] for e in detail["events"]] == ["stop"]
@@ -525,18 +561,20 @@ def test_upload_validation(tmp_path: Path) -> None:
     too_big = _upload(client, b"0" * (MAX_FILE_BYTES + 1))
     assert too_big.status_code == 413
     assert "20 MB" in too_big.json()["detail"]
-    missing_route = _upload(client, gpx_bytes(walk(LOOP)), route_id="ghost-nature-1")
+
+    run_id = _upload(client, gpx_bytes(walk(LOOP))).json()["run_id"]
+    missing_route = _confirm(client, run_id, "ghost-nature-1")
     assert missing_route.status_code == 404
     assert runner.calls == []
+
+    assert _confirm(client, "does-not-exist", None).status_code == 404
 
 
 def test_bad_activity_ends_in_a_czech_error(tmp_path: Path) -> None:
     client, _ = _client(tmp_path)
-    run_id = _upload(client, b"this is not an activity", "notes.txt").json()["run_id"]
-    status = client.get(f"/api/runs/{run_id}/status").json()
-    assert status["state"] == "error"
-    assert "formát" in status["error"]
-    assert client.get(f"/api/runs/{run_id}").json()["state"] == "error"
+    resp = _upload(client, b"this is not an activity", "notes.txt")
+    assert resp.status_code == 400
+    assert "formát" in resp.json()["detail"]
 
 
 def test_progress_messages_are_czech_and_status_is_written(tmp_path: Path) -> None:

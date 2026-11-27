@@ -547,6 +547,13 @@ def execute_run_analysis(
             run_dir,
             JobStatus(state="done", phase="done", progress=1.0, message="Hotovo"),
         )
+        if route_id:
+            try:
+                RouteRegistry(store).set_status(route_id, "ran")
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "Failed to mark route %s as ran after run %s", route_id, run_id, exc_info=True
+                )
     except AnalysisError as exc:
         fail(str(exc))
     except Exception:  # noqa: BLE001

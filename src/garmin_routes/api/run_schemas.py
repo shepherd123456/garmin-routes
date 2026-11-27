@@ -18,8 +18,21 @@ RelabelName = Literal[
 PermanenceName = Literal["permanent", "occasional"]
 
 
+class RouteCandidateOut(BaseModel):
+    route_id: str
+    code: str
+    title: str
+    score: float
+    suggested: bool
+
+
 class RunCreatedResponse(BaseModel):
     run_id: str
+    candidates: list[RouteCandidateOut] = []
+
+
+class ConfirmRunRequest(BaseModel):
+    route_id: str | None = None
 
 
 class RunSummary(BaseModel):

@@ -92,6 +92,10 @@ class RunNotFoundError(KeyError):
     """No run with this id."""
 
 
+class RunAlreadyConfirmedError(ValueError):
+    """This run already has a confirmed plan (or "no plan") and cannot be confirmed again."""
+
+
 class EventNotFoundError(KeyError):
     """No event with this id in the run."""
 
@@ -132,14 +136,39 @@ class LearningStore:
         with self._connect() as conn:
             return int(conn.execute("PRAGMA user_version").fetchone()[0])
 
-    def create_run(self, filename: str, route_id: str | None, run_id: str | None = None) -> str:
+    def create_run(
+        self,
+        filename: str,
+        route_id: str | None,
+        run_id: str | None = None,
+        state: str = "queued",
+    ) -> str:
         run_id = run_id or uuid.uuid4().hex[:12]
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO runs (id, created_at, filename, route_id, state) VALUES (?,?,?,?,?)",
-                (run_id, _now(), filename, route_id, "queued"),
+                (run_id, _now(), filename, route_id, state),
             )
         return run_id
+
+    def confirm_run(self, run_id: str, route_id: str | None) -> str:
+        """Attach `route_id` (or None for "no plan") to a pending run; return its filename.
+
+        Raises RunNotFoundError if the run does not exist, and RunAlreadyConfirmedError if it
+        was already confirmed (its state is no longer "pending_confirmation").
+        """
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT filename, state FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise RunNotFoundError(run_id)
+            if row["state"] != "pending_confirmation":
+                raise RunAlreadyConfirmedError(run_id)
+            conn.execute(
+                "UPDATE runs SET route_id=?, state='queued' WHERE id=?", (route_id, run_id)
+            )
+            return row["filename"]
 
     def set_state(self, run_id: str, state: str, error: str | None = None) -> None:
         with self._connect() as conn:
