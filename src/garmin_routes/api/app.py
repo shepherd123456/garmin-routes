@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
-from garmin_routes.api.routers import data, geocode, jobs, runs
+from garmin_routes.api.routers import data, geocode, jobs, routes, runs
 from garmin_routes.api.routers.geocode import GeocodeService
 from garmin_routes.api.runner import ProcessJobRunner
 from garmin_routes.api.runner_protocol import (
@@ -118,6 +118,7 @@ def create_app(
 
     app.include_router(geocode.router)
     app.include_router(jobs.router)
+    app.include_router(routes.router)
     app.include_router(data.router)
     app.include_router(runs.router)
 

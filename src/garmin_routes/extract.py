@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -45,6 +46,7 @@ from garmin_routes.config import (
 from garmin_routes.exceptions import OverpassError
 from garmin_routes.geometry import haversine
 from garmin_routes.models import Coordinate
+from garmin_routes.naming import Landmark
 from garmin_routes.osm import (
     ENRICHMENT_VERSION,
     OverpassClient,
@@ -61,7 +63,7 @@ from garmin_routes.osm import (
 logger = logging.getLogger(__name__)
 
 TILE_DEG = 0.25
-_TILE_CACHE_VERSION = 3  # v2: width tags on ways; v3: context points (signals, crossings).
+_TILE_CACHE_VERSION = 4  # v2: width tags; v3: context points; v4: named landmarks.
 _WAY_BUFFER_LIMIT = 100_000
 _GREEN_BUFFER_LIMIT = 40_000
 _ENRICHED_GRAPH_MEMORY_MAX = 2
@@ -305,6 +307,96 @@ def context_points_from_graph(graph: nx.MultiDiGraph | nx.Graph) -> list[Context
         if kind is not None and "x" in data and "y" in data:
             points.append(ContextPoint(lat=float(data["y"]), lon=float(data["x"]), kind=kind))
     return points
+
+
+_LANDMARK_TAG_KEYS: tuple[str, ...] = (
+    "wikidata",
+    "wikipedia",
+    "tourism",
+    "historic",
+    "leisure",
+    "natural",
+    "waterway",
+    "place",
+)
+
+_AREA_LANDMARK_KEYS: tuple[str, ...] = ("tourism", "historic", "place")
+
+_HISTORIC_LANDMARKS = frozenset(
+    {"castle", "monument", "memorial", "ruins", "fort", "manor", "citadel", "church"}
+)
+_ATTRACTIONS = frozenset(
+    {"viewpoint", "attraction", "artwork", "picnic_site", "zoo", "theme_park", "museum"}
+)
+_PLACE_POINTS = frozenset({"suburb", "neighbourhood", "quarter", "town", "village", "hamlet"})
+
+_LANDMARK_SCHEMA = pa.schema(
+    [
+        pa.field("lm_id", pa.int64()),
+        pa.field("kind", pa.string()),
+        pa.field("category", pa.string()),
+        pa.field("name", pa.string()),
+        pa.field("name_cs", pa.string()),
+        *(pa.field(k, pa.string()) for k in _LANDMARK_TAG_KEYS),
+        pa.field("wkb", pa.binary()),
+    ]
+)
+
+
+def _landmark_category(tags: dict[str, str], kind: str) -> str | None:
+    """Classify a tagged OSM feature into a landmark category, or None if it doesn't qualify."""
+    leisure = tags.get("leisure")
+    landuse = tags.get("landuse")
+    natural = tags.get("natural")
+    waterway = tags.get("waterway")
+    tourism = tags.get("tourism")
+    historic = tags.get("historic")
+    place = tags.get("place")
+
+    if kind == "line":
+        if waterway in ("river", "canal"):
+            return "river"
+        return None
+
+    if leisure == "park" or landuse == "forest" or natural == "wood":
+        return "forest" if (landuse == "forest" or natural == "wood") else "park"
+    if natural == "water" or tags.get("water") or leisure == "swimming_area":
+        return "water"
+    if natural == "peak":
+        return "peak"
+    if tags.get("highway") == "pedestrian" and tags.get("area") == "yes":
+        return "square"
+    if place in ("square",):
+        return "square"
+    if historic in _HISTORIC_LANDMARKS or (historic and historic not in ("", None)):
+        return "historic"
+    if tourism in _ATTRACTIONS or (tourism and tourism not in ("", None)):
+        return "attraction"
+    if place in _PLACE_POINTS:
+        return "place"
+    return None
+
+
+def _bbox_yx(geom: Any) -> tuple[float, float, float, float]:
+    minx, miny, maxx, maxy = geom.bounds
+    return miny, maxy, minx, maxx
+
+
+def _landmark_row(
+    lm_id: int, kind: str, category: str, tags: dict[str, str], geom: Any
+) -> dict[str, Any]:
+    name = tags.get("name") or tags.get("name:cs") or ""
+    row: dict[str, Any] = {
+        "lm_id": lm_id,
+        "kind": kind,
+        "category": category,
+        "name": name,
+        "name_cs": tags.get("name:cs"),
+        "wkb": shapely.to_wkb(geom),
+    }
+    for key in _LANDMARK_TAG_KEYS:
+        row[key] = tags.get(key)
+    return row
 
 
 def _tile_indices(lat: float, lon: float, tile_deg: float = TILE_DEG) -> tuple[int, int]:
@@ -580,8 +672,7 @@ class OsmTileStore:
             progress_cb(
                 "tile_build",
                 0.0,
-                f"Mapová data se doplňují o šířku cest a přechody ({label}). "
-                "Stává se to jen jednou, trvá asi 20 minut...",
+                f"Mapová data se jednorázově doplňují o názvy míst ({label}, asi 20 minut)...",
             )
         elif progress_cb is not None:
             progress_cb(
@@ -594,6 +685,8 @@ class OsmTileStore:
         way_part_counts: Counter[tuple[int, int]] = Counter()
         green_buffers: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
         green_part_counts: Counter[tuple[int, int]] = Counter()
+        landmark_rows: list[dict[str, Any]] = []
+        lm_seq = itertools.count(1)
 
         way_count = 0
         green_count = 0
@@ -677,39 +770,47 @@ class OsmTileStore:
 
             green_task = progress.add_task("2/3 Scanning green polygons (0)...", total=None)
             poly_id_seq = 0
+            area_keys = set(GREEN_TAGS.keys()) | set(_AREA_LANDMARK_KEYS)
             area_proc = (
                 osmium.FileProcessor(str(osm_path))
                 .with_areas()
                 .with_filter(osmium.filter.EntityFilter(osmium.osm.AREA))
-                .with_filter(osmium.filter.KeyFilter(*GREEN_TAGS.keys()))
+                .with_filter(osmium.filter.KeyFilter(*area_keys))
             )
             for area in area_proc:
                 tags = {t.k: t.v for t in area.tags}
-                if not _is_green_tags(tags):
+                is_green = _is_green_tags(tags)
+                lm_category = _landmark_category(tags, "area") if tags.get("name") else None
+                if not is_green and lm_category is None:
                     continue
                 for poly in _extract_area_polygons(area):
-                    poly_id_seq += 1
-                    minx, miny, maxx, maxy = poly.bounds
-                    wkb = shapely.to_wkb(poly)
-                    row = {"poly_id": poly_id_seq, "wkb": wkb}
-                    for tile in _tiles_for_bbox(miny, maxy, minx, maxx, self._tile_deg):
-                        green_buffers[tile].append(row)
-                        buffered_greens += 1
-                    green_count += 1
-                    if green_count % 10_000 == 0:
-                        progress.update(
-                            green_task,
-                            description=f"2/3 Scanning green polygons ({green_count:,})...",
-                        )
-                        if progress_cb is not None:
-                            progress_cb(
-                                "tile_build",
-                                0.55,
-                                f"Building tile cache for {label}: scanned {green_count:,} green areas (~20 min once)...",
+                    if is_green:
+                        poly_id_seq += 1
+                        minx, miny, maxx, maxy = poly.bounds
+                        wkb = shapely.to_wkb(poly)
+                        row = {"poly_id": poly_id_seq, "wkb": wkb}
+                        for tile in _tiles_for_bbox(miny, maxy, minx, maxx, self._tile_deg):
+                            green_buffers[tile].append(row)
+                            buffered_greens += 1
+                        green_count += 1
+                        if green_count % 10_000 == 0:
+                            progress.update(
+                                green_task,
+                                description=f"2/3 Scanning green polygons ({green_count:,})...",
                             )
-                    if buffered_greens >= _GREEN_BUFFER_LIMIT:
-                        self._flush_green_buffers(green_buffers, green_part_counts, tile_dir)
-                        buffered_greens = 0
+                            if progress_cb is not None:
+                                progress_cb(
+                                    "tile_build",
+                                    0.55,
+                                    f"Building tile cache for {label}: scanned {green_count:,} green areas (~20 min once)...",
+                                )
+                        if buffered_greens >= _GREEN_BUFFER_LIMIT:
+                            self._flush_green_buffers(green_buffers, green_part_counts, tile_dir)
+                            buffered_greens = 0
+                    if lm_category is not None:
+                        landmark_rows.append(
+                            _landmark_row(next(lm_seq), "area", lm_category, tags, poly)
+                        )
 
             self._flush_green_buffers(green_buffers, green_part_counts, tile_dir)
             progress.update(
@@ -717,7 +818,10 @@ class OsmTileStore:
                 description=f"2/3 Scanned green polygons ({green_count:,})",
             )
 
-        context_count = self._scan_context_points(osm_path, tile_dir, label, progress_cb)
+        context_count = self._scan_context_points(
+            osm_path, tile_dir, label, progress_cb, landmark_rows, lm_seq
+        )
+        landmark_count = self._write_landmarks(landmark_rows, tile_dir)
 
         all_tiles = sorted(set(way_part_counts) | set(green_part_counts))
         total_tiles = max(1, len(all_tiles))
@@ -783,6 +887,7 @@ class OsmTileStore:
             "way_count": way_count,
             "green_count": green_count,
             "context_count": context_count,
+            "landmark_count": landmark_count,
             "tile_count": len(all_tiles),
         }
         tmp_manifest = manifest_path.with_suffix(".json.tmp")
@@ -798,35 +903,139 @@ class OsmTileStore:
         tile_dir: Path,
         label: str,
         progress_cb: Callable[[str, float, str], None] | None,
+        landmark_rows: list[dict[str, Any]] | None = None,
+        lm_seq: itertools.count[int] | None = None,
     ) -> int:
-        """Write context_<ty>_<tx>.parquet files (signals, crossings, stops); return the count."""
+        """Write context_<ty>_<tx>.parquet files (signals, crossings, stops); return the count.
+
+        When `landmark_rows` is given, also collects point landmarks (viewpoints, suburbs, ...)
+        into it, tagged with ids from `lm_seq`.
+        """
         if progress_cb is not None:
             progress_cb(
                 "tile_build", 0.62, f"Building tile cache for {label}: scanning crossings..."
             )
+        point_keys = ("highway", "railway", "crossing")
+        if landmark_rows is not None:
+            point_keys = (*point_keys, "tourism", "historic", "natural", "place")
         node_proc = (
             osmium.FileProcessor(str(osm_path))
             .with_filter(osmium.filter.EntityFilter(osmium.osm.NODE))
-            .with_filter(osmium.filter.KeyFilter("highway", "railway", "crossing"))
+            .with_filter(osmium.filter.KeyFilter(*point_keys))
         )
         rows_by_tile: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
         count = 0
         for node in node_proc:
             if not node.location.valid():
                 continue
-            kind = _context_kind({t.k: t.v for t in node.tags})
-            if kind is None:
-                continue
+            tags = {t.k: t.v for t in node.tags}
             lon, lat = float(node.location.lon), float(node.location.lat)
-            tile = _tile_indices(lat, lon, self._tile_deg)
-            rows_by_tile[tile].append(
-                {"node_id": int(node.id), "lon": lon, "lat": lat, "kind": kind}
-            )
-            count += 1
+            kind = _context_kind(tags)
+            if kind is not None:
+                tile = _tile_indices(lat, lon, self._tile_deg)
+                rows_by_tile[tile].append(
+                    {"node_id": int(node.id), "lon": lon, "lat": lat, "kind": kind}
+                )
+                count += 1
+            if landmark_rows is not None and tags.get("name"):
+                lm_category = _landmark_category(tags, "point")
+                if lm_category is not None:
+                    assert lm_seq is not None
+                    landmark_rows.append(
+                        _landmark_row(
+                            next(lm_seq), "point", lm_category, tags, shapely.Point(lon, lat)
+                        )
+                    )
         for (ty, tx), rows in rows_by_tile.items():
             table = pa.Table.from_pylist(rows, schema=_CONTEXT_SCHEMA)
             pq.write_table(table, tile_dir / f"context_{ty}_{tx}.parquet", compression="zstd")
+
+        if landmark_rows is not None:
+            self._scan_river_ways(osm_path, landmark_rows, lm_seq)
         return count
+
+    @staticmethod
+    def _scan_river_ways(
+        osm_path: Path,
+        landmark_rows: list[dict[str, Any]],
+        lm_seq: itertools.count[int] | None,
+    ) -> None:
+        """Scan named river/canal ways as line landmarks."""
+        river_proc = (
+            osmium.FileProcessor(str(osm_path))
+            .with_locations()
+            .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
+            .with_filter(osmium.filter.KeyFilter("waterway"))
+        )
+        for w in river_proc:
+            tags = {t.k: t.v for t in w.tags}
+            if not tags.get("name"):
+                continue
+            category = _landmark_category(tags, "line")
+            if category is None:
+                continue
+            coords = [
+                (float(n.location.lon), float(n.location.lat))
+                for n in w.nodes
+                if n.location.valid()
+            ]
+            if len(coords) < 2:
+                continue
+            assert lm_seq is not None
+            landmark_rows.append(
+                _landmark_row(next(lm_seq), "line", category, tags, shapely.LineString(coords))
+            )
+
+    def _write_landmarks(
+        self, landmark_rows: list[dict[str, Any]], tile_dir: Path
+    ) -> int:
+        """Write landmarks_<ty>_<tx>.parquet files; return the distinct landmark count."""
+        if not landmark_rows:
+            return 0
+        by_tile: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+        seen_ids: set[int] = set()
+        for row in landmark_rows:
+            seen_ids.add(row["lm_id"])
+            geom = shapely.from_wkb(row["wkb"])
+            miny, maxy, minx, maxx = _bbox_yx(geom)
+            for tile in _tiles_for_bbox(miny, maxy, minx, maxx, self._tile_deg):
+                by_tile[tile].append(row)
+        for (ty, tx), rows in by_tile.items():
+            table = pa.Table.from_pylist(rows, schema=_LANDMARK_SCHEMA)
+            pq.write_table(
+                table, tile_dir / f"landmarks_{ty}_{tx}.parquet", compression="zstd"
+            )
+        return len(seen_ids)
+
+    def load_landmarks(
+        self, tile_dir: Path, center: Coordinate, radius_m: int
+    ) -> list[Landmark]:
+        """Load named landmarks within radius_m of center from the tile cache."""
+        by_id: dict[int, Landmark] = {}
+        for ty, tx in self.tile_ids_for_area(center, radius_m):
+            landmark_file = tile_dir / f"landmarks_{ty}_{tx}.parquet"
+            if not landmark_file.exists():
+                continue
+            for row in pq.read_table(landmark_file).to_pylist():
+                lm_id = row["lm_id"]
+                if lm_id in by_id:
+                    continue
+                geom = shapely.from_wkb(row["wkb"])
+                if haversine(center, Coordinate(lat=geom.centroid.y, lon=geom.centroid.x)) > (
+                    radius_m * 1.2
+                ):
+                    continue
+                tags = {k: row[k] for k in _LANDMARK_TAG_KEYS if row.get(k) is not None}
+                by_id[lm_id] = Landmark(
+                    lm_id=lm_id,
+                    kind=row["kind"],
+                    category=row["category"],
+                    name=row["name"] or "",
+                    name_cs=row.get("name_cs"),
+                    tags=tags,
+                    geom=geom,
+                )
+        return [lm for lm in by_id.values() if lm.name]
 
     def load_context_points(
         self, tile_dir: Path, center: Coordinate, radius_m: int

@@ -82,6 +82,9 @@ def build_route_filename_map(job_dir: Path) -> dict[str, str]:
         if not isinstance(feature, RouteFeature):
             continue
         props = feature.properties
+        if props.gpx_filename:
+            mapping[props.id] = props.gpx_filename
+            continue
         km_rounded = int(round(round(props.length_km, 2)))
         key = (props.profile, km_rounded)
         counts[key] = counts.get(key, 0) + 1

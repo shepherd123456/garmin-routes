@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 import zipfile
@@ -124,12 +125,18 @@ def test_execute_job_with_fake_core_writes_artifacts(tmp_path: Path) -> None:
     gpx_file = job_dir / "gpx" / "job123-nature-1.gpx"
     assert gpx_file.is_file()
     gpx_text = gpx_file.read_text(encoding="utf-8")
-    assert "<name>Olomouc - Příroda 10 km #1</name>" in gpx_text
+
+    props = geojson.features[1].properties
+    assert props.code is not None and len(props.code) == 4
+    assert props.title is not None and props.title.startswith("Olomouc · 10,")
+    assert props.title.endswith(f" · {props.code}")
+    assert f"<name>{props.title}</name>" in gpx_text
+    assert re.fullmatch(r"olomouc_10\.\dkm_[A-Z0-9]{4}\.gpx", props.gpx_filename or "")
 
     zip_path = job_dir / "routes.zip"
     assert zip_path.is_file()
     with zipfile.ZipFile(zip_path) as zf:
-        assert zf.namelist() == ["olomouc_priroda_10km_1.gpx"]
+        assert zf.namelist() == [props.gpx_filename]
 
 
 def test_execute_job_writes_czech_gpx_titles_for_all_profiles(tmp_path: Path) -> None:
@@ -187,22 +194,21 @@ def test_execute_job_writes_czech_gpx_titles_for_all_profiles(tmp_path: Path) ->
         planner_factory=lambda g: _MultiProfilePlanner(g),
     )
 
-    assert "<name>Olomouc - Příroda 12 km #1</name>" in (
-        job_dir / "gpx" / "jobcz-nature-1.gpx"
-    ).read_text(encoding="utf-8")
-    assert "<name>Olomouc - Mix 12 km #1</name>" in (
-        job_dir / "gpx" / "jobcz-mixed-2.gpx"
-    ).read_text(encoding="utf-8")
-    assert "<name>Olomouc - Nejdál 12 km #1</name>" in (
-        job_dir / "gpx" / "jobcz-far-3.gpx"
-    ).read_text(encoding="utf-8")
+    geojson = read_routes_geojson(job_dir)
+    route_props = [f.properties for f in geojson.features[1:]]
+    assert len(route_props) == 3
+    codes = set()
+    for p in route_props:
+        assert p.code is not None and len(p.code) == 4
+        assert p.title is not None and p.title.startswith("Olomouc · 12,")
+        assert p.title.endswith(f" · {p.code}")
+        codes.add(p.code)
+        gpx_path = job_dir / "gpx" / f"{p.id}.gpx"
+        assert f"<name>{p.title}</name>" in gpx_path.read_text(encoding="utf-8")
+    assert len(codes) == 3  # all codes unique within the job
 
     with zipfile.ZipFile(job_dir / "routes.zip") as zf:
-        assert sorted(zf.namelist()) == [
-            "olomouc_mix_12km_1.gpx",
-            "olomouc_nejdal_12km_1.gpx",
-            "olomouc_priroda_12km_1.gpx",
-        ]
+        assert sorted(zf.namelist()) == sorted(p.gpx_filename for p in route_props)
 
 
 def test_execute_data_build_with_fake_core(tmp_path: Path) -> None:

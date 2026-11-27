@@ -98,6 +98,10 @@ class RouteFeatureProperties(BaseModel):
     width_estimated_pct: float | None = None
     turns_per_km: float | None = None
     sharp_turns_per_km: float | None = None
+    code: str | None = None
+    title: str | None = None
+    landmarks: list[str] = []
+    gpx_filename: str | None = None
 
 
 class StartFeatureProperties(BaseModel):

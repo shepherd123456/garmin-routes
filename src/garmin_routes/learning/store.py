@@ -62,6 +62,29 @@ _MIGRATIONS: list[str] = [
     CREATE INDEX edge_stats_run ON edge_stats(run_id);
     CREATE INDEX edge_stats_edge ON edge_stats(u, v);
     """,
+    """
+    CREATE TABLE routes (
+        route_id TEXT PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        user_title TEXT,
+        landmarks_json TEXT NOT NULL DEFAULT '[]',
+        job_id TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        length_km REAL NOT NULL,
+        start_label TEXT,
+        start_lat REAL,
+        start_lon REAL,
+        created_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'proposed'
+            CHECK (status IN ('proposed','chosen','ran','learned')),
+        chosen_at TEXT,
+        gpx_filename TEXT,
+        geojson_path TEXT
+    );
+    CREATE INDEX routes_status ON routes(status);
+    CREATE INDEX routes_job ON routes(job_id);
+    """,
 ]
 
 

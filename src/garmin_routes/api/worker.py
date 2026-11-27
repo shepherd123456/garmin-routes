@@ -21,7 +21,6 @@ from garmin_routes.api.schemas import (
     StartFeatureProperties,
 )
 from garmin_routes.api.storage import (
-    format_route_title,
     load_or_build_routes_zip,
     write_routes_geojson,
     write_status,
@@ -33,9 +32,19 @@ from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileSto
 from garmin_routes.gpx import GpxExporter
 from garmin_routes.learning.analysis import run_analysis
 from garmin_routes.learning.models import AnalysisError
+from garmin_routes.learning.registry import RouteRegistry
 from garmin_routes.learning.store import LearningStore
 from garmin_routes.loops import LoopPlanner, LoopResult, width_limit_hint
 from garmin_routes.models import Coordinate
+from garmin_routes.naming import (
+    RouteNaming,
+    build_naming,
+    longest_street,
+    nearest_place,
+    pick_landmarks,
+    shorten_title,
+    street_lengths,
+)
 from garmin_routes.osm import get_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -57,10 +66,44 @@ def _country_slug_for(country_code: str | None) -> str | None:
     return entry[0].strip("/").replace("/", "_")
 
 
+def _name_routes(
+    job_id: str,
+    request: JobCreateRequest,
+    results: list[LoopResult],
+    graph: Any,
+    landmarks: list[Any],
+    registry: RouteRegistry | None,
+) -> dict[str, RouteNaming]:
+    """Compute a RouteNaming (code/title/landmarks/filename) for each result."""
+    places = [lm for lm in landmarks if lm.category == "place"]
+    used: set[str] = set()
+
+    def taken(code: str) -> bool:
+        return code in used or (registry is not None and registry.code_taken(code))
+
+    namings: dict[str, RouteNaming] = {}
+    for idx, res in enumerate(results, start=1):
+        route_id = f"{job_id}-{res.profile.value}-{idx}"
+        lonlat = [(pt.lon, pt.lat) for pt in res.route.track]
+        names = pick_landmarks(lonlat, landmarks, res.length_km)
+        fallback = ""
+        if not names:
+            fallback = (
+                longest_street(street_lengths(graph, res.node_ids))
+                or nearest_place(lonlat, places)
+                or request.start.label
+            )
+        naming = build_naming(job_id, idx, res.length_km, names, fallback, taken)
+        used.add(naming.code)
+        namings[route_id] = naming
+    return namings
+
+
 def _build_routes_geojson(
     job_id: str,
     request: JobCreateRequest,
     results: list[LoopResult],
+    namings: dict[str, RouteNaming] | None = None,
 ) -> RoutesGeoJson:
     start_feature = StartFeature(
         geometry=PointGeometry(coordinates=[request.start.lon, request.start.lat]),
@@ -69,6 +112,7 @@ def _build_routes_geojson(
     features: list[RouteFeature | StartFeature] = [start_feature]
     for idx, res in enumerate(results, start=1):
         route_id = f"{job_id}-{res.profile.value}-{idx}"
+        naming = namings.get(route_id) if namings else None
         features.append(
             RouteFeature(
                 geometry=LineStringGeometry(
@@ -99,6 +143,10 @@ def _build_routes_geojson(
                         if res.sharp_turns_per_km is not None
                         else None
                     ),
+                    code=naming.code if naming else None,
+                    title=naming.title if naming else None,
+                    landmarks=naming.landmarks if naming else [],
+                    gpx_filename=naming.gpx_filename if naming else None,
                 ),
             )
         )
@@ -202,6 +250,21 @@ def execute_job(
                 progress_cb=on_core_progress,
             )
 
+        registry: RouteRegistry | None = None
+        try:
+            registry = RouteRegistry(LearningStore(data_dir / "learning.sqlite"))
+        except Exception:  # noqa: BLE001
+            logger.warning("Failed to open route registry for job %s", job_id, exc_info=True)
+
+        landmarks: list[Any] = []
+        try:
+            tile_store = OsmTileStore(data_dir=resolved_map_data_dir)
+            landmark_tile_dir = tile_store.find_tile_dir_for_area(start_coord, radius_m)
+            if landmark_tile_dir is not None:
+                landmarks = tile_store.load_landmarks(landmark_tile_dir, start_coord, radius_m)
+        except Exception:  # noqa: BLE001
+            logger.warning("Failed to load landmarks for job %s", job_id, exc_info=True)
+
         targets_km = _compute_target_lengths(request.min_km, request.max_km, request.steps)
         profiles = [LoopProfile(p) for p in request.profiles]
         planner = planner_factory(graph) if planner_factory else LoopPlanner(graph)
@@ -245,6 +308,8 @@ def execute_job(
         if paths:
             (job_dir / "paths.json").write_text(json.dumps(paths), encoding="utf-8")
 
+        namings = _name_routes(job_id, request, results, graph, landmarks, registry)
+
         title_counts: dict[tuple[str, int], int] = {}
         for idx, res in enumerate(results, start=1):
             route_id = f"{job_id}-{res.profile.value}-{idx}"
@@ -269,20 +334,41 @@ def execute_job(
                     f" | Turns/km: {res.turns_per_km:.1f}"
                     f" | Sharp turns/km: {res.sharp_turns_per_km or 0.0:.1f}"
                 )
+            route_naming = namings[route_id]
             exporter.write(
                 gpx_dir / f"{route_id}.gpx",
-                name=format_route_title(
-                    start_label=request.start.label,
-                    profile=res.profile.value,
-                    length_km=res.length_km,
-                    index=title_counts[key],
-                ),
+                name=shorten_title(route_naming.title, route_naming.code),
                 route=res.route,
                 description=desc,
             )
 
-        geojson = _build_routes_geojson(job_id, request, results)
+        geojson = _build_routes_geojson(job_id, request, results, namings)
         write_routes_geojson(job_dir, geojson)
+
+        if registry is not None:
+            for idx, res in enumerate(results, start=1):
+                route_id = f"{job_id}-{res.profile.value}-{idx}"
+                naming = namings[route_id]
+                try:
+                    registry.add_route(
+                        route_id=route_id,
+                        code=naming.code,
+                        title=naming.title,
+                        landmarks=naming.landmarks,
+                        job_id=job_id,
+                        profile=res.profile.value,
+                        length_km=round(res.length_km, 2),
+                        start_label=request.start.label,
+                        start_lat=request.start.lat,
+                        start_lon=request.start.lon,
+                        gpx_filename=naming.gpx_filename,
+                        geojson_path=str(job_dir / "routes.geojson"),
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.warning(
+                        "Failed to register route %s for job %s", route_id, job_id, exc_info=True
+                    )
+
         total_elapsed = time.perf_counter() - job_t0
         logger.info("Job %s completed %d loop(s) in %.2fs", job_id, len(results), total_elapsed)
         try:
