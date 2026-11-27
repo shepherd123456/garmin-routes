@@ -31,6 +31,7 @@ from garmin_routes.api.runner_protocol import RunAnalysisRunner
 from garmin_routes.api.schemas import JobStatus
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import find_route_gpx, read_status, validate_safe_id, write_status
+from garmin_routes.learning.analysis import line_geojson
 from garmin_routes.learning.importer import MAX_FILE_BYTES, load_trace
 from garmin_routes.learning.matching_plan import rank_candidates
 from garmin_routes.learning.models import AnalysisError
@@ -145,6 +146,7 @@ async def create_run(
             )
             for c in candidates
         ],
+        actual=line_geojson(list(zip(trace.lon.tolist(), trace.lat.tolist(), strict=True))),
     )
 
 

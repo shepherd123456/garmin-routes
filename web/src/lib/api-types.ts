@@ -822,6 +822,10 @@ export interface components {
              * @default []
              */
             candidates: components["schemas"]["RouteCandidateOut"][];
+            /** Actual */
+            actual?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** RunDetail */
         RunDetail: {

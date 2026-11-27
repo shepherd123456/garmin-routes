@@ -1,5 +1,13 @@
 export { MapView } from "./MapView"
 export { MapLibreProvider } from "./MapLibreProvider"
+export { OverlayMap, type OverlayMapProps } from "./OverlayMap"
+export {
+  lineCoordinates,
+  overlayBounds,
+  type LonLat,
+  type OverlayLine,
+  type OverlayMarker,
+} from "./overlay"
 export { BASEMAP_CONFIGS, BASEMAP_OPTIONS, getBasemapConfig } from "./basemaps"
 export { computeGeoJsonBounds, extractStartFromRoutes, filterVisibleRouteFeatures } from "./bounds"
 export {

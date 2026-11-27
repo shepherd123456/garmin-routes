@@ -29,6 +29,9 @@ class RouteCandidateOut(BaseModel):
 class RunCreatedResponse(BaseModel):
     run_id: str
     candidates: list[RouteCandidateOut] = []
+    # The recorded track as a GeoJSON LineString feature, so the wizard can draw it next to the
+    # proposed plan before the analysis starts. Only the upload answer carries it.
+    actual: dict[str, Any] | None = None
 
 
 class ConfirmRunRequest(BaseModel):

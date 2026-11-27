@@ -1,0 +1,276 @@
+import "@testing-library/jest-dom/vitest"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter, Route, Routes } from "react-router"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as api from "@/lib/api"
+import { hasAcceptedExtension } from "./files"
+import { UploadPage } from "./index"
+
+vi.mock("@/components/map", async () => {
+  const actual = await vi.importActual<typeof import("@/components/map")>("@/components/map")
+  return {
+    ...actual,
+    OverlayMap: ({ markers = [] }: { markers?: unknown[] }) => (
+      <div data-testid="mock-overlay-map">{markers.length} značek</div>
+    ),
+  }
+})
+
+const ROUTE: api.RouteSummary = {
+  route_id: "job1-nature-1",
+  code: "OL-NAT-10A",
+  title: "Kolem Bystrice 10 km",
+  user_title: null,
+  display_title: "Kolem Bystrice 10 km",
+  landmarks: [],
+  job_id: "job1",
+  profile: "nature",
+  length_km: 10.2,
+  start_label: "Olomouc",
+  start_lat: 49.5938,
+  start_lon: 17.2509,
+  created_at: "2026-11-20T08:00:00+00:00",
+  status: "chosen",
+  chosen_at: "2026-11-21T08:00:00+00:00",
+  gpx_filename: "kolem.gpx",
+  gpx_url: "/api/routes/job1-nature-1.gpx",
+  gpx_available: true,
+}
+
+const CREATED: api.RunCreatedResponse = {
+  run_id: "run1",
+  candidates: [
+    { route_id: "job1-nature-1", code: "OL-NAT-10A", title: "Kolem Bystrice 10 km", score: 0.91, suggested: true },
+    { route_id: "job1-mixed-2", code: "OL-MIX-12B", title: "Podél řeky 12 km", score: 0.4, suggested: false },
+  ],
+  actual: {
+    type: "Feature",
+    properties: {},
+    geometry: { type: "LineString", coordinates: [[17.25, 49.59], [17.26, 49.6]] },
+  },
+}
+
+function event(overrides: Partial<api.RunEvent>): api.RunEvent {
+  return {
+    id: 1,
+    kind: "stop",
+    lat: 49.59,
+    lon: 17.25,
+    t_s: 600,
+    magnitude: 42,
+    extra: {},
+    confirmed: false,
+    label: null,
+    permanence: null,
+    ...overrides,
+  }
+}
+
+function runDetail(events: api.RunEvent[]): api.RunDetail {
+  return {
+    id: "run1",
+    created_at: "2026-11-22T08:00:00+00:00",
+    filename: "export.zip",
+    route_id: "job1-nature-1",
+    state: "done",
+    events_count: events.length,
+    metrics: { distance_km: 10.4, duration_s: 3300 },
+    events,
+    plan: null,
+    actual: null,
+    matched: null,
+  }
+}
+
+const DONE: api.JobStatus = { state: "done", phase: "done", progress: 1, message: "Hotovo" }
+
+function renderUpload(entry = "/upload") {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path="/upload" element={<UploadPage />} />
+          <Route path="/learned" element={<div>Learned Page</div>} />
+          <Route path="/routes" element={<div>Routes Page</div>} />
+          <Route path="/runs/:runId" element={<div>Run Page</div>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+function pick(file: File) {
+  const user = userEvent.setup({ applyAccept: false })
+  return user.upload(screen.getByLabelText("Soubor se záznamem běhu"), file)
+}
+
+const FIT = () => new File(["x"], "export.zip", { type: "application/zip" })
+
+describe("UploadPage", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.spyOn(api, "fetchRoutes").mockResolvedValue([ROUTE])
+    vi.spyOn(api, "fetchJobRoutes").mockResolvedValue({ type: "FeatureCollection", features: [] })
+    vi.spyOn(api, "fetchRunStatus").mockResolvedValue(DONE)
+    vi.spyOn(api, "learnRun").mockResolvedValue(runDetail([]))
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it("accepts only the five Garmin file types", () => {
+    for (const name of ["a.zip", "a.FIT", "a.fit.gz", "a.gpx", "a.tcx"]) {
+      expect(hasAcceptedExtension(name)).toBe(true)
+    }
+    expect(hasAcceptedExtension("notes.txt")).toBe(false)
+    expect(hasAcceptedExtension("photo.png")).toBe(false)
+  })
+
+  it("explains where to get the file and rejects another file type", async () => {
+    const uploadSpy = vi.spyOn(api, "uploadRun")
+    renderUpload()
+
+    expect(
+      screen.getByText("Co jsi dostal z Garminu? Přetáhni sem soubor, ZIP rozbalovat nemusíš."),
+    ).toBeInTheDocument()
+    expect(screen.getByText("Jak ho získám?")).toBeInTheDocument()
+
+    await pick(new File(["x"], "notes.txt", { type: "text/plain" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tenhle typ souboru neumím")
+    expect(uploadSpy).not.toHaveBeenCalled()
+  })
+
+  it("shows what it recognised and sends the confirmed route", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
+    const confirmSpy = vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([]))
+    renderUpload()
+
+    await pick(FIT())
+
+    expect(
+      await screen.findByText(
+        "Poznal jsem tuto trasu: Kolem Bystrice 10 km · 10,2 km · OL-NAT-10A (shoda 91 %)",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Ne, vybrat jinou" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Běžel jsem bez plánu" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Ano, to je ona" }))
+
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledWith("run1", "job1-nature-1")
+    })
+  })
+
+  it("lets the runner pick another route or run without a plan", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
+    const confirmSpy = vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([]))
+    renderUpload()
+    await pick(FIT())
+
+    await user.click(await screen.findByRole("button", { name: "Ne, vybrat jinou" }))
+    expect(screen.getByText("Podél řeky 12 km · OL-MIX-12B (shoda 40 %)")).toBeInTheDocument()
+    const choose = screen.getAllByRole("button", { name: "Vybrat" })
+    await user.click(choose[1])
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledWith("run1", "job1-mixed-2")
+    })
+  })
+
+  it("confirms without a plan", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
+    const confirmSpy = vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([]))
+    renderUpload()
+    await pick(FIT())
+
+    await user.click(await screen.findByRole("button", { name: "Běžel jsem bez plánu" }))
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledWith("run1", null)
+    })
+  })
+
+  it("skips the proposal when the route comes from the link", async () => {
+    vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
+    const confirmSpy = vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([]))
+    renderUpload("/upload?route=job1-mixed-2")
+
+    await pick(FIT())
+
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledWith("run1", "job1-mixed-2")
+    })
+    expect(screen.queryByText(/Poznal jsem tuto trasu/)).not.toBeInTheDocument()
+    expect(await screen.findByText("Hotovo, díky!")).toBeInTheDocument()
+  })
+
+  it("asks one question at a time, saves answers and lets the runner skip", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
+    vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    vi.spyOn(api, "fetchRun").mockResolvedValue(
+      runDetail([event({ id: 1 }), event({ id: 2, kind: "detour", magnitude: 120 })]),
+    )
+    const updateSpy = vi.spyOn(api, "updateRunEvent").mockResolvedValue(runDetail([]))
+    const learnSpy = vi.spyOn(api, "learnRun").mockResolvedValue(runDetail([]))
+    renderUpload("/upload?route=job1-nature-1")
+    await pick(FIT())
+
+    expect(await screen.findByText("Otázka 1 z 2")).toBeInTheDocument()
+    expect(screen.getByTestId("event-question")).toHaveTextContent("Tady jsi stál 42 s. Co to bylo?")
+
+    await user.click(screen.getByRole("switch", { name: /jen občas/i }))
+    await user.click(screen.getByRole("button", { name: "Železniční přejezd" }))
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith("run1", 1, {
+        label: "level_crossing",
+        confirmed: true,
+        permanence: "occasional",
+      })
+    })
+
+    expect(await screen.findByText("Otázka 2 z 2")).toBeInTheDocument()
+    expect(screen.getByTestId("event-question")).toHaveTextContent("Tady ses odchýlil od trasy")
+    await user.click(screen.getByRole("button", { name: "Přeskočit" }))
+
+    expect(await screen.findByText("Hotovo, díky!")).toBeInTheDocument()
+    expect(screen.getByText(/Zapamatoval jsem si 1 odpověď\./)).toBeInTheDocument()
+    expect(screen.getByText(/Přeskočeno: 1\./)).toBeInTheDocument()
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(learnSpy).toHaveBeenCalledWith("run1")
+    })
+    expect(screen.getByRole("link", { name: "Co se naučilo" })).toHaveAttribute("href", "/learned")
+    expect(screen.getByRole("link", { name: "Moje trasy" })).toHaveAttribute("href", "/routes")
+  })
+
+  it("shows the failure of an analysis and offers another file", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
+    vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    vi.spyOn(api, "fetchRunStatus").mockResolvedValue({
+      state: "error",
+      phase: "error",
+      progress: 0,
+      message: "Rozbor selhal",
+      error: "Záznam je poškozený.",
+    })
+    renderUpload("/upload?route=job1-nature-1")
+    await pick(FIT())
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Záznam je poškozený.")
+    await user.click(screen.getByRole("button", { name: "Zkusit jiný soubor" }))
+    expect(screen.getByLabelText("Soubor se záznamem běhu")).toBeInTheDocument()
+  })
+})

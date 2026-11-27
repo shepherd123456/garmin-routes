@@ -1,0 +1,102 @@
+import { Pause, Split, Turtle, Undo2 } from "lucide-react"
+import { useMemo, type ReactNode } from "react"
+import {
+  OverlayMap,
+  lineCoordinates,
+  type OverlayLine,
+  type OverlayMarker,
+} from "@/components/map"
+import type { RunEvent } from "@/lib/api"
+import { eventKindColor, eventKindLabel } from "@/lib/runs"
+
+export const PLAN_COLOR = "#2563eb"
+export const ACTUAL_COLOR = "#0f172a"
+
+const EVENT_ICONS: Record<string, ReactNode> = {
+  stop: <Pause className="size-3" aria-hidden="true" />,
+  skipped_segment: <Split className="size-3" aria-hidden="true" />,
+  detour: <Split className="size-3" aria-hidden="true" />,
+  reversed: <Undo2 className="size-3" aria-hidden="true" />,
+  slow_segment: <Turtle className="size-3" aria-hidden="true" />,
+}
+
+interface RunMapProps {
+  /** GeoJSON LineString (or Feature) of the planned route; null without a plan. */
+  plan?: unknown
+  /** GeoJSON LineString (or Feature) of the recorded track. */
+  actual?: unknown
+  events?: readonly RunEvent[]
+  activeEventId?: number | null
+  onEventClick?: (eventId: number) => void
+  className?: string
+}
+
+/** The plan (blue, dashed), the run (dark) and a marker for every event of the run. */
+export function RunMap({
+  plan,
+  actual,
+  events = [],
+  activeEventId = null,
+  onEventClick,
+  className,
+}: RunMapProps) {
+  const lines = useMemo<OverlayLine[]>(() => {
+    const result: OverlayLine[] = []
+    const planCoords = lineCoordinates(plan)
+    if (planCoords.length >= 2) {
+      result.push({ id: "plan", coordinates: planCoords, color: PLAN_COLOR, width: 5, dashed: true })
+    }
+    const actualCoords = lineCoordinates(actual)
+    if (actualCoords.length >= 2) {
+      result.push({ id: "actual", coordinates: actualCoords, color: ACTUAL_COLOR, width: 3 })
+    }
+    return result
+  }, [plan, actual])
+
+  const markers = useMemo<OverlayMarker[]>(
+    () =>
+      events.map((event) => ({
+        id: String(event.id),
+        lat: event.lat,
+        lon: event.lon,
+        color: eventKindColor(event.kind),
+        icon: EVENT_ICONS[event.kind],
+        title:
+          event.kind === "stop"
+            ? `${eventKindLabel(event.kind)} ${Math.round(event.magnitude)} s`
+            : eventKindLabel(event.kind),
+        active: event.id === activeEventId,
+      })),
+    [events, activeEventId],
+  )
+
+  return (
+    <div className="space-y-2">
+      <OverlayMap
+        lines={lines}
+        markers={markers}
+        onMarkerClick={onEventClick ? (id) => onEventClick(Number(id)) : undefined}
+        className={className}
+        emptyLabel="Mapa nemá co zobrazit."
+      />
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className="inline-block h-0.5 w-5 border-t-2 border-dashed"
+            style={{ borderColor: PLAN_COLOR }}
+            aria-hidden="true"
+          />
+          Plán
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className="inline-block h-0.5 w-5"
+            style={{ backgroundColor: ACTUAL_COLOR }}
+            aria-hidden="true"
+          />
+          Skutečnost
+        </span>
+      </p>
+    </div>
+  )
+}

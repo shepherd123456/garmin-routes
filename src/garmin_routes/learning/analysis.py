@@ -111,7 +111,7 @@ def load_plan_ref(jobs_dir: Path, route_id: str) -> PlanRef:
     return PlanRef(route_id, coords, node_ids, country)
 
 
-def _line_geojson(coords: list[tuple[float, float]]) -> dict[str, Any]:
+def line_geojson(coords: list[tuple[float, float]]) -> dict[str, Any]:
     if len(coords) > MAX_GEOJSON_POINTS:
         idx = np.linspace(0, len(coords) - 1, MAX_GEOJSON_POINTS).astype(int)
         coords = [coords[i] for i in idx]
@@ -166,11 +166,11 @@ def analyse_trace(
         metrics=metrics,
         events=events,
         edge_stats=edge_stats,
-        plan_geojson=_line_geojson(_edges_line(graph, plan_edges)) if plan_edges else None,
-        actual_geojson=_line_geojson(
+        plan_geojson=line_geojson(_edges_line(graph, plan_edges)) if plan_edges else None,
+        actual_geojson=line_geojson(
             list(zip(trace.lon.tolist(), trace.lat.tolist(), strict=True))
         ),
-        matched_geojson=_line_geojson(_edges_line(graph, match.edge_path)),
+        matched_geojson=line_geojson(_edges_line(graph, match.edge_path)),
         plan_edges=plan_edges,
     )
 

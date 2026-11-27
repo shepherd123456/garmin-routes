@@ -13,11 +13,13 @@ describe("useUiStore", () => {
     expect(initial.visibleProfiles).toEqual(["nature", "mixed", "far"])
     expect(initial.basemap).toBe("osm")
     expect(initial.theme).toBe("system")
+    expect(initial.useLearning).toBe(true)
 
     initial.setSelectedRouteId("job1-nature-1")
     initial.toggleProfile("mixed")
     initial.setBasemap("opentopomap")
     initial.setTheme("dark")
+    initial.setUseLearning(false)
 
     const updated = useUiStore.getState()
     expect(updated.selectedRouteId).toBe("job1-nature-1")
@@ -31,6 +33,7 @@ describe("useUiStore", () => {
     expect(persisted.state).toEqual({
       theme: "dark",
       basemap: "opentopomap",
+      useLearning: false,
     })
   })
 

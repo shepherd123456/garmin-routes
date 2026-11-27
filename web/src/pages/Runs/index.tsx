@@ -1,0 +1,202 @@
+import { ArrowLeft } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { Link, useParams } from "react-router"
+import { toast } from "sonner"
+import { RunMap } from "@/components/RunMap"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { ApiError, type RunDetail } from "@/lib/api"
+import {
+  queryKeys,
+  useLearnRunMutation,
+  useRoutesQuery,
+  useRunQuery,
+  useRunStatusQuery,
+  useUpdateRunEventMutation,
+} from "@/lib/queries"
+import { answerOf, answerToUpdate } from "@/lib/runs"
+import { useQueryClient } from "@tanstack/react-query"
+import { RUN_COPY } from "./copy"
+import { RunEventList, type EventChoice } from "./components/RunEventList"
+import { RunSummaryCards } from "./components/RunSummaryCards"
+
+function savedChoices(run: RunDetail): Record<number, EventChoice> {
+  const result: Record<number, EventChoice> = {}
+  for (const event of run.events) {
+    result[event.id] = {
+      answer: answerOf(event),
+      occasionally: event.permanence === "occasional",
+    }
+  }
+  return result
+}
+
+export function RunPage() {
+  const { runId } = useParams<{ runId: string }>()
+  const queryClient = useQueryClient()
+  const runQuery = useRunQuery(runId)
+  const run = runQuery.data
+  const routesQuery = useRoutesQuery()
+  const updateEvent = useUpdateRunEventMutation()
+  const learn = useLearnRunMutation()
+
+  const analysing = run !== undefined && run.state !== "done" && run.state !== "error"
+  const statusQuery = useRunStatusQuery(runId, analysing)
+  const statusState = statusQuery.data?.state
+  useEffect(() => {
+    if (analysing && statusState === "done" && runId) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.run(runId) })
+    }
+  }, [analysing, statusState, runId, queryClient])
+
+  const [edits, setEdits] = useState<Record<number, EventChoice>>({})
+  const [activeEventId, setActiveEventId] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const saved = useMemo(() => (run ? savedChoices(run) : {}), [run])
+  const choices = useMemo(() => ({ ...saved, ...edits }), [saved, edits])
+
+  const route = routesQuery.data?.find((item) => item.route_id === run?.route_id)
+
+  const dirtyIds = useMemo(
+    () =>
+      Object.keys(edits)
+        .map(Number)
+        .filter((id) => {
+          const before = saved[id]
+          const after = edits[id]
+          return (
+            !before || before.answer !== after.answer || before.occasionally !== after.occasionally
+          )
+        }),
+    [edits, saved],
+  )
+
+  const handleSave = async () => {
+    if (!run) return
+    if (dirtyIds.length === 0 && run.events.length === 0) {
+      toast.info(RUN_COPY.nothingToSave)
+      return
+    }
+    setSaving(true)
+    try {
+      for (const eventId of dirtyIds) {
+        const choice = edits[eventId]
+        if (!choice.answer) continue
+        await updateEvent.mutateAsync({
+          runId: run.id,
+          eventId,
+          body: answerToUpdate(choice.answer, choice.occasionally),
+        })
+      }
+      await learn.mutateAsync(run.id)
+      setEdits({})
+      toast.success(RUN_COPY.saved)
+    } catch {
+      toast.error(RUN_COPY.saveFailed)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const backLink = (
+    <Link to="/routes" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+      <ArrowLeft className="size-4" aria-hidden="true" />
+      <span>{RUN_COPY.back}</span>
+    </Link>
+  )
+
+  if (runQuery.isLoading) {
+    return <div className="h-64 animate-pulse rounded-xl border bg-muted/40" />
+  }
+
+  if (runQuery.error || !run) {
+    const missing = runQuery.error instanceof ApiError && runQuery.error.status === 404
+    return (
+      <div className="space-y-4">
+        {backLink}
+        <Card>
+          <CardContent className="space-y-3 pt-6 text-sm">
+            <p role="alert">{missing ? RUN_COPY.notFound : RUN_COPY.loadFailed}</p>
+            {!missing ? (
+              <Button type="button" variant="outline" onClick={() => void runQuery.refetch()}>
+                Zkusit znovu
+              </Button>
+            ) : null}
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  const title = route?.display_title ?? RUN_COPY.untitled
+  const startedAt = run.started_at ?? run.created_at
+  const date = new Date(startedAt)
+  const dateLabel = Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString("cs-CZ", { day: "numeric", month: "numeric", year: "numeric" })
+
+  return (
+    <div className="space-y-6">
+      {backLink}
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+        <p className="text-sm text-muted-foreground">
+          {[route?.code, dateLabel, run.filename].filter(Boolean).join(" · ")}
+        </p>
+      </div>
+
+      {run.state === "error" ? (
+        <Card>
+          <CardContent className="pt-6">
+            <p role="alert" className="text-sm text-destructive">
+              {run.error ?? RUN_COPY.analysisFailed}
+            </p>
+          </CardContent>
+        </Card>
+      ) : analysing ? (
+        <Card>
+          <CardContent className="pt-6 text-sm" aria-live="polite">
+            {statusQuery.data?.message || RUN_COPY.pending}
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          <RunSummaryCards run={run} plannedKm={route?.length_km ?? null} />
+
+          <section className="space-y-2">
+            <h2 className="text-lg font-semibold">{RUN_COPY.map}</h2>
+            <RunMap
+              plan={run.plan}
+              actual={run.actual}
+              events={run.events}
+              activeEventId={activeEventId}
+              onEventClick={setActiveEventId}
+              className="h-96"
+            />
+          </section>
+
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">{RUN_COPY.events.title}</h2>
+              <Button type="button" disabled={saving} onClick={() => void handleSave()}>
+                {saving ? RUN_COPY.saving : RUN_COPY.save}
+              </Button>
+            </div>
+            <RunEventList
+              events={run.events}
+              choices={choices}
+              activeEventId={activeEventId}
+              onSelect={setActiveEventId}
+              onChange={(eventId, choice) =>
+                setEdits((current) => ({ ...current, [eventId]: choice }))
+              }
+            />
+          </section>
+        </>
+      )}
+    </div>
+  )
+}
+
+export default RunPage

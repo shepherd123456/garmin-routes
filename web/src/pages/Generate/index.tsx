@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/card"
 import { copy } from "@/lib/copy"
 import { useCreateJobMutation } from "@/lib/queries"
+import { useUiStore } from "@/stores/ui"
 import { DataAvailabilityNotice } from "./components/DataAvailabilityNotice"
 import { RouteParametersFields } from "./components/RouteParametersFields"
 import { StartLocationPicker } from "./components/StartLocationPicker"
@@ -26,6 +27,7 @@ export function GeneratePage() {
   const navigate = useNavigate()
   const createJob = useCreateJobMutation()
   const [country, setCountry] = useState("")
+  const useLearningDefault = useUiStore((state) => state.useLearning)
 
   const {
     control,
@@ -36,7 +38,7 @@ export function GeneratePage() {
     formState: { errors },
   } = useForm<GenerateFormValues>({
     resolver: zodResolver(generateFormSchema),
-    defaultValues: DEFAULT_GENERATE_VALUES,
+    defaultValues: { ...DEFAULT_GENERATE_VALUES, use_learning: useLearningDefault },
   })
 
   const selectedStart = watch("start")

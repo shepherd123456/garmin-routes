@@ -295,6 +295,9 @@ def test_upload_proposes_candidates_and_confirm_starts_the_analysis(tmp_path: Pa
     assert [c["route_id"] for c in body["candidates"]] == ["job1-nature-1", "job1-nature-2"]
     assert body["candidates"][0]["suggested"] is True
     assert body["candidates"][1]["suggested"] is False
+    # The recorded track comes back too, so the wizard can draw it beside the proposal.
+    assert body["actual"]["geometry"]["type"] == "LineString"
+    assert len(body["actual"]["geometry"]["coordinates"]) >= 2
     assert runner.calls == []  # nothing analysed until the plan is confirmed
 
     confirmed = client.post(f"/api/runs/{run_id}/confirm", json={"route_id": "job1-nature-1"})
