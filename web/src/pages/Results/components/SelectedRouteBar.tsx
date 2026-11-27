@@ -5,7 +5,7 @@ import { PROFILE_COLORS } from "@/components/map"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { routeGpxUrl, type RouteFeature, type RouteSummary } from "@/lib/api"
-import { useChooseRouteMutation, useRenameRouteMutation } from "@/lib/queries"
+import { useChooseRouteMutation, usePublicMode, useRenameRouteMutation } from "@/lib/queries"
 import { RESULTS_COPY } from "../copy"
 import { RunRouteDialog } from "./RunRouteDialog"
 
@@ -39,6 +39,7 @@ export function SelectedRouteBar({ route, registryRoute }: SelectedRouteBarProps
   const [draftTitle, setDraftTitle] = useState("")
   const [dialogOpen, setDialogOpen] = useState(false)
   const chooseRoute = useChooseRouteMutation()
+  const isPublic = usePublicMode()
   const renameRoute = useRenameRouteMutation()
 
   if (!route) {
@@ -168,10 +169,12 @@ export function SelectedRouteBar({ route, registryRoute }: SelectedRouteBarProps
           <Download className="size-3.5" aria-hidden="true" />
           <span>Stáhnout GPX</span>
         </a>
-        <Button type="button" size="sm" onClick={() => void handleRun()}>
-          <Footprints className="size-3.5" aria-hidden="true" />
-          <span>{chooseRoute.isPending ? copy.preparing : copy.runThisRoute}</span>
-        </Button>
+        {isPublic ? null : (
+          <Button type="button" size="sm" onClick={() => void handleRun()}>
+            <Footprints className="size-3.5" aria-hidden="true" />
+            <span>{chooseRoute.isPending ? copy.preparing : copy.runThisRoute}</span>
+          </Button>
+        )}
       </div>
 
       <RunRouteDialog routeId={props.id} open={dialogOpen} onOpenChange={setDialogOpen} />

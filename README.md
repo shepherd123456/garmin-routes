@@ -146,6 +146,50 @@ uv run garmin-routes-web
 - **Local-only binding & no authentication**: `garmin-routes-web` binds to `127.0.0.1:8000` by default and has no authentication, as it is designed as a single-user local application.
 - When `web/dist` exists, the server also serves the compiled frontend at `/` with an SPA fallback to `index.html`.
 
+## Zveřejnění přes tunel
+
+Aplikaci můžeš na pár hodin ukázat kamarádům z vlastního počítače. Server dál poslouchá jen na
+`127.0.0.1`, ven ho vystaví tunel. Veřejný režim zapneš proměnnou prostředí a bez hesla se vůbec
+nespustí.
+
+```powershell
+$env:GARMIN_PUBLIC = "1"
+$env:GARMIN_PUBLIC_PASSWORD = "nejake-dlouhe-heslo"   # aspoň 8 znaků, povinné
+$env:GARMIN_PUBLIC_USER = "runner"                     # volitelné, výchozí je "runner"
+$env:GARMIN_CONTACT = "tvuj@email.cz"                  # volitelné, jde do User-Agent pro Nominatim
+uv run garmin-routes-web
+```
+
+Ve druhém okně spusť tunel. Například Cloudflare Quick Tunnel je zdarma a nepotřebuje účet
+(`winget install Cloudflare.cloudflared`):
+
+```powershell
+cloudflared tunnel --url http://127.0.0.1:8000
+```
+
+Vypíše adresu `https://….trycloudflare.com`. Pošli ji kamarádům spolu s jménem a heslem, prohlížeč se
+na ně zeptá sám. Po skončení zavři okno tunelu a adresa přestane fungovat.
+
+Co veřejný režim mění:
+
+- Každý požadavek (včetně webu, SSE a stahování) vyžaduje HTTP Basic přihlášení. Otevřený zůstává
+  jen `/api/health`. Po 10 neúspěšných pokusech za minutu z jedné adresy server chvíli odpovídá 429.
+- Najednou se počítá jedna trasa a nejvýš 3 další čekají, jinak přijde 429 s textem „Teď se počítá
+  jiná trasa, zkus to za chvíli.“
+- Limity zadání: nejvýš 20 km, 3 délkové kroky, 2 varianty a okruh 12 000 m. Hledání adres je
+  omezené na 20 za minutu z jedné adresy a výsledky se 24 hodin ukládají do paměti.
+- Start musí ležet v zemi, pro kterou už jsou na tvém počítači hotová mapová data. Nic se
+  nestahuje automaticky; jinak přijde „Pro tuto oblast zatím nemáme mapová data.“ Data si před
+  zveřejněním postav sám.
+- Vypnuté jsou nahrávání běhů, naučená data, změny stavu tras a stavění dat (odpověď 403). Trasy
+  se počítají bez naučených poznatků a bez hint waypointů.
+- Chyby ukazují jen obecnou českou hlášku; cesty a stack trace zůstanou v logu serveru. Odpovědi
+  mají hlavičky `X-Content-Type-Options`, `Referrer-Policy` a `X-Frame-Options`. Dokumentace
+  `/docs` je skrytá a IP adresa klienta se čte z `X-Forwarded-For` jen v tomto režimu.
+- Přihlašovací jméno se u neúspěšných pokusů zapisuje do logu, heslo nikdy.
+
+Heslo posílej jinou cestou než odkaz a po akci ho změň (ukonči server a příště nastav jiné).
+
 ## Distribuce projektu
 
 Úklid dočasných souborů a příprava čistého distribučního ZIP archivu:

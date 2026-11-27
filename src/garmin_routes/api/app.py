@@ -1,18 +1,20 @@
 """FastAPI application factory."""
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.types import Scope
 
+from garmin_routes.api.public import GEOCODE_PER_MINUTE, MSG_GENERIC_ERROR, SlidingWindowLimiter
 from garmin_routes.api.routers import data, geocode, jobs, learned, routes, runs
-from garmin_routes.api.routers.geocode import GeocodeService
+from garmin_routes.api.routers.geocode import GeocodeService, geocode_user_agent
 from garmin_routes.api.runner import ProcessJobRunner
 from garmin_routes.api.runner_protocol import (
     DataBuildRunner,
@@ -21,8 +23,11 @@ from garmin_routes.api.runner_protocol import (
     RunAnalysisRunner,
 )
 from garmin_routes.api.schemas import HealthResponse
+from garmin_routes.api.security import BasicAuthMiddleware, SecurityHeadersMiddleware
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import cleanup_old_jobs
+
+logger = logging.getLogger(__name__)
 
 
 class SPAStaticFiles(StaticFiles):
@@ -89,6 +94,10 @@ def create_app(
         version="0.1.0",
         description="Local web API for generating closed running loops from OpenStreetMap data.",
         lifespan=lifespan,
+        # The API docs would show a stranger every endpoint, so public mode hides them.
+        docs_url=None if resolved_settings.public else "/docs",
+        redoc_url=None if resolved_settings.public else "/redoc",
+        openapi_url=None if resolved_settings.public else "/openapi.json",
     )
     app.state.settings = resolved_settings
     app.state.job_runner = resolved_runner
@@ -97,7 +106,14 @@ def create_app(
     app.state.geocode_service = GeocodeService(
         geocoder=geocoder,
         min_interval_s=resolved_settings.geocode_min_interval_s,
+        user_agent=geocode_user_agent(resolved_settings.contact),
     )
+    app.state.geocode_limiter = SlidingWindowLimiter(GEOCODE_PER_MINUTE)
+    if resolved_settings.public and not resolved_settings.contact:
+        logger.warning(
+            "GARMIN_CONTACT is not set; Nominatim's policy asks for a contact address "
+            "in the User-Agent."
+        )
 
     app.add_middleware(
         CORSMiddleware,
@@ -107,6 +123,21 @@ def create_app(
         allow_headers=["*"],
     )
 
+    if resolved_settings.public:
+        assert resolved_settings.public_password is not None
+        app.add_middleware(
+            BasicAuthMiddleware,
+            username=resolved_settings.public_user,
+            password=resolved_settings.public_password,
+        )
+        app.add_middleware(SecurityHeadersMiddleware)
+
+        @app.exception_handler(Exception)
+        async def hide_server_errors(request: Request, exc: Exception) -> JSONResponse:
+            # The details (paths, stack trace) stay in the log.
+            logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+            return JSONResponse({"detail": MSG_GENERIC_ERROR}, status_code=500)
+
     @app.get(
         "/api/health",
         response_model=HealthResponse,
@@ -114,7 +145,7 @@ def create_app(
         operation_id="health_check",
     )
     def health_check() -> HealthResponse:
-        return HealthResponse(status="ok")
+        return HealthResponse(status="ok", public=resolved_settings.public)
 
     app.include_router(geocode.router)
     app.include_router(jobs.router)

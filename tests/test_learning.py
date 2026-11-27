@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sqlite3
 from datetime import timedelta
@@ -465,11 +466,23 @@ class NoopJobRunner:
         raise AssertionError
 
 
+def _auth(public: bool) -> dict[str, str]:
+    if not public:
+        return {}
+    token = base64.b64encode(b"runner:secret-pass-1").decode()
+    return {"Authorization": f"Basic {token}"}
+
+
 def _client(tmp_path: Path, *, public: bool = False) -> tuple[TestClient, InlineAnalysisRunner]:
-    settings = Settings(data_dir=tmp_path, public=public, geocode_min_interval_s=0.0)
+    settings = Settings(
+        data_dir=tmp_path,
+        public=public,
+        public_password="secret-pass-1" if public else None,
+        geocode_min_interval_s=0.0,
+    )
     runner = InlineAnalysisRunner(tmp_path)
     app = create_app(settings=settings, job_runner=NoopJobRunner(), analysis_runner=runner)
-    return TestClient(app), runner
+    return TestClient(app, headers=_auth(public)), runner
 
 
 def _upload(client: TestClient, content: bytes, name: str = "run.fit"):
@@ -620,6 +633,7 @@ def test_public_mode_blocks_every_runs_endpoint(tmp_path: Path) -> None:
 
 def test_public_flag_reads_the_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GARMIN_PUBLIC", "1")
+    monkeypatch.setenv("GARMIN_PUBLIC_PASSWORD", "secret-pass-1")
     assert Settings(data_dir=tmp_path).public is True
     monkeypatch.delenv("GARMIN_PUBLIC")
     assert Settings(data_dir=tmp_path).public is False

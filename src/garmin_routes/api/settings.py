@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from platformdirs import user_data_dir
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -35,6 +35,29 @@ class Settings(BaseSettings):
         default=False,
         validation_alias=AliasChoices("GARMIN_PUBLIC", "GARMIN_ROUTES_PUBLIC"),
     )
+    # Public mode is behind HTTP Basic auth; the password has no default on purpose.
+    public_user: str = Field(
+        default="runner",
+        validation_alias=AliasChoices("GARMIN_PUBLIC_USER", "GARMIN_ROUTES_PUBLIC_USER"),
+    )
+    public_password: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GARMIN_PUBLIC_PASSWORD", "GARMIN_ROUTES_PUBLIC_PASSWORD"),
+    )
+    # Contact address for the User-Agent that Nominatim's usage policy asks for.
+    contact: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GARMIN_CONTACT", "GARMIN_ROUTES_CONTACT"),
+    )
+
+    @model_validator(mode="after")
+    def _require_a_password_in_public_mode(self) -> Settings:
+        if self.public and (self.public_password is None or len(self.public_password) < 8):
+            raise ValueError(
+                "Veřejný režim (GARMIN_PUBLIC=1) vyžaduje heslo v GARMIN_PUBLIC_PASSWORD "
+                "o délce aspoň 8 znaků."
+            )
+        return self
 
     @property
     def jobs_dir(self) -> Path:

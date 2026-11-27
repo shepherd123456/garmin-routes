@@ -47,6 +47,12 @@ export function useHealthQuery() {
   })
 }
 
+/** True when the server runs in public mode (personal pages and actions are switched off). */
+export function usePublicMode(): boolean {
+  const health = useHealthQuery()
+  return health.data?.public ?? false
+}
+
 export function useGeocodeMutation() {
   return useMutation({
     mutationFn: (payload: GeocodeRequest) => geocodeAddress(payload),

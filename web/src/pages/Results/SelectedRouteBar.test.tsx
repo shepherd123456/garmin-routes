@@ -63,6 +63,16 @@ describe("SelectedRouteBar", () => {
     ).toBeInTheDocument()
   })
 
+  it("hides the run button in public mode", async () => {
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: true })
+    renderBar()
+    expect(screen.getByRole("button", { name: /poběžím/i })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /poběžím/i })).not.toBeInTheDocument(),
+    )
+    expect(screen.getByRole("link", { name: /stáhnout gpx/i })).toBeInTheDocument()
+  })
+
   it("chooses the route and opens the three-step dialog", async () => {
     const user = userEvent.setup()
     const chooseSpy = vi.spyOn(api, "chooseRoute").mockResolvedValue({

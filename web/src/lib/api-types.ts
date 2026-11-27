@@ -532,6 +532,11 @@ export interface components {
              * @constant
              */
             status: "ok";
+            /**
+             * Public
+             * @default false
+             */
+            public: boolean;
         };
         /** JobCreateRequest */
         JobCreateRequest: {

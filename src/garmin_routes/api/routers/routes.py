@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from garmin_routes.api.route_schemas import ChooseResponse, RouteSummary, RouteUpdate
+from garmin_routes.api.routers.runs import require_private
 from garmin_routes.api.settings import Settings
 from garmin_routes.learning.registry import (
     InvalidStatusError,
@@ -74,7 +75,7 @@ def list_routes(
     return [_summary(settings, route) for route in routes]
 
 
-@router.patch("/{route_id}", operation_id="update_route")
+@router.patch("/{route_id}", operation_id="update_route", dependencies=[Depends(require_private)])
 def update_route(
     route_id: str,
     payload: RouteUpdate,
@@ -88,7 +89,9 @@ def update_route(
     return _summary(settings, route)
 
 
-@router.post("/{route_id}/choose", operation_id="choose_route")
+@router.post(
+    "/{route_id}/choose", operation_id="choose_route", dependencies=[Depends(require_private)]
+)
 def choose_route(
     route_id: str,
     settings: Annotated[Settings, Depends(get_settings)],

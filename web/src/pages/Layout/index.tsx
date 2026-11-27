@@ -11,6 +11,7 @@ import {
 import { NavLink, Outlet } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
+import { usePublicMode } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import { useThemeSync } from "./hooks/useThemeSync"
 
@@ -25,6 +26,7 @@ function navLinkClass({ isActive }: { isActive: boolean }) {
 
 export function Layout() {
   const { resolvedTheme, toggleTheme } = useThemeSync()
+  const isPublic = usePublicMode()
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
@@ -47,18 +49,22 @@ export function Layout() {
                 <Compass className="size-4" aria-hidden="true" />
                 <span>Generovat</span>
               </NavLink>
-              <NavLink to="/routes" className={navLinkClass}>
-                <MapIcon className="size-4" aria-hidden="true" />
-                <span>Moje trasy</span>
-              </NavLink>
-              <NavLink to="/upload" className={navLinkClass}>
-                <Upload className="size-4" aria-hidden="true" />
-                <span>Nahrát běh</span>
-              </NavLink>
-              <NavLink to="/learned" className={navLinkClass}>
-                <GraduationCap className="size-4" aria-hidden="true" />
-                <span>Co se naučilo</span>
-              </NavLink>
+              {isPublic ? null : (
+                <>
+                  <NavLink to="/routes" className={navLinkClass}>
+                    <MapIcon className="size-4" aria-hidden="true" />
+                    <span>Moje trasy</span>
+                  </NavLink>
+                  <NavLink to="/upload" className={navLinkClass}>
+                    <Upload className="size-4" aria-hidden="true" />
+                    <span>Nahrát běh</span>
+                  </NavLink>
+                  <NavLink to="/learned" className={navLinkClass}>
+                    <GraduationCap className="size-4" aria-hidden="true" />
+                    <span>Co se naučilo</span>
+                  </NavLink>
+                </>
+              )}
               <NavLink to="/data" className={navLinkClass}>
                 <Database className="size-4" aria-hidden="true" />
                 <span>Data</span>

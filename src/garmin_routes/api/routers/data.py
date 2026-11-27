@@ -9,6 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from garmin_routes.api.locks import country_build_lock, resolve_country_region
+from garmin_routes.api.routers.runs import require_private
 from garmin_routes.api.runner_protocol import DataBuildRunner
 from garmin_routes.api.schemas import (
     DataBuildRequest,
@@ -133,6 +134,7 @@ def get_data_status(
     response_model=DataBuildResponse,
     status_code=status.HTTP_202_ACCEPTED,
     operation_id="build_data_cache",
+    dependencies=[Depends(require_private)],
 )
 def build_data_cache(
     payload: DataBuildRequest,

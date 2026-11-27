@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +26,22 @@ class _NoopRunner:
         raise AssertionError
 
 
+def _auth(public: bool) -> dict[str, str]:
+    if not public:
+        return {}
+    token = base64.b64encode(b"runner:secret-pass-1").decode()
+    return {"Authorization": f"Basic {token}"}
+
+
 def _client(tmp_path: Path, *, public: bool = False) -> TestClient:
-    settings = Settings(data_dir=tmp_path, public=public, geocode_min_interval_s=0.0)
+    settings = Settings(
+        data_dir=tmp_path,
+        public=public,
+        public_password="secret-pass-1" if public else None,
+        geocode_min_interval_s=0.0,
+    )
     app = create_app(settings=settings, job_runner=_NoopRunner(), analysis_runner=_NoopRunner())
-    return TestClient(app)
+    return TestClient(app, headers=_auth(public))
 
 
 def _learned_store(tmp_path: Path) -> LearningStore:

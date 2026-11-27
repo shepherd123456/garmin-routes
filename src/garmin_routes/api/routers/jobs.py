@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
 
+from garmin_routes.api.public import check_job_request, job_admission, safe_status
 from garmin_routes.api.runner_protocol import JobRunner
 from garmin_routes.api.schemas import (
     JobCreatedResponse,
@@ -58,19 +59,25 @@ def create_job(
     runner: Annotated[JobRunner, Depends(get_job_runner)],
 ) -> JobCreatedResponse:
     """Create a job directory with initial status.json and schedule execution."""
-    job_id = uuid.uuid4().hex
-    job_dir = resolve_job_dir(settings.jobs_dir, job_id)
-    job_dir.mkdir(parents=True, exist_ok=True)
-    (job_dir / "request.json").write_text(payload.model_dump_json(indent=2), encoding="utf-8")
+    if settings.public:
+        # Personal data stays out of shared runs: no learned model, no hint waypoints.
+        payload = payload.model_copy(update={"use_learning": False, "hints": False})
+    with job_admission(settings):
+        if settings.public:
+            check_job_request(settings, payload)
+        job_id = uuid.uuid4().hex
+        job_dir = resolve_job_dir(settings.jobs_dir, job_id)
+        job_dir.mkdir(parents=True, exist_ok=True)
+        (job_dir / "request.json").write_text(payload.model_dump_json(indent=2), encoding="utf-8")
 
-    initial_status = JobStatus(
-        state="queued",
-        phase="queued",
-        progress=0.0,
-        message="Job queued",
-    )
-    write_status(job_dir, initial_status)
-    runner.submit(job_id, payload, job_dir)
+        initial_status = JobStatus(
+            state="queued",
+            phase="queued",
+            progress=0.0,
+            message="Job queued",
+        )
+        write_status(job_dir, initial_status)
+        runner.submit(job_id, payload, job_dir)
     return JobCreatedResponse(job_id=job_id)
 
 
@@ -85,7 +92,7 @@ def get_job_status(
 ) -> JobStatus:
     """Return the persisted status for a job."""
     job_dir = resolve_job_dir(settings.jobs_dir, job_id)
-    return read_status(job_dir)
+    return safe_status(settings, read_status(job_dir))
 
 
 @router.get(
@@ -99,7 +106,7 @@ async def stream_job_events(
 ) -> EventSourceResponse:
     """Stream Server-Sent Events by polling status.json every 500 ms."""
     job_dir = resolve_job_dir(settings.jobs_dir, job_id)
-    initial_status = read_status(job_dir)
+    initial_status = safe_status(settings, read_status(job_dir))
 
     async def event_generator() -> AsyncIterator[dict[str, str]]:
         last_payload: str | None = None
@@ -110,7 +117,7 @@ async def stream_job_events(
                 break
 
             if current is None:
-                current = read_status(job_dir, last_known=last_status)
+                current = safe_status(settings, read_status(job_dir, last_known=last_status))
 
             last_status = current
             serialized = json.dumps(current.model_dump(), sort_keys=True)

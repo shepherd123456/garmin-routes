@@ -13,6 +13,8 @@ TileCacheState = Literal["missing", "ready", "building", "error"]
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
+    # Lets the web app hide what public mode switches off.
+    public: bool = False
 
 
 class GeocodeRequest(BaseModel):
