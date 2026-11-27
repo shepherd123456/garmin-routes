@@ -295,6 +295,11 @@ class LearningStore:
             events.append(event)
         return events
 
+    def count_done_runs(self) -> int:
+        """How many runs were analysed and finished (the ones the app can learn from)."""
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM runs WHERE state = 'done'").fetchone()[0])
+
     def set_events_disabled(self, event_ids: Sequence[int], disabled: bool) -> int:
         """Switch learned events off (ignored by the planner) or on again; returns the count."""
         if not event_ids:

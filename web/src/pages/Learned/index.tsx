@@ -19,6 +19,7 @@ import type { LearnedItem } from "@/lib/api"
 import {
   useDeleteLearnedMutation,
   useLearnedQuery,
+  useLearningReportQuery,
   useSetLearnedEnabledMutation,
 } from "@/lib/queries"
 import { useUiStore } from "@/stores/ui"
@@ -66,6 +67,8 @@ export function LearnedPage() {
   const useLearning = useUiStore((state) => state.useLearning)
   const setUseLearning = useUiStore((state) => state.setUseLearning)
   const learnedQuery = useLearnedQuery()
+  const reportQuery = useLearningReportQuery()
+  const report = reportQuery.data
   const setEnabled = useSetLearnedEnabledMutation()
   const remove = useDeleteLearnedMutation()
 
@@ -110,7 +113,8 @@ export function LearnedPage() {
 
     const table = LEARNED_COPY.table
     return (
-      <>
+      <details className="space-y-4">
+        <summary className="cursor-pointer text-sm font-medium">{LEARNED_COPY.report.details}</summary>
         <section className="space-y-2">
           <h2 className="text-lg font-semibold">{LEARNED_COPY.map}</h2>
           <OverlayMap markers={markers} className="h-96" />
@@ -180,7 +184,7 @@ export function LearnedPage() {
             </Table>
           </CardContent>
         </Card>
-      </>
+      </details>
     )
   }
 
@@ -190,6 +194,38 @@ export function LearnedPage() {
         <h1 className="text-2xl font-bold tracking-tight">{LEARNED_COPY.pageTitle}</h1>
         <p className="text-sm text-muted-foreground">{LEARNED_COPY.subtitle}</p>
       </div>
+
+      {report ? (
+        <Card data-testid="learning-report">
+          <CardContent className="space-y-2 pt-4 text-sm">
+            <p className="font-semibold">{report.headline}</p>
+            {report.avoid.length > 0 ? (
+              <div>
+                <p className="text-muted-foreground">{LEARNED_COPY.report.avoids}:</p>
+                <ul className="list-disc pl-5">
+                  {report.avoid.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {report.prefer.length > 0 ? (
+              <div>
+                <p className="text-muted-foreground">{LEARNED_COPY.report.prefers}:</p>
+                <ul className="list-disc pl-5">
+                  {report.prefer.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {report.switched_off > 0 ? (
+              <p className="text-muted-foreground">{LEARNED_COPY.report.off(report.switched_off)}</p>
+            ) : null}
+            <p className="text-muted-foreground">{report.next_step}</p>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card>
         <CardContent className="flex items-start gap-3 pt-4">

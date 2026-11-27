@@ -10,6 +10,7 @@ import {
   fetchJobRoutes,
   fetchJobStatus,
   fetchLearned,
+  fetchLearningReport,
   fetchRoutes,
   fetchRun,
   fetchRunStatus,
@@ -38,6 +39,7 @@ export const queryKeys = {
   run: (runId: string) => ["runs", runId] as const,
   runStatus: (runId: string) => ["runs", runId, "status"] as const,
   learned: ["learned"] as const,
+  learningReport: ["learned", "report"] as const,
 }
 
 export function useHealthQuery() {
@@ -220,6 +222,10 @@ export function useDeleteRunMutation() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.runs })
     },
   })
+}
+
+export function useLearningReportQuery() {
+  return useQuery({ queryKey: queryKeys.learningReport, queryFn: fetchLearningReport })
 }
 
 export function useLearnedQuery() {

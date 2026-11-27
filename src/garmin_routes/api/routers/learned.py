@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from garmin_routes.api.routers.runs import require_private
 from garmin_routes.api.settings import Settings
 from garmin_routes.learning.learned_items import LearnedItem, find_learned_item, list_learned_items
+from garmin_routes.learning.report import build_report
 from garmin_routes.learning.store import LearningStore
 
 LearnedKind = Literal["stop", "blocked", "junction", "unpleasant", "liked"]
@@ -31,6 +32,18 @@ class LearnedItemOut(BaseModel):
     multiplier: float | None = None
     context: str | None = None
     events_count: int = 0
+
+
+class LearningReportOut(BaseModel):
+    """What the app learned, in sentences: what it avoids, what it prefers, what to do next."""
+
+    level: Literal["none", "early", "good"]
+    runs: int
+    headline: str
+    avoid: list[str]
+    prefer: list[str]
+    switched_off: int
+    next_step: str
 
 
 class LearnedItemUpdate(BaseModel):
@@ -73,6 +86,20 @@ def _find(store: LearningStore, item_id: str) -> LearnedItem:
             status_code=status.HTTP_404_NOT_FOUND, detail="Tento poznatek už neexistuje."
         )
     return item
+
+
+@router.get("/report", response_model=LearningReportOut, operation_id="learning_report")
+def learning_report(store: Annotated[LearningStore, Depends(get_store)]) -> LearningReportOut:
+    report = build_report(store)
+    return LearningReportOut(
+        level=report.level,  # type: ignore[arg-type]
+        runs=report.runs,
+        headline=report.headline,
+        avoid=report.avoid,
+        prefer=report.prefer,
+        switched_off=report.switched_off,
+        next_step=report.next_step,
+    )
 
 
 @router.get("", response_model=list[LearnedItemOut], operation_id="list_learned")

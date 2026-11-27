@@ -212,6 +212,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/learned/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Learning Report */
+        get: operations["learning_report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/learned": {
         parameters: {
             query?: never;
@@ -694,6 +711,29 @@ export interface components {
         LearnedItemUpdate: {
             /** Enabled */
             enabled: boolean;
+        };
+        /**
+         * LearningReportOut
+         * @description What the app learned, in sentences: what it avoids, what it prefers, what to do next.
+         */
+        LearningReportOut: {
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "none" | "early" | "good";
+            /** Runs */
+            runs: number;
+            /** Headline */
+            headline: string;
+            /** Avoid */
+            avoid: string[];
+            /** Prefer */
+            prefer: string[];
+            /** Switched Off */
+            switched_off: number;
+            /** Next Step */
+            next_step: string;
         };
         /** LineStringGeometry */
         LineStringGeometry: {
@@ -1361,6 +1401,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    learning_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningReportOut"];
                 };
             };
         };

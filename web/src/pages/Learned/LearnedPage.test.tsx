@@ -50,6 +50,24 @@ describe("LearnedPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     useUiStore.setState({ useLearning: true })
+    vi.spyOn(api, "fetchLearningReport").mockResolvedValue({
+      level: "early",
+      runs: 1,
+      headline: "Učí se z 1 běhu a drží si 1 místo.",
+      avoid: ["semafory a přechody, kde se čeká: 1 místo"],
+      prefer: [],
+      switched_off: 0,
+      next_step: "Plánování bude spolehlivější po 3 bězích.",
+    })
+  })
+
+  it("explains in sentences what the app avoids and what to do next", async () => {
+    vi.spyOn(api, "fetchLearned").mockResolvedValue([item({})])
+    renderLearned()
+    const card = await screen.findByTestId("learning-report")
+    expect(within(card).getByText("Učí se z 1 běhu a drží si 1 místo.")).toBeInTheDocument()
+    expect(within(card).getByText(/semafory a přechody/)).toBeInTheDocument()
+    expect(within(card).getByText(/po 3 bězích/)).toBeInTheDocument()
   })
 
   afterEach(() => {

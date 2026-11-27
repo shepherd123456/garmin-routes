@@ -25,6 +25,7 @@ export type RouteCandidate = components["schemas"]["RouteCandidateOut"]
 export type EventUpdate = components["schemas"]["EventUpdate"]
 export type EventLabel = NonNullable<EventUpdate["label"]>
 export type LearnedItem = components["schemas"]["LearnedItemOut"]
+export type LearningReport = components["schemas"]["LearningReportOut"]
 export type AnswerSuggestion = components["schemas"]["SuggestionOut"]
 
 /** The server fills in every job field but the start, so a caller may send just a part. */
@@ -259,6 +260,10 @@ export async function deleteRun(runId: string): Promise<void> {
       result.error,
     )
   }
+}
+
+export async function fetchLearningReport(): Promise<LearningReport> {
+  return unwrap(await apiClient.GET("/api/learned/report"))
 }
 
 export async function fetchLearned(): Promise<LearnedItem[]> {

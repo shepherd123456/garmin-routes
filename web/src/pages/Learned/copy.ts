@@ -10,6 +10,12 @@ export const LEARNED_COPY = {
     body: "Nahraj první běh a odpověz na pár otázek. Tady pak uvidíš, co si aplikace zapamatovala.",
     action: "Nahrát běh",
   },
+  report: {
+    avoids: "Obchází",
+    prefers: "Preferuje",
+    off: (count: number) => `Vypnuto: ${count}`,
+    details: "Podrobnosti po místech",
+  },
   loadFailed: "Poznatky se nepodařilo načíst.",
   actionFailed: "Změnu se nepodařilo uložit.",
   map: "Mapa poznatků",
