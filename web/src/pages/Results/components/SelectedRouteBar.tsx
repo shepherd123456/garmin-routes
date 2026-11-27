@@ -1,11 +1,17 @@
-import { Download } from "lucide-react"
+import { Check, Download, Footprints, Pencil, X } from "lucide-react"
+import { useState } from "react"
+import { toast } from "sonner"
 import { PROFILE_COLORS } from "@/components/map"
-import { buttonVariants } from "@/components/ui/button"
-import { routeGpxUrl, type RouteFeature } from "@/lib/api"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { routeGpxUrl, type RouteFeature, type RouteSummary } from "@/lib/api"
+import { useChooseRouteMutation, useRenameRouteMutation } from "@/lib/queries"
 import { RESULTS_COPY } from "../copy"
+import { RunRouteDialog } from "./RunRouteDialog"
 
 interface SelectedRouteBarProps {
   route: RouteFeature | null
+  registryRoute?: RouteSummary
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -17,7 +23,24 @@ function Stat({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function SelectedRouteBar({ route }: SelectedRouteBarProps) {
+/** Downloads the GPX without leaving the page, so the dialog can open right after. */
+function downloadGpx(routeId: string) {
+  const link = document.createElement("a")
+  link.href = routeGpxUrl(routeId)
+  link.download = `${routeId}.gpx`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+}
+
+export function SelectedRouteBar({ route, registryRoute }: SelectedRouteBarProps) {
+  const copy = RESULTS_COPY.selected
+  const [isRenaming, setIsRenaming] = useState(false)
+  const [draftTitle, setDraftTitle] = useState("")
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const chooseRoute = useChooseRouteMutation()
+  const renameRoute = useRenameRouteMutation()
+
   if (!route) {
     return (
       <div className="rounded-xl border border-dashed p-3 text-sm text-muted-foreground">
@@ -29,6 +52,28 @@ export function SelectedRouteBar({ route }: SelectedRouteBarProps) {
   const props = route.properties
   const color = PROFILE_COLORS[props.profile]
   const columns = RESULTS_COPY.table.columns
+  const title = registryRoute?.display_title ?? props.title ?? null
+  const code = registryRoute?.code ?? props.code ?? null
+
+  const handleRun = async () => {
+    try {
+      await chooseRoute.mutateAsync(props.id)
+      downloadGpx(props.id)
+      setDialogOpen(true)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : copy.chooseFailed)
+    }
+  }
+
+  const handleRename = async () => {
+    const cleaned = draftTitle.trim()
+    try {
+      await renameRoute.mutateAsync({ routeId: props.id, userTitle: cleaned || null })
+      setIsRenaming(false)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : copy.renameFailed)
+    }
+  }
 
   return (
     <div
@@ -36,13 +81,66 @@ export function SelectedRouteBar({ route }: SelectedRouteBarProps) {
       style={{ borderLeft: `4px solid ${color}` }}
       aria-live="polite"
     >
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         <span
           className="inline-block size-2.5 rounded-full"
           style={{ backgroundColor: color }}
           aria-hidden="true"
         />
-        <span className="font-semibold">{RESULTS_COPY.profiles[props.profile]}</span>
+        {isRenaming ? (
+          <div className="flex items-center gap-1">
+            <Input
+              aria-label={copy.renameLabel}
+              value={draftTitle}
+              autoFocus
+              className="h-8 w-48"
+              onChange={(event) => setDraftTitle(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void handleRename()
+                if (event.key === "Escape") setIsRenaming(false)
+              }}
+            />
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              aria-label={copy.renameSave}
+              onClick={() => void handleRename()}
+            >
+              <Check className="size-4" aria-hidden="true" />
+            </Button>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              aria-label={copy.renameCancel}
+              onClick={() => setIsRenaming(false)}
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+        ) : (
+          <>
+            <span className="truncate font-semibold">
+              {title ?? RESULTS_COPY.profiles[props.profile]}
+            </span>
+            {code ? (
+              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{code}</span>
+            ) : null}
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              aria-label={copy.renameOpen}
+              onClick={() => {
+                setDraftTitle(registryRoute?.user_title ?? title ?? "")
+                setIsRenaming(true)
+              }}
+            >
+              <Pencil className="size-3.5" aria-hidden="true" />
+            </Button>
+          </>
+        )}
         <span className="font-mono text-base font-bold tabular-nums">
           {props.length_km.toFixed(1)} km
         </span>
@@ -55,18 +153,28 @@ export function SelectedRouteBar({ route }: SelectedRouteBarProps) {
         <Stat label={columns.overlapPct} value={`${Math.round(props.overlap_pct)} %`} />
       </dl>
 
-      <p className="w-full text-xs text-muted-foreground sm:w-auto">
-        Smyčka: cíl je stejný jako start. Čísla na trase jsou kilometry.
-      </p>
+      <div className="w-full space-y-0.5 text-xs text-muted-foreground sm:w-auto">
+        <p>Smyčka: cíl je stejný jako start. Čísla na trase jsou kilometry.</p>
+        {props.expected_stop_s ? <p>{copy.expectedStop(props.expected_stop_s)}</p> : null}
+        {props.learned_items_used ? <p>{copy.learnedItems(props.learned_items_used)}</p> : null}
+      </div>
 
-      <a
-        href={routeGpxUrl(props.id)}
-        download
-        className={`${buttonVariants({ size: "sm" })} sm:ml-auto`}
-      >
-        <Download className="size-3.5" aria-hidden="true" />
-        <span>Stáhnout GPX</span>
-      </a>
+      <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+        <a
+          href={routeGpxUrl(props.id)}
+          download
+          className={buttonVariants({ size: "sm", variant: "outline" })}
+        >
+          <Download className="size-3.5" aria-hidden="true" />
+          <span>Stáhnout GPX</span>
+        </a>
+        <Button type="button" size="sm" onClick={() => void handleRun()}>
+          <Footprints className="size-3.5" aria-hidden="true" />
+          <span>{chooseRoute.isPending ? copy.preparing : copy.runThisRoute}</span>
+        </Button>
+      </div>
+
+      <RunRouteDialog routeId={props.id} open={dialogOpen} onOpenChange={setDialogOpen} />
     </div>
   )
 }

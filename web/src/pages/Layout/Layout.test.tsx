@@ -26,8 +26,20 @@ describe("Layout", () => {
     )
 
     expect(screen.getByText("garmin-routes")).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: /generate/i })).toHaveAttribute("href", "/")
-    expect(screen.getByRole("link", { name: /data/i })).toHaveAttribute("href", "/data")
+    expect(screen.getByRole("link", { name: /generovat/i })).toHaveAttribute("href", "/")
+    expect(screen.getByRole("link", { name: /moje trasy/i })).toHaveAttribute(
+      "href",
+      "/routes",
+    )
+    expect(screen.getByRole("link", { name: /nahrát běh/i })).toHaveAttribute(
+      "href",
+      "/upload",
+    )
+    expect(screen.getByRole("link", { name: /co se naučilo/i })).toHaveAttribute(
+      "href",
+      "/learned",
+    )
+    expect(screen.getByRole("link", { name: /^data$/i })).toHaveAttribute("href", "/data")
     expect(screen.getByText("Generate Home")).toBeInTheDocument()
 
     const toggle = screen.getByRole("button", { name: /switch to dark mode/i })

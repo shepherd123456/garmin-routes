@@ -33,6 +33,7 @@ const SAMPLE_ROUTES: RoutesGeoJson = {
         max_dist_km: 3,
         overlap_pct: 2,
         hotspots_used: 1,
+        landmarks: [],
       },
     },
     {
@@ -53,6 +54,7 @@ const SAMPLE_ROUTES: RoutesGeoJson = {
         max_dist_km: 6,
         overlap_pct: 1,
         hotspots_used: 0,
+        landmarks: [],
       },
     },
   ],

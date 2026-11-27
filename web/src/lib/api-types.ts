@@ -161,6 +161,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Routes */
+        get: operations["list_routes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/routes/{route_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Route */
+        patch: operations["update_route"];
+        trace?: never;
+    };
+    "/api/routes/{route_id}/choose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choose Route */
+        post: operations["choose_route"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/learned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Learned */
+        get: operations["list_learned"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/learned/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Learned
+         * @description Delete the events behind one learned item for good.
+         */
+        delete: operations["delete_learned"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Learned
+         * @description Switch one learned item off (the planner ignores it) or on again.
+         */
+        patch: operations["update_learned"];
+        trace?: never;
+    };
     "/api/data/status": {
         parameters: {
             query?: never;
@@ -201,10 +293,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Runs */
+        get: operations["list_runs"];
+        put?: never;
+        /**
+         * Create Run
+         * @description Store the uploaded activity and propose which planned route it might match.
+         *
+         *     This does not start the analysis yet: call POST /{run_id}/confirm with the chosen
+         *     route_id (or null for "no plan") once the candidates have been reviewed.
+         */
+        post: operations["create_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Run
+         * @description Attach the chosen route (or none) to a pending run and start its analysis.
+         */
+        post: operations["confirm_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/learn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Learn Run
+         * @description Mark the run's confirmed events as saved; promotes its route to "learned".
+         */
+        post: operations["learn_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run */
+        get: operations["get_run"];
+        put?: never;
+        post?: never;
+        /** Delete Run */
+        delete: operations["delete_run"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Status */
+        get: operations["get_run_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Event */
+        patch: operations["update_run_event"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Body_create_run */
+        Body_create_run: {
+            /** File */
+            file: string;
+        };
+        /** ChooseResponse */
+        ChooseResponse: {
+            route: components["schemas"]["RouteSummary"];
+            /** Gpx Url */
+            gpx_url?: string | null;
+        };
+        /** ConfirmRunRequest */
+        ConfirmRunRequest: {
+            /** Route Id */
+            route_id?: string | null;
+        };
         /** DataBuildRequest */
         DataBuildRequest: {
             /** Country */
@@ -228,6 +452,54 @@ export interface components {
         DataStatusResponse: {
             /** Countries */
             countries: components["schemas"]["TileCacheStatus"][];
+        };
+        /** EventOut */
+        EventOut: {
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /** U */
+            u?: number | null;
+            /** V */
+            v?: number | null;
+            /** Way Id */
+            way_id?: number | null;
+            /** T S */
+            t_s: number;
+            /** Magnitude */
+            magnitude: number;
+            /** Context */
+            context?: string | null;
+            /**
+             * Extra
+             * @default {}
+             */
+            extra: {
+                [key: string]: unknown;
+            };
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+            /** Label */
+            label?: string | null;
+            /** Permanence */
+            permanence?: string | null;
+        };
+        /** EventUpdate */
+        EventUpdate: {
+            /** Label */
+            label?: ("traffic_light" | "level_crossing" | "confusing_junction" | "blocked" | "unpleasant" | "liked" | "ignore") | null;
+            /** Permanence */
+            permanence?: ("permanent" | "occasional") | null;
+            /** Confirmed */
+            confirmed?: boolean | null;
         };
         /** GeocodeCandidate */
         GeocodeCandidate: {
@@ -298,6 +570,26 @@ export interface components {
             min_reach_ratio: number;
             /** Radius M */
             radius_m?: number | null;
+            /**
+             * Min Path Width M
+             * @default 0
+             */
+            min_path_width_m: number;
+            /**
+             * Avoid Soft Surfaces
+             * @default false
+             */
+            avoid_soft_surfaces: boolean;
+            /**
+             * Straightness
+             * @default 1
+             */
+            straightness: number;
+            /**
+             * Use Learning
+             * @default true
+             */
+            use_learning: boolean;
         };
         /** JobCreatedResponse */
         JobCreatedResponse: {
@@ -320,6 +612,52 @@ export interface components {
             /** Error */
             error?: string | null;
         };
+        /**
+         * LearnedItemOut
+         * @description One learned item as the "Co se naučilo" page shows it.
+         */
+        LearnedItemOut: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "stop" | "blocked" | "junction" | "unpleasant" | "liked";
+            /** Label */
+            label?: string | null;
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /** Strength */
+            strength: number;
+            /** Runs */
+            runs: number;
+            /** Last Seen */
+            last_seen?: string | null;
+            /**
+             * Disabled
+             * @default false
+             */
+            disabled: boolean;
+            /** Seconds */
+            seconds?: number | null;
+            /** Multiplier */
+            multiplier?: number | null;
+            /** Context */
+            context?: string | null;
+            /**
+             * Events Count
+             * @default 0
+             */
+            events_count: number;
+        };
+        /** LearnedItemUpdate */
+        LearnedItemUpdate: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /** LineStringGeometry */
         LineStringGeometry: {
             /**
@@ -341,6 +679,19 @@ export interface components {
             type: "Point";
             /** Coordinates */
             coordinates: number[];
+        };
+        /** RouteCandidateOut */
+        RouteCandidateOut: {
+            /** Route Id */
+            route_id: string;
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
+            /** Score */
+            score: number;
+            /** Suggested */
+            suggested: boolean;
         };
         /** RouteFeature */
         RouteFeature: {
@@ -374,6 +725,82 @@ export interface components {
             overlap_pct: number;
             /** Hotspots Used */
             hotspots_used: number;
+            /** Narrowest M */
+            narrowest_m?: number | null;
+            /** Width Estimated Pct */
+            width_estimated_pct?: number | null;
+            /** Turns Per Km */
+            turns_per_km?: number | null;
+            /** Sharp Turns Per Km */
+            sharp_turns_per_km?: number | null;
+            /** Code */
+            code?: string | null;
+            /** Title */
+            title?: string | null;
+            /**
+             * Landmarks
+             * @default []
+             */
+            landmarks: string[];
+            /** Gpx Filename */
+            gpx_filename?: string | null;
+            /** Expected Stop S */
+            expected_stop_s?: number | null;
+            /** Learned Items Used */
+            learned_items_used?: number | null;
+        };
+        /** RouteSummary */
+        RouteSummary: {
+            /** Route Id */
+            route_id: string;
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
+            /** User Title */
+            user_title?: string | null;
+            /** Display Title */
+            display_title: string;
+            /**
+             * Landmarks
+             * @default []
+             */
+            landmarks: string[];
+            /** Job Id */
+            job_id: string;
+            /** Profile */
+            profile: string;
+            /** Length Km */
+            length_km: number;
+            /** Start Label */
+            start_label?: string | null;
+            /** Start Lat */
+            start_lat?: number | null;
+            /** Start Lon */
+            start_lon?: number | null;
+            /** Created At */
+            created_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "proposed" | "chosen" | "ran" | "learned";
+            /** Chosen At */
+            chosen_at?: string | null;
+            /** Gpx Filename */
+            gpx_filename?: string | null;
+            /** Gpx Url */
+            gpx_url?: string | null;
+            /**
+             * Gpx Available
+             * @default false
+             */
+            gpx_available: boolean;
+        };
+        /** RouteUpdate */
+        RouteUpdate: {
+            /** User Title */
+            user_title?: string | null;
         };
         /** RoutesGeoJson */
         RoutesGeoJson: {
@@ -385,6 +812,89 @@ export interface components {
             type: "FeatureCollection";
             /** Features */
             features: (components["schemas"]["RouteFeature"] | components["schemas"]["StartFeature"])[];
+        };
+        /** RunCreatedResponse */
+        RunCreatedResponse: {
+            /** Run Id */
+            run_id: string;
+            /**
+             * Candidates
+             * @default []
+             */
+            candidates: components["schemas"]["RouteCandidateOut"][];
+        };
+        /** RunDetail */
+        RunDetail: {
+            /** Id */
+            id: string;
+            /** Created At */
+            created_at: string;
+            /** Filename */
+            filename: string;
+            /** Route Id */
+            route_id?: string | null;
+            /** State */
+            state: string;
+            /** Error */
+            error?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Duration S */
+            duration_s?: number | null;
+            /** Distance Km */
+            distance_km?: number | null;
+            /**
+             * Events Count
+             * @default 0
+             */
+            events_count: number;
+            /** Metrics */
+            metrics?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Events
+             * @default []
+             */
+            events: components["schemas"]["EventOut"][];
+            /** Plan */
+            plan?: {
+                [key: string]: unknown;
+            } | null;
+            /** Actual */
+            actual?: {
+                [key: string]: unknown;
+            } | null;
+            /** Matched */
+            matched?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** RunSummary */
+        RunSummary: {
+            /** Id */
+            id: string;
+            /** Created At */
+            created_at: string;
+            /** Filename */
+            filename: string;
+            /** Route Id */
+            route_id?: string | null;
+            /** State */
+            state: string;
+            /** Error */
+            error?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Duration S */
+            duration_s?: number | null;
+            /** Distance Km */
+            distance_km?: number | null;
+            /**
+             * Events Count
+             * @default 0
+             */
+            events_count: number;
         };
         /** StartFeature */
         StartFeature: {
@@ -700,6 +1210,187 @@ export interface operations {
             };
         };
     };
+    list_routes: {
+        parameters: {
+            query?: {
+                status?: string[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                route_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    choose_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                route_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChooseResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_learned: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnedItemOut"][];
+                };
+            };
+        };
+    };
+    delete_learned: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_learned: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LearnedItemUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnedItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_data_status: {
         parameters: {
             query?: never;
@@ -740,6 +1431,252 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataBuildResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"][];
+                };
+            };
+        };
+    };
+    create_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_run"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    learn_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_run_event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
                 };
             };
             /** @description Validation Error */

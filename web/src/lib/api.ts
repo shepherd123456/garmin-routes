@@ -14,6 +14,22 @@ export type TileCacheStatus = components["schemas"]["TileCacheStatus"]
 export type DataStatusResponse = components["schemas"]["DataStatusResponse"]
 export type DataBuildRequest = components["schemas"]["DataBuildRequest"]
 export type DataBuildResponse = components["schemas"]["DataBuildResponse"]
+export type RouteSummary = components["schemas"]["RouteSummary"]
+export type RouteStatus = RouteSummary["status"]
+export type ChooseResponse = components["schemas"]["ChooseResponse"]
+export type RunSummary = components["schemas"]["RunSummary"]
+export type RunDetail = components["schemas"]["RunDetail"]
+export type RunEvent = components["schemas"]["EventOut"]
+export type RunCreatedResponse = components["schemas"]["RunCreatedResponse"]
+export type RouteCandidate = components["schemas"]["RouteCandidateOut"]
+export type EventUpdate = components["schemas"]["EventUpdate"]
+export type EventLabel = NonNullable<EventUpdate["label"]>
+export type LearnedItem = components["schemas"]["LearnedItemOut"]
+
+/** The server fills in every job field but the start, so a caller may send just a part. */
+export type JobCreateInput = Omit<Partial<JobCreateRequest>, "start"> & {
+  start: JobCreateRequest["start"]
+}
 
 export class ApiError extends Error {
   status: number
@@ -93,8 +109,8 @@ export async function geocodeAddress(body: GeocodeRequest): Promise<GeocodeRespo
   return unwrap(await apiClient.POST("/api/geocode", { body }))
 }
 
-export async function createJob(body: JobCreateRequest): Promise<JobCreateResponse> {
-  return unwrap(await apiClient.POST("/api/jobs", { body }))
+export async function createJob(body: JobCreateInput): Promise<JobCreateResponse> {
+  return unwrap(await apiClient.POST("/api/jobs", { body: body as JobCreateRequest }))
 }
 
 export async function fetchJobStatus(jobId: string): Promise<JobStatus> {
@@ -121,6 +137,142 @@ export async function triggerDataBuild(
   body: DataBuildRequest,
 ): Promise<DataBuildResponse> {
   return unwrap(await apiClient.POST("/api/data/build", { body }))
+}
+
+export async function fetchRoutes(statuses?: RouteStatus[]): Promise<RouteSummary[]> {
+  return unwrap(
+    await apiClient.GET("/api/routes", {
+      params: { query: statuses && statuses.length > 0 ? { status: statuses } : {} },
+    }),
+  )
+}
+
+export async function renameRoute(
+  routeId: string,
+  userTitle: string | null,
+): Promise<RouteSummary> {
+  return unwrap(
+    await apiClient.PATCH("/api/routes/{route_id}", {
+      params: { path: { route_id: routeId } },
+      body: { user_title: userTitle },
+    }),
+  )
+}
+
+export async function chooseRoute(routeId: string): Promise<ChooseResponse> {
+  return unwrap(
+    await apiClient.POST("/api/routes/{route_id}/choose", {
+      params: { path: { route_id: routeId } },
+    }),
+  )
+}
+
+/** Upload an activity file; the answer carries the run id and the matching plan candidates. */
+export async function uploadRun(file: File): Promise<RunCreatedResponse> {
+  const form = new FormData()
+  form.append("file", file)
+  const response = await globalThis.fetch(joinUrl(API_BASE_URL, "/api/runs"), {
+    method: "POST",
+    body: form,
+  })
+  const payload: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      extractErrorMessage(payload, `Request failed with status ${response.status}`),
+      payload,
+    )
+  }
+  return payload as RunCreatedResponse
+}
+
+export async function confirmRun(
+  runId: string,
+  routeId: string | null,
+): Promise<RunCreatedResponse> {
+  return unwrap(
+    await apiClient.POST("/api/runs/{run_id}/confirm", {
+      params: { path: { run_id: runId } },
+      body: { route_id: routeId },
+    }),
+  )
+}
+
+export async function fetchRuns(): Promise<RunSummary[]> {
+  return unwrap(await apiClient.GET("/api/runs"))
+}
+
+export async function fetchRun(runId: string): Promise<RunDetail> {
+  return unwrap(
+    await apiClient.GET("/api/runs/{run_id}", { params: { path: { run_id: runId } } }),
+  )
+}
+
+export async function fetchRunStatus(runId: string): Promise<JobStatus> {
+  return unwrap(
+    await apiClient.GET("/api/runs/{run_id}/status", { params: { path: { run_id: runId } } }),
+  )
+}
+
+export async function updateRunEvent(
+  runId: string,
+  eventId: number,
+  body: EventUpdate,
+): Promise<RunDetail> {
+  return unwrap(
+    await apiClient.PATCH("/api/runs/{run_id}/events/{event_id}", {
+      params: { path: { run_id: runId, event_id: eventId } },
+      body,
+    }),
+  )
+}
+
+export async function learnRun(runId: string): Promise<RunDetail> {
+  return unwrap(
+    await apiClient.POST("/api/runs/{run_id}/learn", { params: { path: { run_id: runId } } }),
+  )
+}
+
+export async function deleteRun(runId: string): Promise<void> {
+  const result = await apiClient.DELETE("/api/runs/{run_id}", {
+    params: { path: { run_id: runId } },
+  })
+  if (result.error !== undefined) {
+    throw new ApiError(
+      result.response.status,
+      extractErrorMessage(result.error, "Záznam se nepodařilo smazat."),
+      result.error,
+    )
+  }
+}
+
+export async function fetchLearned(): Promise<LearnedItem[]> {
+  return unwrap(await apiClient.GET("/api/learned"))
+}
+
+export async function setLearnedEnabled(
+  itemId: string,
+  enabled: boolean,
+): Promise<LearnedItem> {
+  return unwrap(
+    await apiClient.PATCH("/api/learned/{item_id}", {
+      params: { path: { item_id: itemId } },
+      body: { enabled },
+    }),
+  )
+}
+
+export async function deleteLearned(itemId: string): Promise<void> {
+  const result = await apiClient.DELETE("/api/learned/{item_id}", {
+    params: { path: { item_id: itemId } },
+  })
+  if (result.error !== undefined) {
+    throw new ApiError(
+      result.response.status,
+      extractErrorMessage(result.error, "Poznatek se nepodařilo smazat."),
+      result.error,
+    )
+  }
 }
 
 export function jobEventsUrl(jobId: string): string {

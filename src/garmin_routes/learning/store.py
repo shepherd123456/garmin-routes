@@ -85,6 +85,9 @@ _MIGRATIONS: list[str] = [
     CREATE INDEX routes_status ON routes(status);
     CREATE INDEX routes_job ON routes(job_id);
     """,
+    """
+    ALTER TABLE events ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 
@@ -271,12 +274,17 @@ class LearningStore:
             event.pop("extra_json")
         return run
 
-    def learned_events(self) -> list[dict[str, Any]]:
-        """Every event of a finished run, with its run id and the run's date (for decay)."""
+    def learned_events(self, include_disabled: bool = False) -> list[dict[str, Any]]:
+        """Every event of a finished run, with its run id and the run's date (for decay).
+
+        Events the user switched off are left out unless include_disabled is set, so the
+        planner ignores them while the "Co se naučilo" page can still show them.
+        """
+        condition = "" if include_disabled else " AND e.disabled = 0"
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT e.*, r.created_at AS run_created_at FROM events e "
-                "JOIN runs r ON r.id = e.run_id WHERE r.state = 'done' "
+                f"JOIN runs r ON r.id = e.run_id WHERE r.state = 'done'{condition} "
                 "ORDER BY r.created_at, e.id"
             ).fetchall()
         events: list[dict[str, Any]] = []
@@ -286,6 +294,27 @@ class LearningStore:
             event["confirmed"] = bool(event["confirmed"])
             events.append(event)
         return events
+
+    def set_events_disabled(self, event_ids: Sequence[int], disabled: bool) -> int:
+        """Switch learned events off (ignored by the planner) or on again; returns the count."""
+        if not event_ids:
+            return 0
+        placeholders = ",".join("?" for _ in event_ids)
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE events SET disabled = ? WHERE id IN ({placeholders})",
+                (int(disabled), *event_ids),
+            )
+            return int(cur.rowcount)
+
+    def delete_events(self, event_ids: Sequence[int]) -> int:
+        """Delete learned events for good; returns how many were removed."""
+        if not event_ids:
+            return 0
+        placeholders = ",".join("?" for _ in event_ids)
+        with self._connect() as conn:
+            cur = conn.execute(f"DELETE FROM events WHERE id IN ({placeholders})", tuple(event_ids))
+            return int(cur.rowcount)
 
     def edge_pass_counts(self) -> dict[tuple[int, int], int]:
         """How many runs passed each directed edge, from the per-run edge statistics."""

@@ -59,6 +59,7 @@ export function GeneratePage() {
         tolerance: values.tolerance,
         min_reach_ratio: values.min_reach_ratio,
         radius_m: values.radius_m,
+        use_learning: values.use_learning,
       })
       void navigate(`/results/${result.job_id}`)
     } catch (err) {

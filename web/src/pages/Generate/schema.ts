@@ -42,6 +42,7 @@ export const generateFormSchema = z
       .min(1000, copy.generate.validation.radiusMin)
       .max(50000, copy.generate.validation.radiusMax)
       .nullable(),
+    use_learning: z.boolean(),
   })
   .refine((data) => data.max_km >= data.min_km, {
     message: copy.generate.validation.maxGteMin,
@@ -61,4 +62,5 @@ export const DEFAULT_GENERATE_VALUES: GenerateFormValues = {
   tolerance: 0.07,
   min_reach_ratio: 0.12,
   radius_m: null,
+  use_learning: true,
 }

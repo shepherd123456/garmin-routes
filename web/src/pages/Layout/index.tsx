@@ -1,4 +1,13 @@
-import { Compass, Database, Moon, Route as RouteIcon, Sun } from "lucide-react"
+import {
+  Compass,
+  Database,
+  GraduationCap,
+  Map as MapIcon,
+  Moon,
+  Route as RouteIcon,
+  Sun,
+  Upload,
+} from "lucide-react"
 import { NavLink, Outlet } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
@@ -30,10 +39,25 @@ export function Layout() {
               <span>garmin-routes</span>
             </NavLink>
 
-            <nav aria-label="Primary" className="flex items-center gap-1">
+            <nav
+              aria-label="Primary"
+              className="-mx-1 flex items-center gap-1 overflow-x-auto px-1"
+            >
               <NavLink to="/" end className={navLinkClass}>
                 <Compass className="size-4" aria-hidden="true" />
-                <span>Generate</span>
+                <span>Generovat</span>
+              </NavLink>
+              <NavLink to="/routes" className={navLinkClass}>
+                <MapIcon className="size-4" aria-hidden="true" />
+                <span>Moje trasy</span>
+              </NavLink>
+              <NavLink to="/upload" className={navLinkClass}>
+                <Upload className="size-4" aria-hidden="true" />
+                <span>Nahrát běh</span>
+              </NavLink>
+              <NavLink to="/learned" className={navLinkClass}>
+                <GraduationCap className="size-4" aria-hidden="true" />
+                <span>Co se naučilo</span>
               </NavLink>
               <NavLink to="/data" className={navLinkClass}>
                 <Database className="size-4" aria-hidden="true" />

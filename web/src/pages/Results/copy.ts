@@ -76,6 +76,41 @@ export const RESULTS_COPY = {
       "Ulož trasu a odešli ji do hodinek přes tlačítko Odeslat do zařízení.",
     ],
   },
+  selected: {
+    runThisRoute: "Poběžím tuto trasu",
+    preparing: "Připravuji…",
+    renameOpen: "Přejmenovat trasu",
+    renameLabel: "Vlastní název trasy",
+    renameSave: "Uložit",
+    renameCancel: "Zrušit",
+    renameFailed: "Název se nepodařilo uložit.",
+    chooseFailed: "Trasu se nepodařilo označit jako vybranou.",
+    expectedStop: (seconds: number) =>
+      `Odhad zdržení na křižovatkách: ${Math.round(seconds)} s`,
+    learnedItems: (count: number) =>
+      count === 1
+        ? "Zohledněn 1 poznatek z dřívějších běhů"
+        : count < 5
+          ? `Zohledněny ${count} poznatky z dřívějších běhů`
+          : `Zohledněno ${count} poznatků z dřívějších běhů`,
+  },
+  runDialog: {
+    title: "Jdeme běžet",
+    subtitle: "GPX se právě stahuje. Zbývají tři kroky.",
+    step1: "1. Pošli trasu do hodinek",
+    step1Help:
+      "Garmin Connect v počítači: Tréning, Trasy, Importovat, vyber stažené GPX a pak " +
+      "Odeslat do zařízení. Nebo zkopíruj soubor přes USB do složky GARMIN/NewFiles.",
+    step2: "2. Běž",
+    step2Help: "V hodinkách spusť navigaci po trase a běž ji podle plánu.",
+    step3: "3. Po doběhu nahraj záznam",
+    step3Help:
+      "Vrať se sem a nahraj soubor z Garminu. Aplikace trasu pozná, porovná plán se " +
+      "skutečností a naučí se, kde ses zdržel.",
+    uploadLink: "Nahrát běh",
+    downloadAgain: "Stáhnout GPX znovu",
+    close: "Zavřít",
+  },
 } as const
 
 export function formatRoutesCountHeadline(count: number): string {

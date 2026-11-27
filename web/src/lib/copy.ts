@@ -42,6 +42,10 @@ export const copy = {
       radiusPlaceholder: "Automaticky",
       countryLabel: "Země (ISO kód)",
       countryPlaceholder: "např. cz",
+      useLearningLabel: "Zohlednit moje běhy při hledání",
+      useLearningHelp:
+        "Aplikace se vyhne místům, kde jsi opakovaně stál, nebo ses tomu vyhnul. " +
+        "Vypni, když chceš trasu bez minulých zkušeností.",
     },
     profiles: {
       nature: {

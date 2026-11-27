@@ -104,7 +104,7 @@ def _decay(created_at: str | None, now: datetime) -> float:
     return float(0.5 ** (age_days / HALF_LIFE_DAYS))
 
 
-def _strength(group: list[dict[str, Any]], now: datetime) -> float:
+def strength_of(group: list[dict[str, Any]], now: datetime) -> float:
     """Confidence times mean freshness, in 0..1; unconfirmed items are capped at 30 %."""
     if not group:
         return 0.0
@@ -139,11 +139,11 @@ def _apply(entry: LearnedEdge, multiplier: float, items: int) -> None:
     entry.items += items
 
 
-def _edge_multiplier(
+def edge_multiplier(
     label: str | None, kind: str, group: list[dict[str, Any]], now: datetime
 ) -> float | None:
     """Multiplier for one group of items on the same edge, or None when it costs nothing."""
-    strength = _strength(group, now)
+    strength = strength_of(group, now)
     if strength <= 0.0:
         return None
     if label == "liked":
@@ -160,6 +160,57 @@ def _edge_multiplier(
     return None
 
 
+@dataclass(slots=True)
+class EventGroups:
+    """Learned events grouped by what they say about one place, for the planner and the UI."""
+
+    stops: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+    edges: dict[tuple[Edge, str | None, str], list[dict[str, Any]]] = field(default_factory=dict)
+    blocked: dict[Edge, list[dict[str, Any]]] = field(default_factory=dict)
+    junctions: dict[Edge, list[dict[str, Any]]] = field(default_factory=dict)
+
+
+def group_events(rows: list[dict[str, Any]]) -> EventGroups:
+    """Sort events into stop, edge-penalty, blocked and junction-hint groups."""
+    stops: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    edges: dict[tuple[Edge, str | None, str], list[dict[str, Any]]] = defaultdict(list)
+    blocked: dict[Edge, list[dict[str, Any]]] = defaultdict(list)
+    junctions: dict[Edge, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        label = row["label"]
+        if label == "ignore":
+            continue
+        u, v = row["u"], row["v"]
+        is_stop = label is None and row["kind"] == "stop"
+        if label in ("traffic_light", "level_crossing") or is_stop:
+            if v is not None:
+                stops[int(v)].append(row)
+            continue
+        if u is None or v is None:
+            continue
+        key = canonical_edge(int(u), int(v))
+        if label == "blocked" and row["permanence"] == "permanent":
+            blocked[key].append(row)
+        elif label == "confusing_junction":
+            junctions[key].append(row)
+        else:
+            edges[(key, label, row["kind"])].append(row)
+    return EventGroups(stops=dict(stops), edges=dict(edges), blocked=dict(blocked),
+                       junctions=dict(junctions))
+
+
+def expected_stop_seconds(
+    group: list[dict[str, Any]], passes: dict[tuple[int, int], int], node_id: int, now: datetime
+) -> float:
+    """Expected waiting at a node: mean stop, times the share of passes, times confidence."""
+    first = group[0]
+    directed = (int(first["u"]), node_id) if first["u"] is not None else None
+    seen_runs = {row["run_id"] for row in group}
+    n_passes = passes.get(directed, 0) if directed else 0
+    share = min(1.0, len(seen_runs) / n_passes) if n_passes > 0 else 1.0
+    return _mean_magnitude(group, now) * share * strength_of(group, now)
+
+
 def build_learned_model(store: LearningStore, now: datetime | None = None) -> LearnedModel:
     """Read every finished run's events and turn them into planner penalties."""
     now = now or datetime.now(UTC)
@@ -171,50 +222,32 @@ def build_learned_model(store: LearningStore, now: datetime | None = None) -> Le
         logger.warning("Failed to read learned events", exc_info=True)
         return model
 
-    stop_groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    edge_groups: dict[tuple[Edge, str | None, str], list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        label = row["label"]
-        if label == "ignore":
-            continue
-        u, v = row["u"], row["v"]
-        is_stop = label is None and row["kind"] == "stop"
-        if label in ("traffic_light", "level_crossing") or is_stop:
-            if v is not None:
-                stop_groups[int(v)].append(row)
-                model.node_anchors.append(Anchor(row["lat"], row["lon"], node=int(v)))
-            continue
-        if u is None or v is None:
-            continue
-        key = canonical_edge(int(u), int(v))
-        if label == "blocked" and row["permanence"] == "permanent":
-            entry = model.edges.setdefault(key, LearnedEdge())
-            entry.blocked = True
-            entry.items += 1
-            model.items += 1
-            if row["way_id"] is not None:
-                model.ways.setdefault(int(row["way_id"]), entry)
-            model.edge_anchors.append(Anchor(row["lat"], row["lon"], edge=key))
-            continue
-        if label == "confusing_junction":
-            model.hints[key] = "junction"
-            continue
-        edge_groups[(key, label, row["kind"])].append(row)
-
-    for node_id, group in stop_groups.items():
-        first = group[0]
-        directed = (int(first["u"]), node_id) if first["u"] is not None else None
-        seen_runs = {row["run_id"] for row in group}
-        n_passes = passes.get(directed, 0) if directed else 0
-        share = min(1.0, len(seen_runs) / n_passes) if n_passes > 0 else 1.0
-        stop_s = _mean_magnitude(group, now) * share * _strength(group, now)
+    groups = group_events(rows)
+    for node_id, group in groups.stops.items():
+        model.node_anchors.extend(
+            Anchor(row["lat"], row["lon"], node=node_id) for row in group
+        )
+        stop_s = expected_stop_seconds(group, passes, node_id, now)
         if stop_s <= 0.0:
             continue
         model.nodes[node_id] = LearnedNode(stop_s=stop_s, items=len(group))
         model.items += len(group)
 
-    for (key, label, kind), group in edge_groups.items():
-        multiplier = _edge_multiplier(label, kind, group, now)
+    for key, group in groups.blocked.items():
+        entry = model.edges.setdefault(key, LearnedEdge())
+        entry.blocked = True
+        entry.items += len(group)
+        model.items += len(group)
+        way_id = next((row["way_id"] for row in group if row["way_id"] is not None), None)
+        if way_id is not None:
+            model.ways.setdefault(int(way_id), entry)
+        model.edge_anchors.append(Anchor(group[0]["lat"], group[0]["lon"], edge=key))
+
+    for key in groups.junctions:
+        model.hints[key] = "junction"
+
+    for (key, label, kind), group in groups.edges.items():
+        multiplier = edge_multiplier(label, kind, group, now)
         if multiplier is None:
             continue
         entry = model.edges.setdefault(key, LearnedEdge())

@@ -26,10 +26,6 @@ interface RouteRow {
   max_dist_km: number
   overlap_pct: number
   hotspots_used: number
-  geometry: {
-    type: "LineString"
-    coordinates: number[][]
-  }
 }
 
 interface RoutesTableProps {

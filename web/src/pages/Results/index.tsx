@@ -5,7 +5,7 @@ import { useShallow } from "zustand/react/shallow"
 import { buttonVariants } from "@/components/ui/button"
 import { jobRoutesZipUrl, type RouteFeature } from "@/lib/api"
 import { formatRoutesCountHeadline, mapErrorToPlainCzech, RESULTS_COPY } from "./copy"
-import { useJobRoutesQuery } from "@/lib/queries"
+import { useJobRoutesQuery, useRoutesQuery } from "@/lib/queries"
 import { ALL_PROFILES, useUiStore } from "@/stores/ui"
 import { GarminGuide } from "./components/GarminGuide"
 import { JobProgressCard } from "./components/JobProgressCard"
@@ -62,6 +62,8 @@ export function ResultsPage() {
   const progress = useJobProgress(jobId)
   const isDone = progress.status?.state === "done"
   const routesQuery = useJobRoutesQuery(jobId, isDone)
+  // The registry knows the names the user gave the routes and their status.
+  const registryQuery = useRoutesQuery()
 
   const routeFeatures = useMemo(
     () => extractRouteFeatures(routesQuery.data),
@@ -91,6 +93,10 @@ export function ResultsPage() {
   const selectedRoute = useMemo(
     () => routeFeatures.find((route) => route.properties.id === selectedRouteId) ?? null,
     [routeFeatures, selectedRouteId],
+  )
+  const selectedRegistryRoute = useMemo(
+    () => registryQuery.data?.find((route) => route.route_id === selectedRouteId),
+    [registryQuery.data, selectedRouteId],
   )
 
   const handleShowOnMap = (route: RouteFeature) => {
@@ -188,7 +194,10 @@ export function ResultsPage() {
             ref={mapSectionRef}
             className="sticky top-0 z-20 order-1 min-w-0 space-y-3 bg-background pb-2 lg:top-4 lg:order-2"
           >
-            <SelectedRouteBar route={selectedRoute} />
+            <SelectedRouteBar
+              route={selectedRoute}
+              registryRoute={selectedRegistryRoute}
+            />
             {routesQuery.data ? (
               <ResultsMapSection
                 routes={routesQuery.data}

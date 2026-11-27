@@ -1,15 +1,31 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
+  chooseRoute,
+  confirmRun,
   createJob,
+  deleteLearned,
+  deleteRun,
   fetchDataStatus,
   fetchHealth,
   fetchJobRoutes,
   fetchJobStatus,
+  fetchLearned,
+  fetchRoutes,
+  fetchRun,
+  fetchRunStatus,
+  fetchRuns,
   geocodeAddress,
+  learnRun,
+  renameRoute,
+  setLearnedEnabled,
   triggerDataBuild,
+  updateRunEvent,
+  uploadRun,
   type DataBuildRequest,
+  type EventUpdate,
   type GeocodeRequest,
-  type JobCreateRequest,
+  type JobCreateInput,
+  type RouteStatus,
 } from "./api"
 
 export const queryKeys = {
@@ -17,6 +33,11 @@ export const queryKeys = {
   jobStatus: (jobId: string) => ["jobs", jobId, "status"] as const,
   jobRoutes: (jobId: string) => ["jobs", jobId, "routes"] as const,
   dataStatus: ["data", "status"] as const,
+  routes: (statuses?: RouteStatus[]) => ["routes", statuses ?? []] as const,
+  runs: ["runs"] as const,
+  run: (runId: string) => ["runs", runId] as const,
+  runStatus: (runId: string) => ["runs", runId, "status"] as const,
+  learned: ["learned"] as const,
 }
 
 export function useHealthQuery() {
@@ -34,7 +55,7 @@ export function useGeocodeMutation() {
 
 export function useCreateJobMutation() {
   return useMutation({
-    mutationFn: (payload: JobCreateRequest) => createJob(payload),
+    mutationFn: (payload: JobCreateInput) => createJob(payload),
   })
 }
 
@@ -67,6 +88,149 @@ export function useBuildDataMutation() {
     mutationFn: (payload: DataBuildRequest) => triggerDataBuild(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.dataStatus })
+    },
+  })
+}
+
+/** One query per job, so every route card can draw its own line from its job's GeoJSON. */
+export function useJobRoutesQueries(jobIds: string[]) {
+  return useQueries({
+    queries: jobIds.map((jobId) => ({
+      queryKey: queryKeys.jobRoutes(jobId),
+      queryFn: () => fetchJobRoutes(jobId),
+      staleTime: 5 * 60 * 1000,
+    })),
+  })
+}
+
+export function useRoutesQuery(statuses?: RouteStatus[]) {
+  return useQuery({
+    queryKey: queryKeys.routes(statuses),
+    queryFn: () => fetchRoutes(statuses),
+  })
+}
+
+export function useRenameRouteMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: { routeId: string; userTitle: string | null }) =>
+      renameRoute(payload.routeId, payload.userTitle),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["routes"] })
+    },
+  })
+}
+
+export function useChooseRouteMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (routeId: string) => chooseRoute(routeId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["routes"] })
+    },
+  })
+}
+
+export function useUploadRunMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (file: File) => uploadRun(file),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs })
+    },
+  })
+}
+
+export function useConfirmRunMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: { runId: string; routeId: string | null }) =>
+      confirmRun(payload.runId, payload.routeId),
+    onSuccess: (_data, payload) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.run(payload.runId) })
+      void queryClient.invalidateQueries({ queryKey: ["routes"] })
+    },
+  })
+}
+
+export function useRunsQuery() {
+  return useQuery({ queryKey: queryKeys.runs, queryFn: fetchRuns })
+}
+
+export function useRunQuery(runId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.run(runId ?? ""),
+    queryFn: () => fetchRun(runId!),
+    enabled: Boolean(runId) && enabled,
+  })
+}
+
+/** Polls while the analysis runs; stops as soon as it is done or has failed. */
+export function useRunStatusQuery(runId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.runStatus(runId ?? ""),
+    queryFn: () => fetchRunStatus(runId!),
+    enabled: Boolean(runId) && enabled,
+    refetchInterval: (query) => {
+      const state = query.state.data?.state
+      return state === "done" || state === "error" ? false : 1500
+    },
+  })
+}
+
+export function useUpdateRunEventMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: { runId: string; eventId: number; body: EventUpdate }) =>
+      updateRunEvent(payload.runId, payload.eventId, payload.body),
+    onSuccess: (_data, payload) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.run(payload.runId) })
+    },
+  })
+}
+
+export function useLearnRunMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (runId: string) => learnRun(runId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["routes"] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.learned })
+    },
+  })
+}
+
+export function useDeleteRunMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (runId: string) => deleteRun(runId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs })
+    },
+  })
+}
+
+export function useLearnedQuery() {
+  return useQuery({ queryKey: queryKeys.learned, queryFn: fetchLearned })
+}
+
+export function useSetLearnedEnabledMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: { itemId: string; enabled: boolean }) =>
+      setLearnedEnabled(payload.itemId, payload.enabled),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.learned })
+    },
+  })
+}
+
+export function useDeleteLearnedMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (itemId: string) => deleteLearned(itemId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.learned })
     },
   })
 }

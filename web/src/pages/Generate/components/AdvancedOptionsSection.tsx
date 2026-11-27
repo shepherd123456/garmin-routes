@@ -11,6 +11,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
+import { Switch } from "@/components/ui/switch"
 import { copy } from "@/lib/copy"
 import type { GenerateFormValues } from "../schema"
 
@@ -222,6 +223,28 @@ export function AdvancedOptionsSection({
                 <p className="text-xs text-destructive">{errors.radius_m.message}</p>
               )}
             </div>
+          </div>
+
+          <div className="space-y-1 border-t pt-4">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="use-learning-switch" className="text-xs">
+                {copy.generate.advanced.useLearningLabel}
+              </Label>
+              <Controller
+                control={control}
+                name="use_learning"
+                render={({ field }) => (
+                  <Switch
+                    id="use-learning-switch"
+                    checked={field.value}
+                    onCheckedChange={(checked) => field.onChange(checked)}
+                  />
+                )}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {copy.generate.advanced.useLearningHelp}
+            </p>
           </div>
         </div>
       )}

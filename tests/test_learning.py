@@ -355,7 +355,7 @@ def _saved_run(store: LearningStore) -> str:
 
 def test_store_roundtrip_relabel_and_cascade(tmp_path: Path) -> None:
     store = LearningStore(tmp_path / "learning.sqlite")
-    assert store.schema_version == 2
+    assert store.schema_version == 3
     run_id = _saved_run(store)
     run = store.get_run(run_id)
     assert run["state"] == "done"
@@ -393,11 +393,11 @@ def test_store_roundtrip_relabel_and_cascade(tmp_path: Path) -> None:
 def test_store_migrations_are_idempotent_and_upgrade_old_files(tmp_path: Path) -> None:
     path = tmp_path / "db.sqlite"
     LearningStore(path)
-    assert LearningStore(path).schema_version == 2  # reopening changes nothing
+    assert LearningStore(path).schema_version == 3  # reopening changes nothing
     old = tmp_path / "fresh.sqlite"
     with sqlite3.connect(old) as conn:
         conn.execute("PRAGMA user_version = 0")
-    assert LearningStore(old).schema_version == 2
+    assert LearningStore(old).schema_version == 3
 
 
 # ---------------------------------------------------------------- worker, API, CLI
