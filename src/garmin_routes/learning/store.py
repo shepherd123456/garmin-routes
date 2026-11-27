@@ -271,6 +271,30 @@ class LearningStore:
             event.pop("extra_json")
         return run
 
+    def learned_events(self) -> list[dict[str, Any]]:
+        """Every event of a finished run, with its run id and the run's date (for decay)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT e.*, r.created_at AS run_created_at FROM events e "
+                "JOIN runs r ON r.id = e.run_id WHERE r.state = 'done' "
+                "ORDER BY r.created_at, e.id"
+            ).fetchall()
+        events: list[dict[str, Any]] = []
+        for row in rows:
+            event = dict(row)
+            event["extra"] = json.loads(event.pop("extra_json") or "{}")
+            event["confirmed"] = bool(event["confirmed"])
+            events.append(event)
+        return events
+
+    def edge_pass_counts(self) -> dict[tuple[int, int], int]:
+        """How many runs passed each directed edge, from the per-run edge statistics."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT u, v, COUNT(DISTINCT run_id) AS runs FROM edge_stats GROUP BY u, v"
+            ).fetchall()
+        return {(int(row["u"]), int(row["v"])): int(row["runs"]) for row in rows}
+
     def update_event(
         self,
         run_id: str,

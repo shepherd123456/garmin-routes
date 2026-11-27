@@ -5,6 +5,7 @@ import csv
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
 import click
 from rich.console import Console
@@ -15,10 +16,26 @@ from garmin_routes.exceptions import RoutePlannerError
 from garmin_routes.extract import LoopMapLoader
 from garmin_routes.geocoding import NominatimGeocoder
 from garmin_routes.gpx import GpxExporter
-from garmin_routes.loops import LoopPlanner, LoopResult, width_limit_hint
+from garmin_routes.loops import LoopPlanner, LoopResult, learning_used_hint, width_limit_hint
 from garmin_routes.map_export import write_loops_map
 
 _PROFILE_CHOICES = [p.value for p in LoopProfile]
+
+
+def _learned_model() -> Any:
+    """What earlier runs taught the planner, or None when there is nothing (or no database)."""
+    from garmin_routes.api.settings import Settings
+    from garmin_routes.learning.model import build_learned_model
+    from garmin_routes.learning.store import LearningStore
+
+    try:
+        db_path = Settings().learning_db_path
+        if not db_path.is_file():
+            return None
+        model = build_learned_model(LearningStore(db_path))
+    except Exception:  # noqa: BLE001 - planning must never fail because of learned data
+        return None
+    return None if model.is_empty else model
 
 
 def _parse_profiles(raw: str) -> list[LoopProfile]:
@@ -146,6 +163,12 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
     help="Avoid turns: 0 = off (node-based routing), 1 to 3 = increasingly straight routes.",
 )
 @click.option(
+    "--no-learning",
+    "no_learning",
+    is_flag=True,
+    help="Ignore what earlier runs taught the planner (stops, blockages, liked stretches).",
+)
+@click.option(
     "--avoid-soft-surfaces",
     is_flag=True,
     help="Never route over soft surfaces (grass, ground, dirt, earth, mud, sand).",
@@ -174,6 +197,7 @@ def main(
     min_reach_ratio: float,
     min_width: float,
     straightness: int,
+    no_learning: bool,
     avoid_soft_surfaces: bool,
     out_dir: str,
     radius: int | None,
@@ -233,6 +257,7 @@ def main(
             min_path_width_m=min_width,
             avoid_soft_surfaces=avoid_soft_surfaces,
             straightness=straightness,
+            learned=None if no_learning else _learned_model(),
         )
     except RoutePlannerError as exc:
         click.echo(f"Error: {exc}", err=True)
@@ -244,6 +269,10 @@ def main(
         else:
             click.echo("No loops could be generated within the requested tolerance.", err=True)
         sys.exit(1)
+
+    learned_used = sum(r.learned_items_used for r in results)
+    if learned_used:
+        click.echo(learning_used_hint(learned_used))
 
     output_dir = Path(out_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

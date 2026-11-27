@@ -74,17 +74,22 @@ class EdgeGraph:
     def n_arcs(self) -> int:
         return int(self.arc_dst.shape[0])
 
-    def search(self, source: int, edge_cost: np.ndarray) -> EdgeSearch | None:
+    def search(
+        self, source: int, edge_cost: np.ndarray, node_cost: np.ndarray | None = None
+    ) -> EdgeSearch | None:
         """Dijkstra from graph node source. edge_cost is indexed by node-CSR edge position.
 
         An arc e1 -> e2 carries cost(e1) + penalty(e1, e2), so every source edge starts at 0
-        and the cost of the last edge is added when the target node is read out.
+        and the cost of the last edge is added when the target node is read out. node_cost,
+        when given, adds the cost of the node the transition passes through (learned waiting).
         """
         first, last = int(self.indptr[source]), int(self.indptr[source + 1])
         if first == last:
             return None
         m = self.edge_head.shape[0]
         data = edge_cost[self.arc_src] + self.arc_penalty
+        if node_cost is not None:
+            data = data + node_cost[self.edge_head[self.arc_src]]
         graph = scipy.sparse.csr_matrix((data, self.arc_dst, self.arc_indptr), shape=(m, m))
         dist, preds, _ = scipy.sparse.csgraph.dijkstra(
             graph,

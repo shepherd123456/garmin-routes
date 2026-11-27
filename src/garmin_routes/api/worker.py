@@ -31,6 +31,7 @@ from garmin_routes.exceptions import RoutingError
 from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore, get_data_dir
 from garmin_routes.gpx import GpxExporter
 from garmin_routes.learning.analysis import run_analysis
+from garmin_routes.learning.model import LearnedModel, build_learned_model
 from garmin_routes.learning.models import AnalysisError
 from garmin_routes.learning.registry import RouteRegistry
 from garmin_routes.learning.store import LearningStore
@@ -48,6 +49,18 @@ from garmin_routes.naming import (
 from garmin_routes.osm import get_cache_dir
 
 logger = logging.getLogger(__name__)
+
+
+def _load_learned_model(data_dir: Path) -> LearnedModel | None:
+    """Read the learned penalties, or None when there is no usable learning database."""
+    db_path = data_dir / "learning.sqlite"
+    if not db_path.is_file():
+        return None
+    try:
+        return build_learned_model(LearningStore(db_path))
+    except Exception:  # noqa: BLE001 - planning must never fail because of learned data
+        logger.warning("Failed to build the learned model from %s", db_path, exc_info=True)
+        return None
 
 
 def _compute_target_lengths(min_km: float, max_km: float, steps: int) -> list[float]:
@@ -143,6 +156,8 @@ def _build_routes_geojson(
                         if res.sharp_turns_per_km is not None
                         else None
                     ),
+                    expected_stop_s=round(res.expected_stop_s, 1),
+                    learned_items_used=res.learned_items_used,
                     code=naming.code if naming else None,
                     title=naming.title if naming else None,
                     landmarks=naming.landmarks if naming else [],
@@ -278,6 +293,11 @@ def execute_job(
         extra_kwargs: dict[str, Any] = dict(width_kwargs)
         if request.straightness != 1:
             extra_kwargs["straightness"] = request.straightness
+        if request.use_learning:
+            # Applied at routing time only: nothing learned ever enters a graph cache key.
+            learned = _load_learned_model(data_dir)
+            if learned is not None and not learned.is_empty:
+                extra_kwargs["learned"] = learned
         results = planner.build_loops(
             start=start_coord,
             targets_km=targets_km,
@@ -333,6 +353,11 @@ def execute_job(
                 desc += (
                     f" | Turns/km: {res.turns_per_km:.1f}"
                     f" | Sharp turns/km: {res.sharp_turns_per_km or 0.0:.1f}"
+                )
+            if res.learned_items_used:
+                desc += (
+                    f" | Expected stops: {res.expected_stop_s:.0f} s"
+                    f" | Learned items: {res.learned_items_used}"
                 )
             route_naming = namings[route_id]
             exporter.write(

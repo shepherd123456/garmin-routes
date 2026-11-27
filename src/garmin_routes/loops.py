@@ -36,6 +36,12 @@ from garmin_routes.edge_routing import (
 )
 from garmin_routes.exceptions import RoutingError
 from garmin_routes.geometry import haversine, path_length_m, simplify_rdp
+from garmin_routes.learning.model import (
+    FALLBACK_RADIUS_M,
+    LearnedEdge,
+    LearnedModel,
+    LearnedNode,
+)
 from garmin_routes.models import Coordinate, Route, Waypoint
 from garmin_routes.turns import compute_turn_metrics
 
@@ -73,6 +79,28 @@ def _edge_is_soft(data: dict[str, Any]) -> bool:
     return is_soft_surface(data) if raw is None else _truthy(raw)
 
 
+def _edge_way_id(data: dict[str, Any]) -> int | None:
+    raw = data.get("way_id")
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _point_segment_dist_m(
+    px: float, py: float, ax: float, ay: float, bx: float, by: float
+) -> float:
+    """Distance of a projected point from the segment a-b, all in local metres."""
+    dx, dy = bx - ax, by - ay
+    span = dx * dx + dy * dy
+    if span <= 0.0:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / span))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
 def width_limit_hint(min_path_width_m: float, avoid_soft_surfaces: bool) -> str:
     """Czech message explaining that the width constraints may be too strict."""
     if min_path_width_m > 0.0:
@@ -92,6 +120,15 @@ def width_limit_hint(min_path_width_m: float, avoid_soft_surfaces: bool) -> str:
     return "Žádná trasa nevyhovuje."
 
 
+def learning_used_hint(items: int) -> str:
+    """Czech status message telling the user that past runs shaped these routes."""
+    if items == 1:
+        return "Trasy berou v potaz 1 poznatek z dřívějších běhů."
+    if items < 5:
+        return f"Trasy berou v potaz {items} poznatky z dřívějších běhů."
+    return f"Trasy berou v potaz {items} poznatků z dřívějších běhů."
+
+
 @dataclass(slots=True)
 class _ProfileGraph:
     """Precomputed sparse CSR representation and metadata for one LoopProfile."""
@@ -106,6 +143,13 @@ class _ProfileGraph:
     edge_width_estimated: np.ndarray
     edge_geom_coords: list[list[Coordinate] | None]
     edge_canonical: list[tuple[int, int]]
+    # Learned data, applied at routing time only (never part of any graph cache key).
+    edge_cost_arc: np.ndarray  # edge costs without the node stop costs, for arc routing
+    node_stop_cost: np.ndarray  # expected waiting per node, in metre equivalents
+    node_stop_s: np.ndarray  # expected waiting per node, in seconds
+    edge_items: np.ndarray  # learned items behind each edge
+    node_items: np.ndarray  # learned items behind each node
+    learned: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +172,8 @@ class LoopCandidate:
     turns_per_km: float | None = None
     sharp_turns_per_km: float | None = None
     node_ids: tuple[int, ...] = ()
+    expected_stop_s: float = 0.0
+    learned_items_used: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +196,8 @@ class LoopResult:
     turns_per_km: float | None = None
     sharp_turns_per_km: float | None = None
     node_ids: tuple[int, ...] = ()
+    expected_stop_s: float = 0.0
+    learned_items_used: int = 0
 
 
 def _end_bearings(
@@ -227,6 +275,7 @@ class LoopPlanner:
         self._node_xy: np.ndarray = np.empty((0, 2), dtype=np.float64)
         self._kdtree: scipy.spatial.cKDTree | None = None
         self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
+        self._learned: LearnedModel | None = None
 
     @staticmethod
     def _filter_graph_by_width(
@@ -248,6 +297,33 @@ class LoopPlanner:
             keep.append(key)
         if not keep:
             raise RoutingError(width_limit_hint(min_path_width_m, avoid_soft_surfaces))
+        return graph.edge_subgraph(keep)
+
+    @staticmethod
+    def _filter_graph_by_learning(
+        graph: nx.MultiDiGraph | nx.Graph, learned: LearnedModel
+    ) -> nx.MultiDiGraph | nx.Graph:
+        """Remove edges that earlier runs found permanently blocked, like the width filter."""
+        if graph.is_multigraph():
+            edge_iter = (((u, v, k), u, v, d) for u, v, k, d in graph.edges(keys=True, data=True))
+        else:
+            edge_iter = (((u, v), u, v, d) for u, v, d in graph.edges(data=True))
+        keep = []
+        removed = 0
+        for key, u, v, data in edge_iter:
+            entry = learned.edge_entry(u, v, _edge_way_id(data))
+            if entry is not None and entry.blocked:
+                removed += 1
+                continue
+            keep.append(key)
+        if removed == 0:
+            return graph
+        if not keep:
+            raise RoutingError(
+                "Všechny cesty v okolí jsou podle dřívějších běhů zablokované. "
+                "Zkus naplánovat trasu bez učení z běhů."
+            )
+        logger.info("Learned model removed %d permanently blocked edge(s)", removed)
         return graph.edge_subgraph(keep)
 
     def _prepare_for_area(
@@ -288,6 +364,8 @@ class LoopPlanner:
             working_graph = self._filter_graph_by_width(
                 working_graph, min_path_width_m, avoid_soft_surfaces
             )
+        if self._learned is not None and self._learned.edges:
+            working_graph = self._filter_graph_by_learning(working_graph, self._learned)
         self._graph = self._largest_connected_component(working_graph)
         if "crs" not in self._graph.graph:
             self._graph.graph["crs"] = "epsg:4326"
@@ -416,10 +494,91 @@ class LoopPlanner:
                 return pts
         return None
 
+    def _learned_coordinate_matches(
+        self, learned: LearnedModel
+    ) -> tuple[dict[tuple[int, int], LearnedEdge], dict[int, LearnedNode]]:
+        """Match items whose node ids are gone (rebuilt map) to what is within 10 m now."""
+        edge_hits: dict[tuple[int, int], LearnedEdge] = {}
+        node_hits: dict[int, LearnedNode] = {}
+        if self._kdtree is None:
+            return edge_hits, node_hits
+
+        for anchor in learned.node_anchors:
+            if anchor.node is None or anchor.node in self._node_to_idx:
+                continue  # either unusable or already matched by its node id
+            entry = learned.nodes.get(anchor.node)
+            if entry is None:
+                continue
+            px, py = anchor.lon * self._kx, anchor.lat * self._ky
+            dist, idx = self._kdtree.query([px, py])
+            if float(dist) <= FALLBACK_RADIUS_M:
+                node_hits[int(idx)] = entry
+
+        for anchor in learned.edge_anchors:
+            key = anchor.edge
+            if key is None or (key[0] in self._node_to_idx and key[1] in self._node_to_idx):
+                continue
+            entry = learned.edges.get(key)
+            if entry is None:
+                continue
+            px, py = anchor.lon * self._kx, anchor.lat * self._ky
+            best: tuple[float, tuple[int, int]] | None = None
+            for near in self._kdtree.query_ball_point([px, py], r=FALLBACK_RADIUS_M + 200.0):
+                node_id = self._node_ids[int(near)]
+                for other in self._graph.neighbors(node_id):
+                    u_idx = int(near)
+                    v_idx = self._node_to_idx[other]
+                    dist = _point_segment_dist_m(
+                        px,
+                        py,
+                        self._node_xy[u_idx, 0],
+                        self._node_xy[u_idx, 1],
+                        self._node_xy[v_idx, 0],
+                        self._node_xy[v_idx, 1],
+                    )
+                    if dist <= FALLBACK_RADIUS_M and (best is None or dist < best[0]):
+                        best = (dist, (u_idx, v_idx))
+            if best is not None:
+                u_idx, v_idx = best[1]
+                edge_hits[(u_idx, v_idx)] = entry
+                edge_hits[(v_idx, u_idx)] = entry
+        if edge_hits or node_hits:
+            logger.info(
+                "Learned model matched %d edge(s) and %d node(s) by coordinates",
+                len(edge_hits),
+                len(node_hits),
+            )
+        return edge_hits, node_hits
+
+    def _learned_node_costs(
+        self, learned: LearnedModel, node_hits: dict[int, LearnedNode]
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Expected waiting per node index: metre equivalents, seconds and item counts."""
+        n = len(self._node_ids)
+        cost = np.zeros(n, dtype=np.float64)
+        seconds = np.zeros(n, dtype=np.float64)
+        items = np.zeros(n, dtype=np.int32)
+        for idx, node_id in enumerate(self._node_ids):
+            entry = learned.node_entry(node_id) or node_hits.get(idx)
+            if entry is None:
+                continue
+            cost[idx] = entry.cost_m
+            seconds[idx] = entry.stop_s
+            items[idx] = entry.items
+        return cost, seconds, items
+
     def _prepare_profile_graph(self, profile: LoopProfile) -> _ProfileGraph:
         n = len(self._node_ids)
         best_edges: dict[tuple[int, int], tuple[float, dict[str, Any]]] = {}
         directed = self._graph.is_directed()
+        learned = self._learned
+        if learned is not None and learned.is_empty:
+            learned = None
+        edge_hits: dict[tuple[int, int], LearnedEdge] = {}
+        node_hits: dict[int, LearnedNode] = {}
+        if learned is not None:
+            edge_hits, node_hits = self._learned_coordinate_matches(learned)
+        learned_by_pair: dict[tuple[int, int], LearnedEdge] = {}
 
         if self._graph.is_multigraph():
             edge_iter = ((u, v, data) for u, v, _, data in self._graph.edges(keys=True, data=True))
@@ -432,6 +591,15 @@ class LoopPlanner:
             if u_idx == v_idx:
                 continue
             cost = float(compute_edge_cost(data, profile))
+            if learned is not None:
+                entry = learned.edge_entry(u, v, _edge_way_id(data)) or edge_hits.get(
+                    (u_idx, v_idx)
+                )
+                if entry is not None:
+                    cost *= entry.multiplier
+                    learned_by_pair[(u_idx, v_idx)] = entry
+                    if not directed:
+                        learned_by_pair[(v_idx, u_idx)] = entry
             prev = best_edges.get((u_idx, v_idx))
             if prev is None or cost < prev[0]:
                 best_edges[(u_idx, v_idx)] = (cost, data)
@@ -456,6 +624,22 @@ class LoopPlanner:
             for pos in range(start_off, end_off):
                 v_idx = int(base_csr.indices[pos])
                 edge_idx_map[(u_idx, v_idx)] = pos
+
+        # Learned data enters here, at routing time: the edge multipliers are already in the
+        # costs above, the node stop costs are added to every incoming edge, and edge_cost_arc
+        # keeps the costs without them for the arc-transition form used by edge-based routing.
+        node_stop_cost = np.zeros(n, dtype=np.float64)
+        node_stop_s = np.zeros(n, dtype=np.float64)
+        node_items = np.zeros(n, dtype=np.int32)
+        edge_items = np.zeros(nnz, dtype=np.int32)
+        edge_cost_arc = base_csr.data.copy()
+        if learned is not None:
+            node_stop_cost, node_stop_s, node_items = self._learned_node_costs(learned, node_hits)
+            base_csr.data = base_csr.data + node_stop_cost[base_csr.indices]
+            for pair, entry in learned_by_pair.items():
+                pos = edge_idx_map.get(pair)
+                if pos is not None:
+                    edge_items[pos] = entry.items
 
         edge_rev_idx = np.full(nnz, -1, dtype=np.int32)
         edge_length = np.empty(nnz, dtype=np.float64)
@@ -492,6 +676,12 @@ class LoopPlanner:
             edge_width_estimated=edge_width_estimated,
             edge_geom_coords=edge_geom_coords,
             edge_canonical=edge_canonical,
+            edge_cost_arc=edge_cost_arc,
+            node_stop_cost=node_stop_cost,
+            node_stop_s=node_stop_s,
+            edge_items=edge_items,
+            node_items=node_items,
+            learned=learned is not None,
         )
 
     def _edge_bearings(self, pg: _ProfileGraph) -> tuple[np.ndarray, np.ndarray]:
@@ -558,7 +748,11 @@ class LoopPlanner:
             pg.base_csr.nnz,
             self._edge_graph.n_arcs,
         )
-        self._edge_start = self._edge_graph.search(start_idx, pg.base_csr.data)
+        self._edge_start = self._edge_graph.search(
+            start_idx,
+            pg.edge_cost_arc,
+            node_cost=pg.node_stop_cost if pg.learned else None,
+        )
 
     @staticmethod
     def _reject_sharp_turn_candidates(candidates: list[LoopCandidate]) -> list[LoopCandidate]:
@@ -605,9 +799,17 @@ class LoopPlanner:
             copy=False,
         )
 
+        # Node stop costs sit in work_csr (incoming edge) for node-based routing; arc routing
+        # gets them separately, on the transition through the node, from work_arc.
+        work_arc = profile_graph.edge_cost_arc.copy() if profile_graph.learned else work_data
+        arc_node_cost = profile_graph.node_stop_cost if profile_graph.learned else None
+
         legs = [start_idx, *via_indices, start_idx]
         edge_idx_map = profile_graph.edge_idx_map
         edge_rev_idx = profile_graph.edge_rev_idx
+        expected_stop_s = 0.0
+        learned_edges_seen: set[int] = set()
+        learned_nodes_seen: set[int] = set()
 
         traversed_edges: list[tuple[int, int]] = []
         edge_lengths: list[float] = []
@@ -626,7 +828,7 @@ class LoopPlanner:
                 search = (
                     self._edge_start
                     if leg_idx == 0 and not traversed_edges
-                    else self._edge_graph.search(a, work_csr.data)
+                    else self._edge_graph.search(a, work_arc, node_cost=arc_node_cost)
                 )
                 node_path = None if search is None else self._edge_graph.path_to(search, b)
             else:
@@ -657,6 +859,13 @@ class LoopPlanner:
                 green_share = float(profile_graph.edge_green_share[e_idx])
                 is_unpaved = bool(profile_graph.edge_unpaved[e_idx])
 
+                if profile_graph.learned:
+                    expected_stop_s += float(profile_graph.node_stop_s[v_idx])
+                    if profile_graph.node_items[v_idx]:
+                        learned_nodes_seen.add(v_idx)
+                    if profile_graph.edge_items[e_idx]:
+                        learned_edges_seen.add(e_idx)
+
                 traversed_edges.append(profile_graph.edge_canonical[e_idx])
                 edge_lengths.append(seg_len)
                 green_lengths.append(seg_len * green_share)
@@ -681,6 +890,10 @@ class LoopPlanner:
                 rev_idx = int(edge_rev_idx[e_idx])
                 if rev_idx >= 0:
                     work_csr.data[rev_idx] *= _REUSE_PENALTY
+                if work_arc is not work_data:
+                    work_arc[e_idx] *= _REUSE_PENALTY
+                    if rev_idx >= 0:
+                        work_arc[rev_idx] *= _REUSE_PENALTY
 
         if len(track) < 2:
             return None
@@ -752,6 +965,11 @@ class LoopPlanner:
             turns_per_km=None if turn_metrics is None else turn_metrics.turns_per_km,
             sharp_turns_per_km=None if turn_metrics is None else turn_metrics.sharp_turns_per_km,
             node_ids=tuple(route_node_ids),
+            expected_stop_s=expected_stop_s,
+            learned_items_used=(
+                sum(int(profile_graph.node_items[i]) for i in learned_nodes_seen)
+                + sum(int(profile_graph.edge_items[e]) for e in learned_edges_seen)
+            ),
         )
 
     def _find_green_hotspots(
@@ -1203,6 +1421,7 @@ class LoopPlanner:
         min_path_width_m: float = 0.0,
         avoid_soft_surfaces: bool = False,
         straightness: int = 1,
+        learned: LearnedModel | None = None,
     ) -> list[LoopResult]:
         """Generate and select diverse running loops for each profile and target distance.
 
@@ -1211,7 +1430,11 @@ class LoopPlanner:
 
         straightness (0..3) adds turn penalties to the routing: 0 keeps plain node-based routing,
         1 to 3 route on directed edges and make turns progressively more expensive.
+
+        learned, when given, makes the planner avoid what earlier runs taught it: edges get a
+        multiplier, nodes an expected waiting cost, and permanently blocked edges are dropped.
         """
+        self._learned = learned if learned is not None and not learned.is_empty else None
         if not 0 <= straightness <= _MAX_STRAIGHTNESS:
             raise RoutingError(f"Hladkost tras musí být v rozmezí 0 až {_MAX_STRAIGHTNESS}.")
         self._straightness = int(straightness)
@@ -1343,6 +1566,8 @@ class LoopPlanner:
                             turns_per_km=cand.turns_per_km,
                             sharp_turns_per_km=cand.sharp_turns_per_km,
                             node_ids=cand.node_ids,
+                            expected_stop_s=cand.expected_stop_s,
+                            learned_items_used=cand.learned_items_used,
                         )
                     )
 
@@ -1390,4 +1615,8 @@ class LoopPlanner:
                 progress_cb(
                     "routing", 1.0, f"Generated {len(results)} loop(s) ({total_elapsed:.1f}s)"
                 )
+            used = sum(r.learned_items_used for r in results)
+            if self._learned is not None and used:
+                progress_cb("routing", 1.0, learning_used_hint(used))
+        self._learned = None
         return results

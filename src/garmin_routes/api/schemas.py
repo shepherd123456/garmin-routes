@@ -60,6 +60,8 @@ class JobCreateRequest(BaseModel):
     min_path_width_m: float = Field(default=0.0, ge=0.0, le=6.0)
     avoid_soft_surfaces: bool = False
     straightness: int = Field(default=1, ge=0, le=3)
+    # Use what earlier runs taught the planner (stops, blockages, liked and unpleasant stretches).
+    use_learning: bool = True
 
     @model_validator(mode="after")
     def _validate_ranges(self) -> JobCreateRequest:
@@ -102,6 +104,8 @@ class RouteFeatureProperties(BaseModel):
     title: str | None = None
     landmarks: list[str] = []
     gpx_filename: str | None = None
+    expected_stop_s: float | None = None
+    learned_items_used: int | None = None
 
 
 class StartFeatureProperties(BaseModel):
