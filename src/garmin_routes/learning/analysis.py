@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -141,8 +142,10 @@ def analyse_trace(
     progress_cb: ProgressCb = _noop,
 ) -> AnalysisResult:
     """Run matching, event detection and metrics for an already loaded trace and graph."""
+    started = time.perf_counter()
     progress_cb("match", 0.40, "Přiřazuji záznam k mapě…")
     match = match_trace(graph, trace)
+    matched = time.perf_counter()
 
     plan_edges: list[Edge] = []
     if plan is not None:
@@ -161,6 +164,11 @@ def analyse_trace(
     progress_cb("metrics", 0.90, "Počítám statistiky…")
     metrics = compute_metrics(trace, events, match, plan_edges or None, graph)
     edge_stats = compute_edge_stats(trace, match, graph)
+    print(
+        f"Analýza běhu: přiřazení k mapě {matched - started:.1f} s, "
+        f"události a statistiky {time.perf_counter() - matched:.1f} s",
+        flush=True,
+    )
     return AnalysisResult(
         started_at=trace.start_time.isoformat(timespec="seconds"),
         metrics=metrics,
@@ -209,6 +217,7 @@ def run_analysis(
     from garmin_routes.api.locks import country_build_lock
     from garmin_routes.api.storage import write_tile_status
 
+    run_started = time.perf_counter()
     progress_cb("read", 0.05, "Čtu záznam aktivity…")
     trace = load_trace(data, filename)
     plan = load_plan_ref(jobs_dir, route_id) if route_id else None
@@ -253,6 +262,7 @@ def run_analysis(
             context_points = (
                 store.load_context_points(tile_dir, center, radius_m) if tile_dir else []
             )
+    print(f"Analýza běhu: mapa načtena za {time.perf_counter() - run_started:.1f} s", flush=True)
     result = analyse_trace(trace, graph, plan, context_points or [], progress_cb)
     progress_cb("done", 1.0, "Hotovo")
     return result

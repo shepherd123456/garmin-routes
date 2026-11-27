@@ -12,6 +12,7 @@ import numpy as np
 import shapely
 from leuvenmapmatching.map.inmem import InMemMap
 from leuvenmapmatching.matcher.distance import DistanceMatcher
+from scipy.spatial import cKDTree
 
 from garmin_routes.learning.models import AnalysisError, Edge, EdgeVisit, MatchResult, Trace
 
@@ -19,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 CORRIDOR_M = 150.0
 SIMPLIFY_M = 4.0
+CORRIDOR_SAMPLE_M = 20.0
 MIN_POINT_SPACING_M = 6.0
 _LAT_M = 110_540.0
 _LON_M = 111_320.0
@@ -67,21 +69,70 @@ def edge_length_m(data: dict[str, Any], coords: Sequence[tuple[float, float]]) -
     )
 
 
+def _edge_bounds(graph: nx.MultiDiGraph, u: int, v: int, data: dict[str, Any]) -> tuple[
+    float, float, float, float
+]:
+    geom = data.get("geometry")
+    if geom is not None:
+        return geom.bounds
+    a, b = graph.nodes[u], graph.nodes[v]
+    return (min(a["x"], b["x"]), min(a["y"], b["y"]), max(a["x"], b["x"]), max(a["y"], b["y"]))
+
+
+def _densify(xy: np.ndarray, owner: np.ndarray, spacing_m: float) -> tuple[np.ndarray, np.ndarray]:
+    """Points at most spacing_m apart along every polyline (rows of xy grouped by owner)."""
+    if len(xy) < 2:
+        return xy, owner
+    a, b = xy[:-1], xy[1:]
+    same = owner[:-1] == owner[1:]
+    seg_len = np.hypot(*(b - a).T)
+    steps = np.where(same, np.maximum(1, np.ceil(seg_len / spacing_m)), 0).astype(np.int64)
+    seg = np.repeat(np.arange(len(a)), steps)
+    first = np.cumsum(steps) - steps
+    t = (np.arange(len(seg)) - np.repeat(first, steps)) / np.repeat(steps, steps)
+    points = a[seg] + (b[seg] - a[seg]) * t[:, None]
+    last = np.append(owner[1:] != owner[:-1], True)  # the final vertex of each polyline
+    return (
+        np.vstack((points, xy[last])),
+        np.concatenate((owner[seg], owner[last])),
+    )
+
+
 def corridor_edges(
     graph: nx.MultiDiGraph, lat: np.ndarray, lon: np.ndarray, margin_m: float = CORRIDOR_M
 ) -> set[Edge]:
-    """Directed edges that pass within margin_m of the polyline lat/lon."""
+    """Directed edges that pass within margin_m of the polyline lat/lon (about, +20 m)."""
     lat0 = float(lat.mean())
     kx = _LON_M * max(0.01, math.cos(math.radians(lat0)))
-    pts = np.column_stack((lon * kx, lat * _LAT_M))
-    line = shapely.linestrings(pts) if len(pts) > 1 else shapely.points(pts[0])
-    zone = shapely.buffer(line, margin_m)
-    edges = list(best_edges(graph).items())
-    geoms = shapely.linestrings(
-        [[(x * kx, y * _LAT_M) for x, y in _edge_coords(graph, u, v, d)] for (u, v), d in edges]
-    )
-    hits = shapely.intersects(geoms, zone)
-    return {edge for (edge, _), hit in zip(edges, hits, strict=True) if hit}
+
+    # Most of the graph lies far from the trace: a cheap box test first.
+    pad_x, pad_y = margin_m / kx, margin_m / _LAT_M
+    x_lo, x_hi = float(lon.min()) - pad_x, float(lon.max()) + pad_x
+    y_lo, y_hi = float(lat.min()) - pad_y, float(lat.max()) + pad_y
+    near: list[tuple[Edge, dict[str, Any]]] = []
+    for edge, data in best_edges(graph).items():
+        min_x, min_y, max_x, max_y = _edge_bounds(graph, edge[0], edge[1], data)
+        if max_x >= x_lo and min_x <= x_hi and max_y >= y_lo and min_y <= y_hi:
+            near.append((edge, data))
+    if not near:
+        return set()
+
+    # Then a nearest-point test on points sampled along trace and edges (a KD-tree, not a
+    # polygon buffer: buffering a long trace made this step take many seconds).
+    flat: list[tuple[float, float]] = []
+    owner_list: list[int] = []
+    for i, ((u, v), data) in enumerate(near):
+        for x, y in _edge_coords(graph, u, v, data):
+            flat.append((x * kx, y * _LAT_M))
+            owner_list.append(i)
+    edge_xy, edge_owner = _densify(np.asarray(flat), np.asarray(owner_list), CORRIDOR_SAMPLE_M)
+    trace_xy = np.column_stack((lon * kx, lat * _LAT_M))
+    trace_xy, _ = _densify(trace_xy, np.zeros(len(trace_xy), dtype=np.int64), CORRIDOR_SAMPLE_M)
+
+    reach = margin_m + CORRIDOR_SAMPLE_M
+    distance, _ = cKDTree(trace_xy).query(edge_xy, distance_upper_bound=reach)
+    hit_owner = np.unique(edge_owner[np.isfinite(distance)])
+    return {near[i][0] for i in hit_owner}
 
 
 class MatchMap:

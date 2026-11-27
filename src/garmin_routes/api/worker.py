@@ -169,6 +169,17 @@ def _build_routes_geojson(
     return RoutesGeoJson(features=features)
 
 
+def _timing_line(job_id: str, started: float, marks: dict[str, float], total_s: float) -> str:
+    """One console line saying where a job spent its time (map, routing, the rest)."""
+    graph_s = marks.get("graph", started) - started
+    routing_s = marks.get("routing", marks.get("graph", started)) - marks.get("graph", started)
+    rest_s = total_s - graph_s - routing_s
+    return (
+        f"Úloha {job_id[:8]}: mapa {graph_s:.1f} s, hledání tras {routing_s:.1f} s, "
+        f"GPX a ukládání {rest_s:.1f} s, celkem {total_s:.1f} s"
+    )
+
+
 def execute_job(
     job_id: str,
     request: JobCreateRequest,
@@ -231,6 +242,7 @@ def execute_job(
             report("routing", 0.70 + 0.20 * clamped, msg)
 
     job_t0 = time.perf_counter()
+    marks: dict[str, float] = {}
     try:
         report("graph", 0.05, "Loading map data...")
         radius_m = (
@@ -266,6 +278,7 @@ def execute_job(
                 progress_cb=on_core_progress,
             )
 
+        marks["graph"] = time.perf_counter()
         registry: RouteRegistry | None = None
         try:
             registry = RouteRegistry(LearningStore(data_dir / "learning.sqlite"))
@@ -312,6 +325,7 @@ def execute_job(
             progress_cb=on_core_progress,
             **extra_kwargs,
         )
+        marks["routing"] = time.perf_counter()
         if not results:
             if width_kwargs:
                 raise RoutingError(
@@ -404,6 +418,7 @@ def execute_job(
 
         total_elapsed = time.perf_counter() - job_t0
         logger.info("Job %s completed %d loop(s) in %.2fs", job_id, len(results), total_elapsed)
+        print(_timing_line(job_id, job_t0, marks, total_elapsed), flush=True)
         try:
             write_status(
                 job_dir,
