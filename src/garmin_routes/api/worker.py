@@ -30,6 +30,7 @@ from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
 from garmin_routes.exceptions import RoutingError
 from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore, get_data_dir
 from garmin_routes.gpx import GpxExporter
+from garmin_routes.hints import route_with_hints
 from garmin_routes.learning.analysis import run_analysis
 from garmin_routes.learning.model import LearnedModel, build_learned_model
 from garmin_routes.learning.models import AnalysisError
@@ -293,11 +294,14 @@ def execute_job(
         extra_kwargs: dict[str, Any] = dict(width_kwargs)
         if request.straightness != 1:
             extra_kwargs["straightness"] = request.straightness
-        if request.use_learning:
-            # Applied at routing time only: nothing learned ever enters a graph cache key.
+        learned: LearnedModel | None = None
+        if request.use_learning or request.hints:
             learned = _load_learned_model(data_dir)
-            if learned is not None and not learned.is_empty:
-                extra_kwargs["learned"] = learned
+            if learned is not None and learned.is_empty:
+                learned = None
+        if request.use_learning and learned is not None:
+            # Applied at routing time only: nothing learned ever enters a graph cache key.
+            extra_kwargs["learned"] = learned
         results = planner.build_loops(
             start=start_coord,
             targets_km=targets_km,
@@ -363,7 +367,11 @@ def execute_job(
             exporter.write(
                 gpx_dir / f"{route_id}.gpx",
                 name=shorten_title(route_naming.title, route_naming.code),
-                route=res.route,
+                route=(
+                    route_with_hints(res.route, res.node_ids, graph, learned)
+                    if request.hints
+                    else res.route
+                ),
                 description=desc,
             )
 

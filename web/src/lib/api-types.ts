@@ -590,6 +590,11 @@ export interface components {
              * @default true
              */
             use_learning: boolean;
+            /**
+             * Hints
+             * @default true
+             */
+            hints: boolean;
         };
         /** JobCreatedResponse */
         JobCreatedResponse: {

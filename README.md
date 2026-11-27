@@ -65,6 +65,8 @@ Pages opened via `file://` send no HTTP `Referer` header, so `tile.openstreetmap
 - `--variants`: Maximum alternatives per profile and target length (default: `2`, each sharing `< 60%` of edges).
 - `--tolerance`: Allowed relative length deviation from target (default: `0.07`, i.e. ±7%).
 - `--min-reach-ratio`: Reject `nature`/`mixed` loops whose max distance from the start is below this fraction of loop length (default: `0.12`).
+- `--no-learning`: Ignore what earlier runs taught the planner (stops, blockages, liked stretches).
+- `--hints` / `--no-hints`: Add hint waypoints to the GPX (default: on, see below).
 - `--out-dir`: Output directory for GPX files, `summary.csv`, and `index.html` (default: `routes`).
 - `--radius`: Map radius in meters around start (default: `0.6 * max_km * 1000`).
 - `--country`: Optional ISO 3166-1 alpha-2 country code filter for Nominatim geocoding.
@@ -73,6 +75,17 @@ Pages opened via `file://` send no HTTP `Referer` header, so `tile.openstreetmap
 - `--region`: Geofabrik region code (`cz`, `sk`, `pl`, `at`, `de`) or path (e.g. `europe/france`).
 - `--refresh-data`: Re-download the Geofabrik extract and rebuild the tile and map caches.
 - `-v`, `--verbose`: Enable debug logging.
+
+### Hint Waypoints in the GPX (`--hints`)
+
+With `--hints` (the default; `hints=true` in the web API) the GPX gets a few named waypoints at places where earlier runs showed trouble:
+
+- at a junction where you were unsure which way to go: `Vlevo`, `Vpravo` or `Rovne`, worked out from the planned path (a change of heading under 30 degrees counts as straight on);
+- at a spot where you learned to wait at least 15 s: `Semafor ~25 s` (`Prejezd ~30 s` for a level crossing).
+
+Names are ASCII only (no diacritics or special characters) and shorter than 20 characters, because watches draw longer names badly. Nothing is added until you have uploaded runs and answered the questions about them, and `--no-hints` switches the waypoints off.
+
+Whether the watch shows these waypoints depends on the model and on how the file gets there. Garmin Connect may ignore or convert waypoints when you import a GPX course, and some watches show them only as points on the map without an alert. If they do not appear, copy the file over USB into the watch's `GARMIN/NewFiles` folder instead (a FIT or TCX course converted from the GPX works the same way); that route keeps the course points as they are.
 
 ### Output Files & Metrics (`routes/index.html`, `summary.csv`, GPX)
 

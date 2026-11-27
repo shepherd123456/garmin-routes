@@ -43,6 +43,7 @@ class LearnedNode:
 
     stop_s: float = 0.0
     items: int = 0
+    label: str | None = None  # what the runner called it, e.g. "traffic_light"
 
     @property
     def cost_m(self) -> float:
@@ -69,6 +70,7 @@ class LearnedModel:
     edge_anchors: list[Anchor] = field(default_factory=list)
     node_anchors: list[Anchor] = field(default_factory=list)
     hints: dict[Edge, str] = field(default_factory=dict)
+    hint_anchors: list[Anchor] = field(default_factory=list)
     items: int = 0
 
     @property
@@ -230,7 +232,9 @@ def build_learned_model(store: LearningStore, now: datetime | None = None) -> Le
         stop_s = expected_stop_seconds(group, passes, node_id, now)
         if stop_s <= 0.0:
             continue
-        model.nodes[node_id] = LearnedNode(stop_s=stop_s, items=len(group))
+        model.nodes[node_id] = LearnedNode(
+            stop_s=stop_s, items=len(group), label=group[0]["label"]
+        )
         model.items += len(group)
 
     for key, group in groups.blocked.items():
@@ -243,8 +247,9 @@ def build_learned_model(store: LearningStore, now: datetime | None = None) -> Le
             model.ways.setdefault(int(way_id), entry)
         model.edge_anchors.append(Anchor(group[0]["lat"], group[0]["lon"], edge=key))
 
-    for key in groups.junctions:
+    for key, group in groups.junctions.items():
         model.hints[key] = "junction"
+        model.hint_anchors.append(Anchor(group[0]["lat"], group[0]["lon"], edge=key))
 
     for (key, label, kind), group in groups.edges.items():
         multiplier = edge_multiplier(label, kind, group, now)

@@ -16,6 +16,7 @@ from garmin_routes.exceptions import RoutePlannerError
 from garmin_routes.extract import LoopMapLoader
 from garmin_routes.geocoding import NominatimGeocoder
 from garmin_routes.gpx import GpxExporter
+from garmin_routes.hints import route_with_hints
 from garmin_routes.loops import LoopPlanner, LoopResult, learning_used_hint, width_limit_hint
 from garmin_routes.map_export import write_loops_map
 
@@ -169,6 +170,13 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
     help="Ignore what earlier runs taught the planner (stops, blockages, liked stretches).",
 )
 @click.option(
+    "--hints/--no-hints",
+    "hints",
+    default=True,
+    show_default=True,
+    help="Add GPX waypoints for confusing turns and learned waits (Semafor ~25 s).",
+)
+@click.option(
     "--avoid-soft-surfaces",
     is_flag=True,
     help="Never route over soft surfaces (grass, ground, dirt, earth, mud, sand).",
@@ -198,6 +206,7 @@ def main(
     min_width: float,
     straightness: int,
     no_learning: bool,
+    hints: bool,
     avoid_soft_surfaces: bool,
     out_dir: str,
     radius: int | None,
@@ -246,6 +255,7 @@ def main(
         )
         click.echo(f"Graph ready: {graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges")
 
+        learned = _learned_model() if (hints or not no_learning) else None
         planner = LoopPlanner(graph)
         results = planner.build_loops(
             start=resolved.coord,
@@ -257,7 +267,7 @@ def main(
             min_path_width_m=min_width,
             avoid_soft_surfaces=avoid_soft_surfaces,
             straightness=straightness,
-            learned=None if no_learning else _learned_model(),
+            learned=None if no_learning else learned,
         )
     except RoutePlannerError as exc:
         click.echo(f"Error: {exc}", err=True)
@@ -300,7 +310,7 @@ def main(
         exporter.write(
             output_dir / res.file_name,
             name=f"{res.profile.value} {res.length_km:.1f} km #{res.variant_index}",
-            route=res.route,
+            route=route_with_hints(res.route, res.node_ids, graph, learned) if hints else res.route,
             description=desc,
         )
 

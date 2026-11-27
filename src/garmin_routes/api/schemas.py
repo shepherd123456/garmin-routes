@@ -62,6 +62,8 @@ class JobCreateRequest(BaseModel):
     straightness: int = Field(default=1, ge=0, le=3)
     # Use what earlier runs taught the planner (stops, blockages, liked and unpleasant stretches).
     use_learning: bool = True
+    # Name the turns and the expected waits at known trouble spots as waypoints in the GPX.
+    hints: bool = True
 
     @model_validator(mode="after")
     def _validate_ranges(self) -> JobCreateRequest:
