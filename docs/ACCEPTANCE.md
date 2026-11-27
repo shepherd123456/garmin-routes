@@ -3,6 +3,8 @@
 Aplikace je hotová, když projdou **všechny** řádky níže. Každý řádek odkazuje na test, který ho hlídá;
 `tests/test_acceptance.py` ověří, že každý odkazovaný test existuje, takže kritérium nelze potichu zrušit.
 
+Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vypíše OK/CHYBA u každého řádku a verdikt HOTOVO / NENÍ HOTOVO).
+
 | ID | Kritérium | Test |
 |----|-----------|------|
 | AC-01 | Pro start a vzdálenost vznikne sada okruhů s GPX a metrikami. | tests/test_api_runner.py::test_execute_job_with_fake_core_writes_artifacts |

@@ -65,3 +65,11 @@ def test_switched_off_items_leave_the_report(tmp_path: Path) -> None:
     assert report.switched_off == 1
     assert all("semafory" not in line for line in report.avoid)
     assert client.get("/api/learned/report").json()["switched_off"] == 1
+
+
+def test_the_acceptance_tool_reads_every_row_of_the_table() -> None:
+    from garmin_routes.tools.acceptance import parse_criteria
+
+    rows = parse_criteria(DOC.read_text(encoding="utf-8"))
+    assert [row[0] for row in rows] == [row[0] for row in _criteria()]
+    assert all(row[1] and row[2] and row[3] for row in rows)
