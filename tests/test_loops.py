@@ -29,7 +29,8 @@ from garmin_routes.loops_cli import main as loops_main
 from garmin_routes.map_export import write_loops_map
 from garmin_routes.models import Coordinate, Route
 from garmin_routes.osm import OverpassClient, enrich_graph_attributes, make_cache_key
-from garmin_routes.show_cli import LocalMapServer, main as show_main
+from garmin_routes.show_cli import LocalMapServer
+from garmin_routes.show_cli import main as show_main
 
 
 def _synthetic_loop_grid(
@@ -52,7 +53,9 @@ def _synthetic_loop_grid(
             c = pos(i, j)
             graph.add_node(i * 100 + j + 1, x=c.lon, y=c.lat)
 
-    def add_edge(u: int, v: int, c_u: Coordinate, c_v: Coordinate, highway: str, surface: str) -> None:
+    def add_edge(
+        u: int, v: int, c_u: Coordinate, c_v: Coordinate, highway: str, surface: str
+    ) -> None:
         length_m = haversine(c_u, c_v)
         graph.add_edge(u, v, length=length_m, highway=highway, surface=surface)
         graph.add_edge(v, u, length=length_m, highway=highway, surface=surface)
@@ -122,7 +125,9 @@ class LoopsAndExtractTests(unittest.TestCase):
         best_far = max(by_profile[LoopProfile.FAR], key=lambda r: r.max_distance_from_start_km)
 
         self.assertGreater(best_nature.green_share_pct, best_far.green_share_pct)
-        self.assertGreater(best_far.max_distance_from_start_km, best_nature.max_distance_from_start_km)
+        self.assertGreater(
+            best_far.max_distance_from_start_km, best_nature.max_distance_from_start_km
+        )
 
     def test_loop_planner_crops_at_routing_time_and_reports_profile_timing(self) -> None:
         big_graph = self.graph.copy()
@@ -130,8 +135,12 @@ class LoopsAndExtractTests(unittest.TestCase):
         far_a, far_b = 900_001, 900_002
         big_graph.add_node(far_a, x=self.start.lon, y=self.start.lat + 0.15)
         big_graph.add_node(far_b, x=self.start.lon + 0.001, y=self.start.lat + 0.15)
-        big_graph.add_edge(far_a, far_b, length=100.0, highway="path", green_share=1.0, unpaved=True)
-        big_graph.add_edge(far_b, far_a, length=100.0, highway="path", green_share=1.0, unpaved=True)
+        big_graph.add_edge(
+            far_a, far_b, length=100.0, highway="path", green_share=1.0, unpaved=True
+        )
+        big_graph.add_edge(
+            far_b, far_a, length=100.0, highway="path", green_share=1.0, unpaved=True
+        )
 
         events: list[tuple[str, float, str]] = []
         planner = LoopPlanner(big_graph)
@@ -337,7 +346,9 @@ class LoopsAndExtractTests(unittest.TestCase):
             self.assertTrue(out_html.exists())
             content = out_html.read_text(encoding="utf-8")
             self.assertIn("leaflet", content.lower())
-            self.assertIn('<meta name="referrer" content="strict-origin-when-cross-origin">', content)
+            self.assertIn(
+                '<meta name="referrer" content="strict-origin-when-cross-origin">', content
+            )
             self.assertIn("OpenStreetMap", content)
             self.assertIn("OpenTopoMap", content)
             self.assertIn("CartoDB Positron", content)

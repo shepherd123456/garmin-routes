@@ -92,13 +92,13 @@ class RoutePlanner:
 
     def _route_through(self, node_ids: Sequence[int], weight: str = "cost") -> list[Coordinate]:
         points: list[Coordinate] = []
-        for a, b in zip(node_ids, node_ids[1:]):
+        for a, b in zip(node_ids, node_ids[1:], strict=False):
             if a == b:
                 continue
             path = ox.shortest_path(self._graph, a, b, weight=weight)
             if path is None:
                 raise RoutingError(f"Nelze najit trasu mezi uzly {a} a {b}.")
-            for u, v in zip(path, path[1:]):
+            for u, v in zip(path, path[1:], strict=False):
                 for coord in self._segment_coords(u, v, weight):
                     if not points or points[-1] != coord:
                         points.append(coord)
@@ -117,7 +117,7 @@ class RoutePlanner:
             if not path:
                 return float("inf")
             total = 0.0
-            for u, v in zip(path, path[1:]):
+            for u, v in zip(path, path[1:], strict=False):
                 data = self._best_edge_data(u, v, "length")
                 if not data:
                     return float("inf")

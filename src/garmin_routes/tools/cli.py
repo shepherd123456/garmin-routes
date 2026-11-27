@@ -27,7 +27,9 @@ def main() -> None:
 
 
 @main.command("clean", help="Vyčistí dočasné soubory a cache projektu (nebo vytvoří ZIP).")
-@click.option("--outputs", is_flag=True, help="Smaže i vygenerované trasy (routes*/, *.gpx, *.zip).")
+@click.option(
+    "--outputs", is_flag=True, help="Smaže i vygenerované trasy (routes*/, *.gpx, *.zip)."
+)
 @click.option(
     "--data",
     is_flag=True,

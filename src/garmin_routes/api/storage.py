@@ -262,7 +262,9 @@ def load_or_build_routes_zip(job_dir: Path) -> bytes:
     gpx_dir = job_dir / "gpx"
     gpx_files = sorted(gpx_dir.glob("*.gpx")) if gpx_dir.is_dir() else []
     if not gpx_files:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Routes archive not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Routes archive not found"
+        )
 
     try:
         filename_map = build_route_filename_map(job_dir)

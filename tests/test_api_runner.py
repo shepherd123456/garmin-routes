@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -11,6 +12,9 @@ from typing import Any
 
 import geopandas as gpd
 import networkx as nx
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
 from fastapi.testclient import TestClient
 
 from garmin_routes.api.app import create_app
@@ -18,19 +22,19 @@ from garmin_routes.api.locks import country_build_lock, resolve_country_region
 from garmin_routes.api.runner import ProcessJobRunner
 from garmin_routes.api.schemas import JobCreateRequest, JobStatus, StartPoint
 from garmin_routes.api.settings import Settings
-from garmin_routes.api.storage import cleanup_old_jobs, read_routes_geojson, read_status, write_status
+from garmin_routes.api.storage import (
+    cleanup_old_jobs,
+    read_routes_geojson,
+    read_status,
+    write_status,
+)
 from garmin_routes.api.worker import execute_data_build, execute_job
-import json
-import pyarrow as pa
-import pyarrow.parquet as pq
-import pytest
-
 from garmin_routes.config import LoopProfile
 from garmin_routes.extract import (
     _ENRICHED_GRAPH_MEMORY_CACHE,
     _TILE_CACHE_VERSION,
-    LoopMapLoader,
     _WAYS_ARROW_SCHEMA,
+    LoopMapLoader,
 )
 from garmin_routes.loops import LoopPlanner, LoopResult
 from garmin_routes.models import Coordinate, Route, Waypoint
@@ -215,7 +219,9 @@ def test_execute_data_build_with_fake_core(tmp_path: Path) -> None:
     tiles_dir = tmp_path / "tiles"
 
     class FakeDownloader:
-        def ensure_extract(self, region_path: str, approx_size: str, refresh: bool, progress_cb: Any) -> Path:
+        def ensure_extract(
+            self, region_path: str, approx_size: str, refresh: bool, progress_cb: Any
+        ) -> Path:
             assert region_path == "europe/czech-republic"
             assert refresh is True
             progress_cb("data_download", 1.0, "Downloaded")
@@ -228,7 +234,9 @@ def test_execute_data_build_with_fake_core(tmp_path: Path) -> None:
             assert slug == "europe_czech-republic"
             return tiles_dir / slug
 
-        def build(self, _osm_path: Path, tile_dir: Path, region_label: str | None, progress_cb: Any) -> Path:
+        def build(
+            self, _osm_path: Path, tile_dir: Path, region_label: str | None, progress_cb: Any
+        ) -> Path:
             tile_dir.mkdir(parents=True, exist_ok=True)
             (tile_dir / "ways_1_1.parquet").write_bytes(b"ok")
             progress_cb("tile_build", 1.0, f"Tile cache ready for {region_label}")
@@ -368,13 +376,21 @@ def test_loop_planner_reports_progress_callbacks() -> None:
 
 
 def test_resolve_country_region_variants() -> None:
-    assert resolve_country_region("CZ") == ("europe_czech-republic", "europe/czech-republic", "~950 MB")
+    assert resolve_country_region("CZ") == (
+        "europe_czech-republic",
+        "europe/czech-republic",
+        "~950 MB",
+    )
     assert resolve_country_region("europe_czech-republic") == (
         "europe_czech-republic",
         "europe/czech-republic",
         "~950 MB",
     )
-    assert resolve_country_region("europe/france") == ("europe_france", "europe/france", "unknown size")
+    assert resolve_country_region("europe/france") == (
+        "europe_france",
+        "europe/france",
+        "unknown size",
+    )
 
 
 def test_execute_job_asks_for_source_auto_and_uses_cli_dirs(
@@ -461,9 +477,19 @@ def test_loop_map_loader_uses_existing_tiles_without_download_or_overpass(tmp_pa
             "name": "Test Path",
         }
     ]
-    pq.write_table(pa.Table.from_pylist(rows, schema=_WAYS_ARROW_SCHEMA), tile_dir / "ways_198_69.parquet")
+    pq.write_table(
+        pa.Table.from_pylist(rows, schema=_WAYS_ARROW_SCHEMA), tile_dir / "ways_198_69.parquet"
+    )
     (tile_dir / "manifest.json").write_text(
-        json.dumps({"version": _TILE_CACHE_VERSION, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
+        json.dumps(
+            {
+                "version": _TILE_CACHE_VERSION,
+                "tile_deg": 0.25,
+                "way_count": 1,
+                "green_count": 0,
+                "tile_count": 1,
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -695,7 +721,15 @@ def test_second_job_different_start_and_max_km_in_same_tiles_skips_enrichment(
         tile_dir / "ways_198_69.parquet",
     )
     (tile_dir / "manifest.json").write_text(
-        json.dumps({"version": _TILE_CACHE_VERSION, "tile_deg": 0.25, "way_count": 1, "green_count": 0, "tile_count": 1}),
+        json.dumps(
+            {
+                "version": _TILE_CACHE_VERSION,
+                "tile_deg": 0.25,
+                "way_count": 1,
+                "green_count": 0,
+                "tile_count": 1,
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -777,7 +811,7 @@ def test_second_job_different_start_and_max_km_in_same_tiles_skips_enrichment(
     assert any("Tiles to graph:" in msg for _, msg in recorded_messages["job1"])
     assert any("Surface & green enrichment:" in msg for _, msg in recorded_messages["job1"])
 
-    # Second job: different start & different max_km within the same tile (198, 69) -> memory cache hit
+    # Second job: different start & different max_km, same tile (198, 69) -> memory cache hit
     run_for(
         "job2",
         StartPoint(lat=49.6150, lon=17.3200, label="Place B", country_code="cz"),
@@ -803,7 +837,15 @@ def test_enriched_graph_memory_cache_keeps_last_two_entries(tmp_path: Path) -> N
     tile_dir = data_dir / "tiles" / "europe_czech-republic"
     tile_dir.mkdir(parents=True)
     (tile_dir / "manifest.json").write_text(
-        json.dumps({"version": _TILE_CACHE_VERSION, "tile_deg": 0.25, "way_count": 3, "green_count": 0, "tile_count": 3}),
+        json.dumps(
+            {
+                "version": _TILE_CACHE_VERSION,
+                "tile_deg": 0.25,
+                "way_count": 3,
+                "green_count": 0,
+                "tile_count": 3,
+            }
+        ),
         encoding="utf-8",
     )
 

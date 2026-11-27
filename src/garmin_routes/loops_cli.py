@@ -146,7 +146,10 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
     type=float,
     default=0.12,
     show_default=True,
-    help="Reject nature/mixed candidates whose max distance from start is below this fraction of loop length.",
+    help=(
+        "Reject nature/mixed candidates whose max distance from start is below this "
+        "fraction of loop length."
+    ),
 )
 @click.option(
     "--min-width",
@@ -182,8 +185,12 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
     help="Never route over soft surfaces (grass, ground, dirt, earth, mud, sand).",
 )
 @click.option("--out-dir", default="routes", show_default=True)
-@click.option("--radius", type=int, default=None, help="Map radius in meters (default: 0.6 * max-km * 1000).")
-@click.option("--country", default=None, help="Optional ISO 3166-1 alpha-2 country code filter for geocoding.")
+@click.option(
+    "--radius", type=int, default=None, help="Map radius in meters (default: 0.6 * max-km * 1000)."
+)
+@click.option(
+    "--country", default=None, help="Optional ISO 3166-1 alpha-2 country code filter for geocoding."
+)
 @click.option(
     "--source",
     type=click.Choice(["auto", "overpass", "extract"], case_sensitive=False),
@@ -191,8 +198,12 @@ def _print_summary_table(console: Console, results: list[LoopResult]) -> None:
     show_default=True,
 )
 @click.option("--osm-file", type=click.Path(dir_okay=False, path_type=Path), default=None)
-@click.option("--region", default=None, help="Geofabrik region code or path (e.g. 'cz' or 'europe/france').")
-@click.option("--refresh-data", is_flag=True, help="Re-download Geofabrik extract and rebuild map/tile cache.")
+@click.option(
+    "--region", default=None, help="Geofabrik region code or path (e.g. 'cz' or 'europe/france')."
+)
+@click.option(
+    "--refresh-data", is_flag=True, help="Re-download Geofabrik extract and rebuild map/tile cache."
+)
 @click.option("-v", "--verbose", is_flag=True)
 def main(
     start: str,

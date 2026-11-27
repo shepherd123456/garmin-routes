@@ -41,7 +41,9 @@ def _synthetic_walk_graph(
             coord = pos(i, j)
             graph.add_node(i * 100 + j + 1, x=coord.lon, y=coord.lat)
 
-    def add_bidirectional_edge(u: int, v: int, c_u: Coordinate, c_v: Coordinate, highway: str) -> None:
+    def add_bidirectional_edge(
+        u: int, v: int, c_u: Coordinate, c_v: Coordinate, highway: str
+    ) -> None:
         length_m = haversine(c_u, c_v)
         graph.add_edge(u, v, length=length_m, highway=highway)
         graph.add_edge(v, u, length=length_m, highway=highway)
@@ -129,7 +131,9 @@ class RoutePlannerTests(unittest.TestCase):
             cache_file = Path(tmpdir) / "map.graphml"
             client = OverpassClient(endpoints=("https://example.invalid/api/interpreter",))
 
-            with patch.object(client, "fetch_walkable_graph", return_value=self.graph) as mock_fetch:
+            with patch.object(
+                client, "fetch_walkable_graph", return_value=self.graph
+            ) as mock_fetch:
                 loader = OsmGraphLoader(client=client)
                 first = loader.load(self.pos(7, 7), 1000, cache_path=cache_file)
                 second = loader.load(self.pos(7, 7), 1000, cache_path=cache_file)

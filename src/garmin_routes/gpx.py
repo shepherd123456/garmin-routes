@@ -30,7 +30,7 @@ class GpxExporter:
         gpx = gpxpy.gpx.GPX()
         gpx.creator = self._creator
         gpx.name = name
-        gpx.time = dt.datetime.now(dt.timezone.utc)
+        gpx.time = dt.datetime.now(dt.UTC)
         if description:
             gpx.description = description
 

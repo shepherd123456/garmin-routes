@@ -48,7 +48,7 @@ def ensure_useful_way_tags() -> None:
 
 
 def normalize_overpass_url(endpoint: str) -> str:
-    """Convert an Overpass interpreter URL into the base URL expected by osmnx.settings.overpass_url."""
+    """Convert an Overpass interpreter URL into the base URL osmnx.settings.overpass_url expects."""
     cleaned = endpoint.strip().rstrip("/")
     if cleaned.endswith("/interpreter"):
         cleaned = cleaned[: -len("/interpreter")].rstrip("/")
@@ -89,7 +89,7 @@ def _short_error_line(exc: BaseException) -> str:
 
 
 class OverpassClient:
-    """Downloads walkable street networks and green areas via OSMnx with retries and host fallback."""
+    """Downloads walkable networks and green areas via OSMnx with retries and host fallback."""
 
     def __init__(
         self,
@@ -253,7 +253,9 @@ def annotate_edge_width(data: dict[str, Any]) -> None:
     data["soft_surface"] = is_soft_surface(data)
 
 
-def _edge_linestring(graph: nx.MultiDiGraph | nx.Graph, u: int, v: int, data: dict[str, Any]) -> shapely.LineString:
+def _edge_linestring(
+    graph: nx.MultiDiGraph | nx.Graph, u: int, v: int, data: dict[str, Any]
+) -> shapely.LineString:
     geom = data.get("geometry")
     if geom is not None and isinstance(geom, shapely.LineString) and len(geom.coords) >= 2:
         return geom
@@ -319,7 +321,9 @@ def enrich_graph_attributes(
 
     total_edges = len(edge_records)
     report_step = max(1, total_edges // 5)
-    for idx, ((data, _), edge_geom) in enumerate(zip(edge_records, edges_proj.geometry)):
+    for idx, ((data, _), edge_geom) in enumerate(
+        zip(edge_records, edges_proj.geometry, strict=False)
+    ):
         edge_len = edge_geom.length
         if edge_len <= 0.0:
             data["green_share"] = 0.0

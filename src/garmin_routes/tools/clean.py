@@ -56,7 +56,11 @@ def _is_protected_project_path(path: Path, root: Path) -> bool:
     if resolved_path == resolved_root or not resolved_path.is_relative_to(resolved_root):
         return True
     rel = resolved_path.relative_to(resolved_root)
-    if rel.parts[0] in {".venv", ".git", ".idea"} or rel.parts[0] == ".env" or rel.name.startswith(".env"):
+    if (
+        rel.parts[0] in {".venv", ".git", ".idea"}
+        or rel.parts[0] == ".env"
+        or rel.name.startswith(".env")
+    ):
         return True
     if rel.name in CACHE_DIR_NAMES:
         return False
@@ -65,17 +69,23 @@ def _is_protected_project_path(path: Path, root: Path) -> bool:
     return len(rel.parts) >= 2 and rel.parts[0] == "web" and rel.parts[1] in PROTECTED_WEB_NAMES
 
 
-def _add_project_target(targets: dict[Path, CleanTarget], path: Path, root: Path, category: str) -> None:
+def _add_project_target(
+    targets: dict[Path, CleanTarget], path: Path, root: Path, category: str
+) -> None:
     if (not path.exists() and not path.is_symlink()) or _is_protected_project_path(path, root):
         return
     resolved = path.resolve()
     if resolved in targets:
         return
     rel = resolved.relative_to(root.resolve()).as_posix()
-    targets[resolved] = CleanTarget(resolved, f"{rel}/" if resolved.is_dir() else rel, category, _compute_size(resolved))
+    targets[resolved] = CleanTarget(
+        resolved, f"{rel}/" if resolved.is_dir() else rel, category, _compute_size(resolved)
+    )
 
 
-def collect_clean_targets(root: Path, include_outputs: bool = False, include_data: bool = False) -> list[CleanTarget]:
+def collect_clean_targets(
+    root: Path, include_outputs: bool = False, include_data: bool = False
+) -> list[CleanTarget]:
     """Collect all deletable targets according to the selected flags."""
     targets: dict[Path, CleanTarget] = {}
     for name in AIDER_ARTIFACTS:
@@ -132,7 +142,9 @@ def collect_clean_targets(root: Path, include_outputs: bool = False, include_dat
             if not dpath.exists() or resolved in seen_data or resolved in targets:
                 continue
             seen_data.add(resolved)
-            targets[resolved] = CleanTarget(resolved, f"{resolved} ({label})", "data", _compute_size(resolved))
+            targets[resolved] = CleanTarget(
+                resolved, f"{resolved} ({label})", "data", _compute_size(resolved)
+            )
 
     return sorted(targets.values(), key=lambda t: (t.category, t.display))
 
@@ -190,7 +202,9 @@ def run_clean(
     if (root / ".venv").exists():
         out.print("[yellow]smaž .venv ručně nebo ho uvolni po ukončení[/yellow]")
 
-    targets = collect_clean_targets(root, include_outputs=include_outputs, include_data=include_data)
+    targets = collect_clean_targets(
+        root, include_outputs=include_outputs, include_data=include_data
+    )
     if not targets:
         out.print("Nic ke smazání.")
         return 0
@@ -213,7 +227,9 @@ def run_clean(
         if not click.confirm("Smazat?", default=False):
             out.print("Zrušeno.")
             return 0
-        if data_targets and not click.confirm("Opravdu chcete trvale smazat i stažená mapová data a dlaždice?", default=False):
+        if data_targets and not click.confirm(
+            "Opravdu chcete trvale smazat i stažená mapová data a dlaždice?", default=False
+        ):
             out.print("Zrušeno.")
             return 0
 

@@ -379,8 +379,12 @@ class LoopPlanner:
             )
             for nid in self._node_ids
         ]
-        lats = np.fromiter((c.lat for c in self._node_coords), dtype=np.float64, count=len(self._node_coords))
-        lons = np.fromiter((c.lon for c in self._node_coords), dtype=np.float64, count=len(self._node_coords))
+        lats = np.fromiter(
+            (c.lat for c in self._node_coords), dtype=np.float64, count=len(self._node_coords)
+        )
+        lons = np.fromiter(
+            (c.lon for c in self._node_coords), dtype=np.float64, count=len(self._node_coords)
+        )
         mean_lat = float(np.mean(lats))
         self._ky = 110_540.0
         self._kx = 111_320.0 * max(0.01, math.cos(math.radians(mean_lat)))
@@ -398,7 +402,9 @@ class LoopPlanner:
         )
 
     @staticmethod
-    def _largest_connected_component(graph: nx.MultiDiGraph | nx.Graph) -> nx.MultiDiGraph | nx.Graph:
+    def _largest_connected_component(
+        graph: nx.MultiDiGraph | nx.Graph,
+    ) -> nx.MultiDiGraph | nx.Graph:
         if graph.is_directed():
             components = list(nx.strongly_connected_components(graph))
         else:
@@ -409,7 +415,7 @@ class LoopPlanner:
         return graph.subgraph(largest).copy()
 
     def _compute_node_green_scores(self, radius_m: float = _GREEN_SCORE_RADIUS_M) -> np.ndarray:
-        """Compute once per graph the total green length (m) of edges within radius_m of each node."""
+        """Compute once per graph the green length (m) of edges within radius_m of each node."""
         n = len(self._node_ids)
         if self._graph.number_of_edges() == 0:
             return np.zeros(n, dtype=np.float64)
@@ -457,10 +463,16 @@ class LoopPlanner:
             return np.zeros(n, dtype=np.float64)
 
         m = len(best_green_edges)
-        edge_green_len = np.fromiter((val[0] for val in best_green_edges.values()), dtype=np.float64, count=m)
+        edge_green_len = np.fromiter(
+            (val[0] for val in best_green_edges.values()), dtype=np.float64, count=m
+        )
         edge_mid_xy = np.empty((m, 2), dtype=np.float64)
-        edge_mid_xy[:, 0] = np.fromiter((val[1] for val in best_green_edges.values()), dtype=np.float64, count=m)
-        edge_mid_xy[:, 1] = np.fromiter((val[2] for val in best_green_edges.values()), dtype=np.float64, count=m)
+        edge_mid_xy[:, 0] = np.fromiter(
+            (val[1] for val in best_green_edges.values()), dtype=np.float64, count=m
+        )
+        edge_mid_xy[:, 1] = np.fromiter(
+            (val[2] for val in best_green_edges.values()), dtype=np.float64, count=m
+        )
 
         groups = self._kdtree.query_ball_point(edge_mid_xy, r=radius_m)
         counts = np.fromiter((len(g) for g in groups), dtype=np.int64, count=m)
@@ -610,7 +622,9 @@ class LoopPlanner:
 
         rows = np.fromiter((uv[0] for uv in best_edges), dtype=np.int32, count=len(best_edges))
         cols = np.fromiter((uv[1] for uv in best_edges), dtype=np.int32, count=len(best_edges))
-        costs = np.fromiter((val[0] for val in best_edges.values()), dtype=np.float64, count=len(best_edges))
+        costs = np.fromiter(
+            (val[0] for val in best_edges.values()), dtype=np.float64, count=len(best_edges)
+        )
 
         base_csr = scipy.sparse.csr_matrix((costs, (rows, cols)), shape=(n, n), dtype=np.float64)
         base_csr.sum_duplicates()
@@ -763,7 +777,9 @@ class LoopPlanner:
         return kept if kept else candidates
 
     @staticmethod
-    def _reconstruct_path(predecessors: np.ndarray, source_idx: int, target_idx: int) -> list[int] | None:
+    def _reconstruct_path(
+        predecessors: np.ndarray, source_idx: int, target_idx: int
+    ) -> list[int] | None:
         if source_idx == target_idx:
             return [source_idx]
         if predecessors[target_idx] < 0:
@@ -820,7 +836,7 @@ class LoopPlanner:
         route_node_ids: list[int] = []
         track: list[Coordinate] = []
 
-        for leg_idx, (a, b) in enumerate(zip(legs, legs[1:])):
+        for leg_idx, (a, b) in enumerate(zip(legs, legs[1:], strict=False)):
             if a == b:
                 continue
 
@@ -849,7 +865,7 @@ class LoopPlanner:
             )
 
             used_edge_positions: list[int] = []
-            for u_idx, v_idx in zip(node_path, node_path[1:]):
+            for u_idx, v_idx in zip(node_path, node_path[1:], strict=False):
                 e_idx = edge_idx_map.get((u_idx, v_idx))
                 if e_idx is None:
                     return None
@@ -916,7 +932,7 @@ class LoopPlanner:
 
         counts: Counter[tuple[int, int]] = Counter()
         repeated_m = 0.0
-        for edge, seg_len in zip(traversed_edges, edge_lengths):
+        for edge, seg_len in zip(traversed_edges, edge_lengths, strict=False):
             counts[edge] += 1
             if counts[edge] > 1:
                 repeated_m += seg_len
@@ -1011,7 +1027,9 @@ class LoopPlanner:
 
             if not cluster_groups:
                 n_clusters = min(5, len(top_indices))
-                k_labels = KMeans(n_clusters=n_clusters, n_init="auto", random_state=42).fit_predict(coords_xy)
+                k_labels = KMeans(
+                    n_clusters=n_clusters, n_init="auto", random_state=42
+                ).fit_predict(coords_xy)
                 cluster_groups = [
                     top_indices[k_labels == lbl]
                     for lbl in range(n_clusters)
@@ -1021,7 +1039,9 @@ class LoopPlanner:
                 spread = float(np.max(np.ptp(coords_xy, axis=0)))
                 if spread > 450.0:
                     n_sub = min(4, len(top_indices) // 2)
-                    k_labels = KMeans(n_clusters=n_sub, n_init="auto", random_state=42).fit_predict(coords_xy)
+                    k_labels = KMeans(n_clusters=n_sub, n_init="auto", random_state=42).fit_predict(
+                        coords_xy
+                    )
                     sub_groups = [
                         top_indices[k_labels == lbl]
                         for lbl in range(n_sub)
@@ -1123,7 +1143,7 @@ class LoopPlanner:
             d_xy = self._node_xy[d_idx]
             best_insert_pos = len(via_indices)
             best_leg_dist = float("inf")
-            for pos, (u_idx, v_idx) in enumerate(zip(seq_nodes, seq_nodes[1:])):
+            for pos, (u_idx, v_idx) in enumerate(zip(seq_nodes, seq_nodes[1:], strict=False)):
                 mid_xy = 0.5 * (self._node_xy[u_idx] + self._node_xy[v_idx])
                 dist = float(np.linalg.norm(d_xy - mid_xy))
                 if dist < best_leg_dist:
@@ -1504,7 +1524,9 @@ class LoopPlanner:
                         ring_cands = self._generate_ring_candidates(
                             pg, start_idx, start_coord, start_preds, profile, target_km, tolerance
                         )
-                        cands, ring_rejected = self._filter_by_reach_ratio(ring_cands, min_reach_ratio)
+                        cands, ring_rejected = self._filter_by_reach_ratio(
+                            ring_cands, min_reach_ratio
+                        )
                         rejected += ring_rejected
                     total_rejected_reach += rejected
                     logger.info(

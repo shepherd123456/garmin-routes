@@ -17,7 +17,7 @@ def haversine(a: Coordinate, b: Coordinate) -> float:
 
 def path_length_m(points: Sequence[Coordinate]) -> float:
     """Calculate total length of a coordinate sequence in meters."""
-    return sum(haversine(a, b) for a, b in zip(points, points[1:]))
+    return sum(haversine(a, b) for a, b in zip(points, points[1:], strict=False))
 
 
 def simplify_rdp(points: Sequence[Coordinate], tol_m: float) -> list[Coordinate]:
@@ -28,7 +28,7 @@ def simplify_rdp(points: Sequence[Coordinate], tol_m: float) -> list[Coordinate]
     kx = 111_320.0 * math.cos(math.radians(points[0].lat))
     ky = 110_540.0
     xy = [(p.lon * kx, p.lat * ky) for p in points]
-    coord_by_xy = dict(zip(xy, points))
+    coord_by_xy = dict(zip(xy, points, strict=False))
 
     simplified = shapely.simplify(
         shapely.LineString(xy),

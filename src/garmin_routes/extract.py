@@ -198,7 +198,8 @@ class GeofabrikDownloader:
             progress_cb(
                 "data_download",
                 0.0,
-                f"Downloading {slug}{size_hint} (first use of a country builds the cache, ~20 min once)...",
+                f"Downloading {slug}{size_hint} "
+                "(first use of a country builds the cache, ~20 min once)...",
             )
 
         self._data_dir.mkdir(parents=True, exist_ok=True)
@@ -474,7 +475,7 @@ def _build_graph_from_ways(
         if tags.get("way_id") is not None:
             edge_attrs["way_id"] = int(tags["way_id"])
 
-        for i0, i1 in zip(split_indices, split_indices[1:]):
+        for i0, i1 in zip(split_indices, split_indices[1:], strict=False):
             seg = nodes[i0 : i1 + 1]
             u_id, u_lon, u_lat = seg[0]
             v_id, v_lon, v_lat = seg[-1]
@@ -490,7 +491,9 @@ def _build_graph_from_ways(
             ):
                 continue
 
-            length_m = sum(haversine(a, b) for a, b in zip(seg_coords, seg_coords[1:]))
+            length_m = sum(
+                haversine(a, b) for a, b in zip(seg_coords, seg_coords[1:], strict=False)
+            )
             geom_fwd = shapely.LineString([(lon, lat) for _, lon, lat in seg])
             geom_rev = shapely.LineString([(lon, lat) for _, lon, lat in reversed(seg)])
 
@@ -678,7 +681,8 @@ class OsmTileStore:
             progress_cb(
                 "tile_build",
                 0.0,
-                f"Building tile cache for {label} (first use of a country takes about 20 minutes, once)...",
+                f"Building tile cache for {label} "
+                "(first use of a country takes about 20 minutes, once)...",
             )
 
         way_buffers: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
@@ -756,7 +760,8 @@ class OsmTileStore:
                         progress_cb(
                             "tile_build",
                             0.25,
-                            f"Building tile cache for {label}: scanned {way_count:,} ways (~20 min once)...",
+                            f"Building tile cache for {label}: "
+                            f"scanned {way_count:,} ways (~20 min once)...",
                         )
                 if buffered_ways >= _WAY_BUFFER_LIMIT:
                     self._flush_way_buffers(way_buffers, way_part_counts, tile_dir)
@@ -802,7 +807,8 @@ class OsmTileStore:
                                 progress_cb(
                                     "tile_build",
                                     0.55,
-                                    f"Building tile cache for {label}: scanned {green_count:,} green areas (~20 min once)...",
+                                    f"Building tile cache for {label}: "
+                                    f"scanned {green_count:,} green areas (~20 min once)...",
                                 )
                         if buffered_greens >= _GREEN_BUFFER_LIMIT:
                             self._flush_green_buffers(green_buffers, green_part_counts, tile_dir)
@@ -854,7 +860,9 @@ class OsmTileStore:
                 g_parts = green_part_counts.get((ty, tx), 0)
                 if g_parts > 0:
                     green_target = tile_dir / f"green_{ty}_{tx}.parquet"
-                    part_files = [tile_dir / f"green_{ty}_{tx}_p{i}.parquet" for i in range(g_parts)]
+                    part_files = [
+                        tile_dir / f"green_{ty}_{tx}_p{i}.parquet" for i in range(g_parts)
+                    ]
                     tables = [pq.read_table(p) for p in part_files]
                     combined = pa.concat_tables(tables)
                     poly_ids = combined["poly_id"].to_pylist()
@@ -869,7 +877,9 @@ class OsmTileStore:
                         p.unlink()
 
                 progress.advance(write_task)
-                if progress_cb is not None and (tile_idx % tile_report_step == 0 or tile_idx == len(all_tiles)):
+                if progress_cb is not None and (
+                    tile_idx % tile_report_step == 0 or tile_idx == len(all_tiles)
+                ):
                     frac = 0.70 + 0.30 * (tile_idx / total_tiles)
                     progress_cb(
                         "tile_build",
@@ -1093,7 +1103,7 @@ class OsmTileStore:
                 if way_id in seen_way_ids:
                     continue
                 seen_way_ids.add(way_id)
-                nodes = list(zip(row["node_ids"], row["lons"], row["lats"]))
+                nodes = list(zip(row["node_ids"], row["lons"], row["lats"], strict=False))
                 tags = {k: row[k] for k in _KEEP_WAY_KEYS if row.get(k) is not None}
                 tags["way_id"] = str(way_id)
                 ways.append((nodes, tags))
@@ -1159,11 +1169,13 @@ class OsmTileStore:
 def _concat_geodataframes(frames: list[gpd.GeoDataFrame]) -> gpd.GeoDataFrame:
     import pandas as pd
 
-    return gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), geometry="geometry", crs="EPSG:4326")
+    return gpd.GeoDataFrame(
+        pd.concat(frames, ignore_index=True), geometry="geometry", crs="EPSG:4326"
+    )
 
 
 class OsmExtractReader:
-    """Builds a walkable MultiDiGraph and green polygon GeoDataFrame directly from a local OSM file."""
+    """Builds a walkable MultiDiGraph and green polygon GeoDataFrame from a local OSM file."""
 
     def load(
         self,
@@ -1200,7 +1212,9 @@ class OsmExtractReader:
             ]
             if len(nodes) < 2:
                 continue
-            if any(min_lon <= lon <= max_lon and min_lat <= lat <= max_lat for _, lon, lat in nodes):
+            if any(
+                min_lon <= lon <= max_lon and min_lat <= lat <= max_lat for _, lon, lat in nodes
+            ):
                 ways.append((nodes, {**tags, "way_id": str(int(w.id))}))
 
         green_polys: list[shapely.Polygon] = []
@@ -1463,7 +1477,9 @@ class LoopMapLoader:
 
             if tile_dir is None and extract_path is not None:
                 if self._extract_reader is not None:
-                    logger.info("Building graph and green areas from local extract: %s", extract_path)
+                    logger.info(
+                        "Building graph and green areas from local extract: %s", extract_path
+                    )
                     if progress_cb is not None:
                         progress_cb("graph", 0.3, f"Reading local extract {extract_path.name}...")
                     graph, green_gdf = self._extract_reader.load(extract_path, center, radius_m)
@@ -1513,11 +1529,22 @@ class LoopMapLoader:
         if graph is None:
             if source == "extract":
                 raise OverpassError("No local OSM extract available for --source extract.")
-            logger.info("Overpass fallback: fetching walkable network and green areas (radius %d m)...", radius_m)
+            logger.info(
+                "Overpass fallback: fetching walkable network and green areas (radius %d m)...",
+                radius_m,
+            )
             if progress_cb is not None:
-                progress_cb("graph", 0.0, f"Overpass fallback: fetching walkable network (radius {radius_m} m)...")
-                graph = self._overpass.fetch_walkable_graph(center, radius_m, progress_cb=progress_cb)
-                green_gdf = self._overpass.fetch_green_areas(center, radius_m, progress_cb=progress_cb)
+                progress_cb(
+                    "graph",
+                    0.0,
+                    f"Overpass fallback: fetching walkable network (radius {radius_m} m)...",
+                )
+                graph = self._overpass.fetch_walkable_graph(
+                    center, radius_m, progress_cb=progress_cb
+                )
+                green_gdf = self._overpass.fetch_green_areas(
+                    center, radius_m, progress_cb=progress_cb
+                )
             else:
                 graph = self._overpass.fetch_walkable_graph(center, radius_m)
                 green_gdf = self._overpass.fetch_green_areas(center, radius_m)
