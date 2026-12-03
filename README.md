@@ -151,10 +151,6 @@ uv run garmin-routes-web
 K vlastní poznámce u otázky po běhu umí aplikace navrhnout, jak si místo zapamatovat (semafor, přejezd, ...).
 Nic se neuloží, dokud to nepotvrdíš. Zapne se nastavením klíče ve stejném okně PowerShellu, kde spouštíš server:
 
-```powershell
-$env:GEMINI_API_KEY = "<tvůj klíč>"
-```
-
 Výchozí model je `gemini-3.8-flash` (`GARMIN_LLM_MODEL`), adresa `GARMIN_LLM_BASE_URL` (jakékoli rozhraní kompatibilní s OpenAI).
 Odesílá se jen text poznámky, druh události, délka zastavení a okolí z mapy; žádné souřadnice ani názvy souborů.
 Ve veřejném režimu je model vždy vypnutý.

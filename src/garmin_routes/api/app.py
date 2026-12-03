@@ -1,4 +1,5 @@
 """FastAPI application factory."""
+
 from __future__ import annotations
 
 import logging
@@ -9,7 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.types import Scope
 
 from garmin_routes.api.public import GEOCODE_PER_MINUTE, MSG_GENERIC_ERROR, SlidingWindowLimiter
@@ -30,6 +31,15 @@ from garmin_routes.api.storage import cleanup_old_jobs
 from garmin_routes.learning.advisor import ChatAdvisor
 
 logger = logging.getLogger(__name__)
+
+MISSING_FRONTEND_HTML = (
+    "<!doctype html><meta charset='utf-8'><title>garmin-routes</title>"
+    "<body style='font-family:sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem'>"
+    "<h1>Webové rozhraní není sestavené</h1>"
+    "<p>Server běží, ale chybí složka <code>web/dist</code>. V PowerShellu spusť:</p>"
+    "<pre>cd web\nnpm install\nnpm run build\ncd ..</pre>"
+    "<p>Pak server restartuj (Ctrl+C a znovu <code>uv run garmin-routes-web</code>).</p></body>"
+)
 
 
 class SPAStaticFiles(StaticFiles):
@@ -64,9 +74,7 @@ def create_app(
     """Build and configure the FastAPI application instance."""
     resolved_settings = settings or Settings()
     default_runner = (
-        ProcessJobRunner(resolved_settings)
-        if job_runner is None or data_builder is None
-        else None
+        ProcessJobRunner(resolved_settings) if job_runner is None or data_builder is None else None
     )
     resolved_runner: JobRunner = job_runner if job_runner is not None else default_runner  # type: ignore[assignment]
     if data_builder is not None:
@@ -113,8 +121,8 @@ def create_app(
     app.state.job_runner = resolved_runner
     app.state.data_builder = resolved_builder
     app.state.analysis_runner = resolved_analysis
-    app.state.note_advisor = note_advisor if note_advisor is not None else _default_advisor(
-        resolved_settings
+    app.state.note_advisor = (
+        note_advisor if note_advisor is not None else _default_advisor(resolved_settings)
     )
     app.state.geocode_service = GeocodeService(
         geocoder=geocoder,
@@ -174,5 +182,11 @@ def create_app(
     web_dist = resolved_settings.resolve_web_dist_dir()
     if web_dist is not None:
         app.mount("/", SPAStaticFiles(directory=web_dist, html=True), name="spa")
+    else:
+        logger.warning("Frontend is not built (web/dist is missing); run: cd web; npm run build")
+
+        @app.get("/", include_in_schema=False)
+        def frontend_missing() -> HTMLResponse:
+            return HTMLResponse(MISSING_FRONTEND_HTML, status_code=503)
 
     return app
