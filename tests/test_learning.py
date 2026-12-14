@@ -949,3 +949,29 @@ def test_a_gap_between_matched_pieces_is_not_a_detour() -> None:
     joined = replace(match, edge_path=[(a, b), (b, c), (c, d), (d, a)])
     events, _ = detect_events(trace, joined, plan, GRAPH, ContextIndex([]))
     assert "detour" in [e.kind for e in events]
+
+
+def test_only_the_time_around_a_missing_stretch_counts_as_running_it() -> None:
+    """Passing the stretch at another time of the run does not cover a skip."""
+    from dataclasses import replace
+
+    from learning_support import nid
+
+    from garmin_routes.learning.events import detect_events
+    from garmin_routes.learning.matcher import match_trace
+
+    trace = load_trace(fit_bytes(walk(LOOP)), "run.fit")
+    plan = plan_edges_from_nodes(GRAPH, to_node_ids(LOOP))
+    match = match_trace(GRAPH, trace)
+    side = {(nid(0, 2), nid(0, 3)), (nid(0, 3), nid(0, 4)), (nid(0, 4), nid(0, 5))}
+    path = [e for e in match.edge_path if e not in side]
+    # The matcher saw the edges around the stretch only on the far side of the square.
+    points: list[tuple[int, int] | None] = [None] * len(trace.t)
+    points[450], points[451] = (nid(0, 1), nid(0, 2)), (nid(0, 5), nid(0, 6))
+    far = replace(match, edge_path=path, point_edges=points)
+    events, _ = detect_events(trace, far, plan, GRAPH, ContextIndex([]))
+    assert "skipped_segment" in [e.kind for e in events]
+    # Without any matched neighbours the whole run is the window, and it did pass there.
+    unknown = replace(match, edge_path=path, point_edges=[None] * len(trace.t))
+    events, _ = detect_events(trace, unknown, plan, GRAPH, ContextIndex([]))
+    assert "skipped_segment" not in [e.kind for e in events]

@@ -24,6 +24,8 @@ SKIPPED_MIN_M = 80.0
 SKIPPED_COVERED_M = 20.0
 SKIPPED_COVERED_SHARE = 0.8
 SKIPPED_SAMPLE_M = 10.0
+# How far along the plan to look for the matched edges around a missing stretch.
+SKIPPED_NEIGHBOUR_EDGES = 10
 SUSPECT_BLOCKED_STOP_S = 60.0
 SUSPECT_BLOCKED_RADIUS_M = 40.0
 DETOUR_MIN_M = 50.0
@@ -107,13 +109,38 @@ class _Detector:
         self.plan_keys = {_undirected(e) for e in self.plan}
         self.stops = find_stops(trace)
         self._kx = 111_320.0 * math.cos(math.radians(float(trace.lat[0])))
-        self._trace_tree: cKDTree | None = None
+        self._trace_xy = np.column_stack((trace.lon * self._kx, trace.lat * 110_540.0))
+        self._point_keys = [None if e is None else _undirected(e) for e in match.point_edges]
 
-    def _ran_along(self, edges: Sequence[Edge]) -> bool:
+    def _points_on(self, edges: Sequence[Edge]) -> list[int]:
+        """Trace points matched to the first of these plan edges the matcher placed any on."""
+        for edge in edges:
+            key = _undirected(edge)
+            hits = [i for i, k in enumerate(self._point_keys) if k == key]
+            if hits:
+                return hits
+        return []
+
+    def _window(self, first: int, last: int) -> slice:
+        """Trace points between the plan edges around plan[first..last], else the whole run.
+
+        Without it, any time the run came near the stretch would count, also a street run
+        alongside it at another time.
+        """
+        reach = SKIPPED_NEIGHBOUR_EDGES
+        before = self._points_on(self.plan[max(0, first - reach) : first][::-1])
+        after = self._points_on(self.plan[last + 1 : last + 1 + reach])
+        pairs = [(a - b, b, a) for b in before for a in after[np.searchsorted(after, b) :][:1]]
+        if not pairs:
+            return slice(None)
+        _, b, a = min(pairs)
+        return slice(b, a + 1)
+
+    def _ran_along(self, edges: Sequence[Edge], window: slice = slice(None)) -> bool:
         """Did the recording pass close to most of these edges (whatever the matcher chose)?"""
-        if self._trace_tree is None:
-            xy = np.column_stack((self.trace.lon * self._kx, self.trace.lat * 110_540.0))
-            self._trace_tree = cKDTree(xy)
+        points = self._trace_xy[window]
+        if len(points) == 0:
+            return False
         samples: list[tuple[float, float]] = []
         for u, v in edges:
             data = self.edge_data.get((u, v))
@@ -130,7 +157,7 @@ class _Detector:
                 ]
         if not samples:
             return False
-        dist, _ = self._trace_tree.query(np.asarray(samples))
+        dist, _ = cKDTree(points).query(np.asarray(samples))
         return float(np.mean(dist <= SKIPPED_COVERED_M)) >= SKIPPED_COVERED_SHARE
 
     def length(self, edge: Edge) -> float:
@@ -181,7 +208,8 @@ class _Detector:
             if first == 0 or last == len(self.plan) - 1:
                 continue  # the plan ended or began there: nothing "else" was run
             length = sum(self.length(e) for e in self.plan[first : last + 1])
-            if length < SKIPPED_MIN_M or self._ran_along(self.plan[first : last + 1]):
+            stretch = self.plan[first : last + 1]
+            if length < SKIPPED_MIN_M or self._ran_along(stretch, self._window(first, last)):
                 continue
             edge = self.plan[first]
             lat, lon = self.node_xy(edge[0])
