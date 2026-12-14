@@ -47,8 +47,9 @@ filtry: `avoid_*`, `only_providers`, `allow_paid`). Pokud ano, vrátit 503 `paus
 do konce nejkratší pauzy. Pozor: `TEMPORARY_KINDS` v `model_chain/base.py` obsahuje i `bad_output`,
 `too_large`, `blocked` a `model_gone`, takže se jako podmínka celý nehodí.
 
-garmin-routes dnes `quality: "best"` nepoužívá. Ptá se dávkou se dvěma názory a 502 bere jako
-selhání, takže uživatel uvidí „Hodnocení se nepodařilo“ místo „zkus to za N s“.
+V době žádosti posílalo běžné „Ohodnotit trasy“ dávku se dvěma názory bez `quality` a 502 bralo
+jako selhání, takže uživatel viděl „Hodnocení se nepodařilo“ místo „zkus to za N s“. `quality: "best"`
+má jen „Důkladnější názor“.
 
 ## 2. Obrázek na vstupu `complete-json` (nízká priorita, nápad)
 
