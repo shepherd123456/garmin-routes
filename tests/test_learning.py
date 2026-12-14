@@ -928,3 +928,24 @@ def test_a_matcher_that_keeps_failing_is_given_up_on(monkeypatch: pytest.MonkeyP
     pieces = matcher_module._match_in_pieces(None, [(0.0, 0.0)] * 2000)
     assert pieces.spans == []
     assert len(calls) == matcher_module.MATCH_MAX_ERRORS
+
+
+def test_a_gap_between_matched_pieces_is_not_a_detour() -> None:
+    from dataclasses import replace
+
+    from learning_support import nid
+
+    from garmin_routes.learning.events import detect_events
+    from garmin_routes.learning.matcher import match_trace
+
+    trace = load_trace(fit_bytes(walk(LOOP)), "run.fit")
+    match = match_trace(GRAPH, trace)
+    plan = plan_edges_from_nodes(GRAPH, to_node_ids(LOOP))
+    a, b, c, d = nid(2, 2), nid(2, 3), nid(3, 3), nid(3, 2)
+    spur = [(a, b), (b, c), (d, a)]  # the matcher lost the run between c and d
+    gapped = replace(match, edge_path=spur)
+    events, _ = detect_events(trace, gapped, plan, GRAPH, ContextIndex([]))
+    assert "detour" not in [e.kind for e in events]
+    joined = replace(match, edge_path=[(a, b), (b, c), (c, d), (d, a)])
+    events, _ = detect_events(trace, joined, plan, GRAPH, ContextIndex([]))
+    assert "detour" in [e.kind for e in events]

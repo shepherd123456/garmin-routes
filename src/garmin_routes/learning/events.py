@@ -220,6 +220,8 @@ class _Detector:
             travelled = 0.0
             found = None
             for j in range(i + 1, len(nodes)):
+                if j - 1 > i and path[j - 1][0] != path[j - 2][1]:
+                    break  # a gap between matched pieces: no way back is known across it
                 travelled += self.length(path[j - 1])
                 if travelled > DETOUR_MAX_M:
                     break
