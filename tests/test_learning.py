@@ -909,3 +909,22 @@ def test_rate_endpoint(tmp_path: Path) -> None:
     assert client.put(f"/api/runs/{run_id}/rating", json={"rating": 0}).status_code == 422
     assert client.put(f"/api/runs/{run_id}/rating", json={"rating": None}).json()["rating"] is None
     assert client.put("/api/runs/ghost123/rating", json={"rating": 3}).status_code == 404
+
+
+def test_a_matcher_that_keeps_failing_is_given_up_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    import garmin_routes.learning.matcher as matcher_module
+
+    calls = []
+
+    class Broken:
+        lattice_best = None
+        path_pred_onlynodes: list[int] = []
+
+        def match(self, observations: list[tuple[float, float]]) -> None:
+            calls.append(len(observations))
+            raise ValueError("Expecting a monotonic probability")
+
+    monkeypatch.setattr(matcher_module, "_new_matcher", lambda _map: Broken())
+    pieces = matcher_module._match_in_pieces(None, [(0.0, 0.0)] * 2000)
+    assert pieces.spans == []
+    assert len(calls) == matcher_module.MATCH_MAX_ERRORS

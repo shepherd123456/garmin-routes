@@ -13,7 +13,7 @@ import Map, {
 import { cn } from "@/lib/utils"
 import { useUiStore } from "@/stores/ui"
 import { getBasemapConfig } from "./basemaps"
-import { overlayBounds, type OverlayLine, type OverlayMarker } from "./overlay"
+import { isMarkerClick, overlayBounds, type OverlayLine, type OverlayMarker } from "./overlay"
 
 type LineLayerProps = Extract<LayerProps, { type: "line" }>
 
@@ -138,7 +138,10 @@ export function OverlayMap({
         }}
         onClick={
           onMapClick
-            ? (event) => onMapClick({ lat: event.lngLat.lat, lon: event.lngLat.lng })
+            ? (event) => {
+                if (isMarkerClick(event.originalEvent.target)) return
+                onMapClick({ lat: event.lngLat.lat, lon: event.lngLat.lng })
+              }
             : undefined
         }
         cursor={onMapClick ? "crosshair" : undefined}

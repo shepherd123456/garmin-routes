@@ -188,3 +188,11 @@ def test_the_review_checks_the_climb_against_the_wish() -> None:
     assert not [c for c in no_wish if "per km" in c]
     assert runner_wishes(hilly)["terrain"] == "hilly"
     assert runner_wishes({})["terrain"] == "any"
+
+
+def test_a_climbing_con_the_checks_did_not_confirm_is_dropped() -> None:
+    from garmin_routes.ai.review import keep_supported
+
+    con = "Trasa je dost kopcovitá, hodně stoupá."
+    assert keep_supported([], [con], set()) == ([], [])
+    assert keep_supported([], [con], {"climb"}) == ([], [con])

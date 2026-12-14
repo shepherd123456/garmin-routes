@@ -226,6 +226,7 @@ _FLAW_WORDS = {
     "width": re.compile(r"úzk|šířk|stezičk", re.IGNORECASE),
     "surface": re.compile(r"blát|měkk", re.IGNORECASE),
     "waits": re.compile(r"semafor|čekání|čeká|přechod|stání", re.IGNORECASE),
+    "climb": re.compile(r"kopc|stoup|převýš|rovin|ploch", re.IGNORECASE),
 }
 # A pro that praises the length is wrong when the checks say the length is off.
 _LENGTH_PRAISE = re.compile(

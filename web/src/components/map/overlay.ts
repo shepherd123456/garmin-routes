@@ -61,13 +61,14 @@ export function lineCoordinates(geojson: unknown): LonLat[] {
   if (geometry.type !== "LineString" || !Array.isArray(geometry.coordinates)) return []
   const result: LonLat[] = []
   for (const point of geometry.coordinates) {
-    if (
-      Array.isArray(point) &&
-      typeof point[0] === "number" &&
-      typeof point[1] === "number"
-    ) {
+    if (Array.isArray(point) && typeof point[0] === "number" && typeof point[1] === "number") {
       result.push([point[0], point[1]])
     }
   }
   return result
+}
+
+/** A click on a marker also reaches the map; such a click is not a click into the map. */
+export function isMarkerClick(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".maplibregl-marker") !== null
 }

@@ -410,8 +410,9 @@ class LearningStore:
         # The edges behind the matched line are for marking places, not for the web page.
         matched = run.get("matched")
         edges = matched.get("properties", {}).get("edges") if isinstance(matched, dict) else None
-        run["can_mark"] = bool(edges)
-        if run["can_mark"]:
+        # A failed re-analysis keeps the old line, but marks are taken only on a finished run.
+        run["can_mark"] = bool(edges) and run.get("state") == "done"
+        if edges:
             matched["properties"].pop("edges")
         run["events"] = [
             {**dict(e), "extra": json.loads(e["extra_json"]), "confirmed": bool(e["confirmed"])}

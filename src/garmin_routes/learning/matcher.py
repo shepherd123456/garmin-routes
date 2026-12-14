@@ -224,6 +224,12 @@ class _Pieces:
     spans: list[tuple[int, int]] = field(default_factory=list)  # first and last obs of a piece
 
 
+# After the matcher raises, the next try starts this many points later; after this many
+# errors in one run the rest is left unmatched (each try costs a pass over the remaining run).
+MATCH_ERROR_SKIP = 25
+MATCH_MAX_ERRORS = 20
+
+
 def _match_in_pieces(match_map: MatchMap, observations: list[tuple[float, float]]) -> _Pieces:
     """Match the observations; where the matcher gives up, start again further on.
 
@@ -233,13 +239,19 @@ def _match_in_pieces(match_map: MatchMap, observations: list[tuple[float, float]
     """
     pieces = _Pieces()
     start = 0
+    errors = 0
     while start < len(observations) - 1:
         matcher = _new_matcher(match_map)
         try:
             _, last = matcher.match(observations[start:])
         except Exception as exc:  # noqa: BLE001 - leuvenmapmatching raises a family of exceptions
+            errors += 1
             logger.warning("Map matching failed from observation %d: %s", start, exc)
-            last = 0
+            if errors >= MATCH_MAX_ERRORS:
+                logger.warning("Map matching gave up after %d errors", errors)
+                break
+            start += MATCH_ERROR_SKIP
+            continue
         best = matcher.lattice_best or []
         if last < 1 or not best:
             start += 1  # this point cannot start a match: try the next one

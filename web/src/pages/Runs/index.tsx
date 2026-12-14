@@ -262,7 +262,7 @@ export function RunPage() {
               onEventClick={setActiveEventId}
               className="h-96"
               onMapClick={
-                marking
+                marking && !markPlace.isPending
                   ? (coord) =>
                       markPlace.mutate(
                         { runId: run.id, ...coord, label: marking },
