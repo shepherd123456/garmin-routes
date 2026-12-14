@@ -22,7 +22,8 @@ Odpovědi se ukládají a stejný dotaz se neposílá dvakrát.
   `{"kind": "unavailable", "reason": "paused", "retry_after_s": 60}`. 502 `failed` teď znamená, že
   nějaký povolený model v pauze není: garmin-routes říká „Zkus to znovu“.
 - Bod 2: brána ho nedělala, je to větší změna a rozhodne majitel.
-- Bod 3: README brány už garmin-routes s portem 8004 jmenuje.
+- Bod 3: hotový. README brány i CLAUDE.md brány (commit `b16524a`) jmenují garmin-routes s portem 8004;
+  session brány garmin-routes nemění.
 
 ## 1. Přetížení poskytovatele jako 503 i bez `quality: "best"`
 
