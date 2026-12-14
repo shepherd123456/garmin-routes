@@ -21,7 +21,8 @@ Odpovědi se ukládají a stejný dotaz se neposílá dvakrát.
   názoru v dávce. Ověřeno naostro: v dávce s `quality: "best"` přišel přetížený názor jako
   `{"kind": "unavailable", "reason": "paused", "retry_after_s": 60}`. 502 `failed` teď znamená, že
   nějaký povolený model v pauze není: garmin-routes říká „Zkus to znovu“.
-- Bod 2: brána ho nedělala, je to větší změna a rozhodne majitel.
+- Bod 2: stažen (14. 12. 2026). garmin-routes posílá modelu jen čísla a obrázek trasy by
+  potřeboval změnu pravidel soukromí, o které rozhoduje uživatel. Bez skutečného použití se nedělá.
 - Bod 3: hotový. README brány i CLAUDE.md brány (commit `b16524a`) jmenují garmin-routes s portem 8004;
   session brány garmin-routes nemění.
 
