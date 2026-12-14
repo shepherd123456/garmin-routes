@@ -1,0 +1,186 @@
+# Reference
+
+Detailed usage of the command-line tools and the web app. For an overview see the
+[README](../README.md).
+
+## Command line: `garmin-loops`
+
+Generate closed running loops from any address or `"lat, lon"`:
+
+```bash
+uv run garmin-loops --start "Horní náměstí, Olomouc" --min-km 10 --max-km 15 --steps 3 --out-dir routes
+uv run garmin-loops --start "49.5938, 17.2509" --source extract --osm-file ./region.osm.pbf
+uv run garmin-loops-show            # serves routes/index.html on 127.0.0.1 and opens it
+```
+
+The map is served over `http://127.0.0.1` rather than opened as `file://`. Without an HTTP
+`Referer`, the OpenStreetMap tile servers refuse tile requests.
+
+Options:
+
+- `--start`: start address or `"lat, lon"` (required).
+- `--min-km` / `--max-km`: loop length range (default `10` / `15`).
+- `--steps`: evenly spaced target lengths between min and max (default `3`).
+- `--profiles`: any of `nature,mixed,far`.
+  - `nature` strongly prefers parks, forests, meadows, trails and unpaved surfaces and avoids busy
+    roads.
+  - `mixed` balances green and ordinary quiet streets.
+  - `far` reaches as far from the start as possible on quiet roads.
+- `--variants`: alternatives per profile and length (default `2`; any two share less than 60 % of
+  their edges).
+- `--tolerance`: allowed relative length deviation (default `0.07`).
+- `--min-reach-ratio`: reject `nature`/`mixed` loops that stay too close to the start
+  (default `0.12`).
+- `--straightness 0..3`: turn penalties for smoother loops.
+- `--min-width`: minimum path width.
+- `--avoid-soft-surfaces`: avoid soft surfaces.
+- `--no-learning`: ignore what earlier runs taught the planner.
+- `--hints` / `--no-hints`: hint waypoints in the GPX (see below).
+- `--radius`, `--country`, `--source auto|overpass|extract`, `--osm-file`, `--region`,
+  `--refresh-data`, `-v`.
+
+`garmin-routes` builds a route through explicit waypoints, for example:
+
+```bash
+uv run garmin-routes --start "Horní náměstí, Olomouc" -w "49.5925,17.2661" -o route.gpx
+```
+
+### Hint waypoints
+
+With hints on (the default), the GPX gets a few named waypoints where earlier runs showed
+trouble:
+
+- at a junction where you were unsure of the way: `Vlevo`, `Vpravo` or `Rovne` (left, right,
+  straight on);
+- at a spot where you learned to wait at least 15 s: `Semafor ~25 s` (`Prejezd ~30 s` at a level
+  crossing).
+
+Names are ASCII and shorter than 20 characters, because watches draw longer names badly. Garmin
+Connect may drop or convert waypoints when it imports a GPX course. Copying the file over USB into
+the watch's `GARMIN/NewFiles` folder keeps them.
+
+### Map data
+
+- The first loop in a country downloads its Geofabrik extract once and tiles it into 0.25°
+  GeoParquet tiles under the user data directory. Later runs load only the tiles they need.
+- Approximate extract sizes: `cz` ~950 MB, `sk` ~240 MB, `pl` ~1.9 GB, `at` ~730 MB, `de` ~4.4 GB.
+- Overpass endpoints can be overridden with `GARMIN_ROUTES_OVERPASS_ENDPOINTS` (comma-separated).
+
+## Web app
+
+```bash
+uv run garmin-routes-web     # 127.0.0.1:8004, serves web/dist when it exists
+```
+
+On Windows, `start.cmd` prepares the environment and builds the web app on its first run. It
+starts the AI gateway from `..\ai_gate` if that is present and not running, then starts the
+server and opens the browser. `start.ps1` accepts `-NoAi` and `-NoBrowser`.
+
+The server binds to `127.0.0.1` and has no authentication. It is a single-user local app; see
+"Public mode" below for sharing.
+
+### Elevation and terrain
+
+Every loop gets ascent and descent from SRTM tiles. Each tile covers 1° × 1° and is about 9 MB,
+from the open Terrain Tiles on AWS, with no key. The values show in the table, on the
+selected-loop bar and in the AI review. Without internet a loop simply has no elevation. Switch
+the download off with `GARMIN_ROUTES_ELEVATION=0`.
+
+The **Kopce** (hills) choice in the form re-ranks the candidates of every profile and length by
+climbing per kilometre before the variants are picked:
+
+- the options are "don't mind", "rather flat" and "rather hilly";
+- each m/km of climbing moves the score by 0.03, counted up to 40 m/km;
+- without elevation data the wish is skipped and the progress message says so.
+
+### Runs: answers, stars, marks and re-analysis
+
+- **Questions after upload.** The app asks about the most important places of the run. One tap
+  answers each: "traffic light or crossing", "level crossing", "just stopped", "blocked",
+  "unpleasant", "unsure of the way". "Only this time" makes an answer count for less.
+- **Stars (1–5)** on the run page.
+  - Edges of a 4–5 star run are preferred slightly, edges of a 1–2 star run avoided slightly.
+  - Stars carry at most 30 % of the weight of a confirmed answer, and their effect fades over time.
+  - Stars never override an answer about a place and never close an edge.
+- **Marking a place.** Choose "liked it here" or "unpleasant place" and click your track on the
+  run map, within 40 m of it.
+  - The mark snaps to the edge you ran along. The planner treats it as a confirmed answer about
+    that edge.
+  - Runs analysed before marks existed must be re-analysed once first.
+- **Re-analyse** analyses the run again, for example after an app update.
+  - Answers move to the same places.
+  - An answer about a place (a level crossing, a confusing junction) stays even when the stop
+    disappears.
+  - When the plan's job has been deleted, the plan stored with the run is used.
+
+### AI review (optional)
+
+Language models are reached only through the local AI gateway (`ai_gate`, port 8000), which holds
+the keys, the model chain, the spending and the paid-model cap. garmin-routes has no keys of its
+own.
+
+- **Loop review.** Two models from different providers compare the loops in one gateway batch.
+  - Each loop gets a 1–10 score (the mean of both opinions), one sentence, pros and cons, and one
+    loop is recommended.
+  - Code computes the comparisons with the wishes: length in range, overlap, turns, width,
+    surface, waits and terrain. A con that these checks do not confirm is dropped.
+  - "A more thorough opinion" asks only the gateway's strongest models (`quality: "best"`,
+    120 s deadline).
+- **Run debrief.** How the run compared with the plan, what cost time, and what to try next time.
+- **Note suggestion.** The runner's own words about a place become a suggested answer. Nothing is
+  saved until confirmed.
+
+What the models receive:
+
+- Loop review: loop measures, the wishes from the form, and the runner's recent star ratings
+  (profile, length, pace, number of stops).
+- Run debrief: numbers, event kinds, the minute of the run and the kind of place from the map.
+- Note suggestion: the note text, the event kind, the length of the stop and the surroundings from
+  the map.
+
+They never receive coordinates, the start address, place names or file names. AI is always off in
+public mode.
+
+Settings (environment or `.env`, see `.env.example`):
+
+- `GARMIN_ROUTES_AI_GATE_URL`: gateway URL. The default is `http://127.0.0.1:8000`; empty switches
+  AI off. A gateway on another machine also needs `GARMIN_ROUTES_AI_GATE_TOKEN`.
+- `GARMIN_ROUTES_AI_ALLOW_PAID=1`: allows paid models; free models only otherwise.
+- `GARMIN_ROUTES_AI_NOTES_LOCAL=1`: notes are read only by a model on this machine.
+
+Spending: shown under the loop review, or `uv run garmin-tools ai`.
+
+### Public mode through a tunnel
+
+The server keeps listening on `127.0.0.1` and a tunnel exposes it. Public mode refuses to start
+without a password.
+
+```powershell
+$env:GARMIN_PUBLIC = "1"
+$env:GARMIN_PUBLIC_PASSWORD = "a-long-password"   # at least 8 characters, required
+$env:GARMIN_PUBLIC_USER = "runner"                # optional
+uv run garmin-routes-web
+cloudflared tunnel --url http://127.0.0.1:8004    # in a second window
+```
+
+What public mode changes:
+
+- **Login.** Every request needs HTTP Basic authentication; only `/api/health` stays open. After
+  10 failed attempts within a minute from one address, the server answers 429 for a while.
+- **Queue.** One loop job runs at a time and at most three wait.
+- **Limits.** At most 20 km, 3 length steps, 2 variants and a 12 km map radius. Address search
+  is rate-limited.
+- **Map data.** The start must lie in a country whose map data is already built; nothing is
+  downloaded.
+- **Turned off.** Uploads, learned data, route status changes and data builds are off. Loops are
+  planned without learned data or hints.
+- **Errors and headers.** Error messages are generic. Responses carry security headers, and
+  `/docs` is hidden.
+
+## Maintenance
+
+```bash
+uv run garmin-tools clean --dry-run   # temporary files; --outputs, --data, --zip, --build
+uv run garmin-tools zip               # a clean source archive
+uv run garmin-tools ai                # AI status and spending
+```

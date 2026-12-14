@@ -1,8 +1,10 @@
 [project]
 name = "garmin-routes"
 version = "0.1.0"
-description = "GPX route generator for Garmin devices using OpenStreetMap Overpass data"
+description = "Running-loop planner for Garmin watches that learns from the runs you ran"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "click",
