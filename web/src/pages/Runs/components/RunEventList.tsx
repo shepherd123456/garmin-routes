@@ -41,12 +41,19 @@ export function RunEventList({
   return (
     <ul className="space-y-2">
       {events.map((event) => {
-        const choice = choices[event.id] ?? { answer: null, occasionally: false }
+        const choice = choices[event.id] ?? {
+          answer: null,
+          occasionally: false,
+        }
         const offered = answersForKind(event.kind, true)
         const ignored = choice.answer === "stopped" || choice.answer === "fine"
         return (
           <li key={event.id} data-testid={`run-event-${event.id}`}>
-            <Card className={cn(event.id === activeEventId && "ring-2 ring-primary")}>
+            <Card
+              className={cn(
+                event.id === activeEventId && "ring-2 ring-primary",
+              )}
+            >
               <CardContent className="space-y-2 pt-4">
                 <button
                   type="button"
@@ -60,10 +67,19 @@ export function RunEventList({
                   />
                   <span className="font-medium">
                     {eventKindLabel(event.kind)}
-                    {event.kind === "stop" ? ` · ${Math.round(event.magnitude)} s` : ""}
+                    {event.kind === "stop"
+                      ? ` · ${Math.round(event.magnitude)} s`
+                      : ""}
+                    {event.extra?.kept_from_earlier ? (
+                      <span className="block text-xs font-normal text-muted-foreground">
+                        {copy.keptFromEarlier}
+                      </span>
+                    ) : null}
                   </span>
                   <span className="ml-auto text-xs text-muted-foreground">
-                    {choice.answer ? ANSWER_LABELS[choice.answer] : copy.unanswered}
+                    {choice.answer
+                      ? ANSWER_LABELS[choice.answer]
+                      : copy.unanswered}
                   </span>
                 </button>
 
@@ -75,7 +91,9 @@ export function RunEventList({
                       size="sm"
                       variant={choice.answer === id ? "default" : "outline"}
                       aria-pressed={choice.answer === id}
-                      onClick={() => onChange(event.id, { ...choice, answer: id })}
+                      onClick={() =>
+                        onChange(event.id, { ...choice, answer: id })
+                      }
                     >
                       {ANSWER_LABELS[id]}
                     </Button>
@@ -86,7 +104,10 @@ export function RunEventList({
                         size="sm"
                         checked={choice.occasionally}
                         onCheckedChange={(checked) =>
-                          onChange(event.id, { ...choice, occasionally: checked })
+                          onChange(event.id, {
+                            ...choice,
+                            occasionally: checked,
+                          })
                         }
                       />
                       {copy.occasionally}

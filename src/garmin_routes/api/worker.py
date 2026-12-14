@@ -31,7 +31,7 @@ from garmin_routes.exceptions import RoutingError
 from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore, get_data_dir
 from garmin_routes.gpx import GpxExporter
 from garmin_routes.hints import route_with_hints
-from garmin_routes.learning.analysis import run_analysis
+from garmin_routes.learning.analysis import plan_from_geojson, run_analysis
 from garmin_routes.learning.model import LearnedModel, build_learned_model
 from garmin_routes.learning.models import AnalysisError
 from garmin_routes.learning.registry import RouteRegistry
@@ -558,8 +558,18 @@ def execute_run_analysis(
         except Exception:  # noqa: BLE001
             logger.warning("Failed to write progress for run %s", run_id, exc_info=True)
 
+    # A re-analysis that fails keeps the earlier analysis instead of losing the run to an error.
+    try:
+        analysed_before = store.get_run(run_id).get("metrics") is not None
+    except Exception:  # noqa: BLE001 - a missing run fails below with its own message
+        analysed_before = False
+
     def fail(message: str) -> None:
-        store.set_state(run_id, "error", message)
+        if analysed_before:
+            message = f"Přepočet se nepodařil, zůstává předchozí rozbor. {message}"
+            store.set_state(run_id, "done", message)
+        else:
+            store.set_state(run_id, "error", message)
         write_status(
             run_dir,
             JobStatus(state="error", phase="error", progress=0.0, message=message, error=message),
@@ -569,6 +579,10 @@ def execute_run_analysis(
         store.set_state(run_id, "running")
         report("read", 0.02, "Čtu záznam aktivity…")
         data = (run_dir / "activity.bin").read_bytes()
+        # A re-analysis of a run whose job was cleaned up compares with the plan saved before.
+        stored_plan = (
+            plan_from_geojson(route_id, store.get_run(run_id).get("plan")) if route_id else None
+        )
         result = run_analysis(
             data=data,
             filename=filename,
@@ -580,6 +594,7 @@ def execute_run_analysis(
             graph=graph,
             context_points=context_points,
             map_data_dir=map_data_dir,
+            stored_plan=stored_plan,
         )
         store.save_analysis(
             run_id,

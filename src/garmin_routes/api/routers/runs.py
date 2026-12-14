@@ -293,7 +293,7 @@ def get_run_status(
     except RunNotFoundError as exc:
         raise _not_found() from exc
     if run["state"] in ("done", "error"):
-        message = "Hotovo" if run["state"] == "done" else (run["error"] or "Chyba")
+        message = run["error"] or ("Hotovo" if run["state"] == "done" else "Chyba")
         return JobStatus(
             state=run["state"],
             phase=run["state"],

@@ -23,6 +23,8 @@ export const RUN_COPY = {
     occasionally: "Jen tentokrát",
     answered: "Odpověď",
     unanswered: "Bez odpovědi",
+    keptFromEarlier:
+      "Z dřívějšího rozboru: tvoje odpověď o tomhle místě zůstává.",
   },
   save: "Uložit poučení",
   saving: "Ukládám…",

@@ -108,7 +108,12 @@ CARRY_ANSWER_M = 30.0
 
 
 def _carry_answers(conn: sqlite3.Connection, run_id: str, answered: Sequence[sqlite3.Row]) -> None:
-    """Give each old answer to the nearest new event of the same kind within CARRY_ANSWER_M."""
+    """Give each old answer to the nearest new event of the same kind within CARRY_ANSWER_M.
+
+    An event that is gone now (a false stop) takes an "it was fine" answer with it. An answer
+    about the place itself (a crossing, a confusing junction, ...) is what the runner knows, so
+    the old event stays with it, marked kept_from_earlier.
+    """
     fresh = conn.execute(
         "SELECT id, kind, lat, lon, extra_json FROM events WHERE run_id=?", (run_id,)
     ).fetchall()
@@ -123,6 +128,22 @@ def _carry_answers(conn: sqlite3.Connection, run_id: str, answered: Sequence[sql
             if dist <= CARRY_ANSWER_M and (best is None or dist < best[0]):
                 best = (dist, new)
         if best is None:
+            if old["label"] not in (None, "ignore"):
+                extra = json.loads(old["extra_json"] or "{}")
+                extra["kept_from_earlier"] = True
+                conn.execute(
+                    "INSERT INTO events (run_id, kind, lat, lon, u, v, way_id, t_s, magnitude, "
+                    "context, confirmed, label, permanence, disabled, extra_json) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        run_id,
+                        *(old[k] for k in ("kind", "lat", "lon", "u", "v", "way_id", "t_s")),
+                        *(old[k] for k in ("magnitude", "context", "confirmed", "label")),
+                        old["permanence"],
+                        old["disabled"],
+                        json.dumps(extra),
+                    ),
+                )
             continue
         new = best[1]
         taken.add(new["id"])
@@ -234,10 +255,10 @@ class LearningStore:
             if conn.execute("SELECT 1 FROM runs WHERE id=?", (run_id,)).fetchone() is None:
                 raise RunNotFoundError(run_id)
             # A re-analysis keeps the runner's answers: they move to the new event of the same
-            # kind at the same place. Answers to events that are gone now (false stops) lapse.
+            # kind at the same place (see _carry_answers).
             answered = conn.execute(
-                "SELECT kind, lat, lon, label, permanence, confirmed, disabled, extra_json "
-                "FROM events WHERE run_id=? AND (confirmed=1 OR disabled=1 OR label IS NOT NULL)",
+                "SELECT * FROM events "
+                "WHERE run_id=? AND (confirmed=1 OR disabled=1 OR label IS NOT NULL)",
                 (run_id,),
             ).fetchall()
             conn.execute("DELETE FROM events WHERE run_id=?", (run_id,))

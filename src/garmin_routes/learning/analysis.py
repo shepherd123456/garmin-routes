@@ -112,6 +112,14 @@ def load_plan_ref(jobs_dir: Path, route_id: str) -> PlanRef:
     return PlanRef(route_id, coords, node_ids, country)
 
 
+def plan_from_geojson(route_id: str, feature: dict[str, Any] | None) -> PlanRef | None:
+    """The plan stored with an analysed run (its line only), for when the job is gone."""
+    geometry = (feature or {}).get("geometry") or {}
+    if geometry.get("type") != "LineString" or len(geometry.get("coordinates") or []) < 2:
+        return None
+    return PlanRef(route_id, [(float(x), float(y)) for x, y in geometry["coordinates"]])
+
+
 def line_geojson(coords: list[tuple[float, float]]) -> dict[str, Any]:
     if len(coords) > MAX_GEOJSON_POINTS:
         idx = np.linspace(0, len(coords) - 1, MAX_GEOJSON_POINTS).astype(int)
@@ -212,15 +220,26 @@ def run_analysis(
     graph: nx.MultiDiGraph | None = None,
     context_points: list[ContextPoint] | None = None,
     map_data_dir: Path | None = None,
+    stored_plan: PlanRef | None = None,
 ) -> AnalysisResult:
-    """Full pipeline from file bytes; graph/context_points can be injected (tests)."""
+    """Full pipeline from file bytes; graph/context_points can be injected (tests).
+
+    stored_plan: the plan saved with an earlier analysis of this run, used when its job is gone.
+    """
     from garmin_routes.api.locks import country_build_lock
     from garmin_routes.api.storage import write_tile_status
 
     run_started = time.perf_counter()
     progress_cb("read", 0.05, "Čtu záznam aktivity…")
     trace = load_trace(data, filename)
-    plan = load_plan_ref(jobs_dir, route_id) if route_id else None
+    plan = None
+    if route_id:
+        try:
+            plan = load_plan_ref(jobs_dir, route_id)
+        except AnalysisError:
+            if stored_plan is None:
+                raise
+            plan = stored_plan
 
     map_dir = map_data_dir or (data_dir if loader_factory is not None else get_data_dir())
     if graph is None:

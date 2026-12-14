@@ -50,7 +50,11 @@ export function RunPage() {
   const statusQuery = useRunStatusQuery(runId, analysing)
   const statusState = statusQuery.data?.state
   useEffect(() => {
-    if (analysing && statusState === "done" && runId) {
+    if (
+      analysing &&
+      (statusState === "done" || statusState === "error") &&
+      runId
+    ) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.run(runId) })
     }
   }, [analysing, statusState, runId, queryClient])
@@ -206,6 +210,11 @@ export function RunPage() {
         </Card>
       ) : (
         <>
+          {run.error ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {run.error}
+            </p>
+          ) : null}
           <RunSummaryCards run={run} plannedKm={route?.length_km ?? null} />
 
           {aiEnabled && run.state === "done" ? (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
 import sqlite3
 from datetime import timedelta
 from functools import partial
@@ -767,7 +768,9 @@ def test_reanalysis_keeps_answers_at_the_same_place(tmp_path: Path) -> None:
     )
     assert again["extra"]["note"] == "dlouhý semafor"
 
-    # The stop is gone after a better analysis: its answer lapses with it.
+    # The stop is gone after a better analysis: "it was fine" lapses with it, while an answer
+    # about the place stays with the old event.
+    store.update_event(run_id, again["id"], label="ignore")
     moved = _analyse(LOOP, ctx=[SIGNAL])
     store.save_analysis(
         run_id,
@@ -780,6 +783,34 @@ def test_reanalysis_keeps_answers_at_the_same_place(tmp_path: Path) -> None:
         matched_geojson=moved.matched_geojson,
     )
     assert all(e["label"] is None for e in store.get_run(run_id)["events"])
+
+    store.save_analysis(
+        run_id,
+        started_at=result.started_at,
+        metrics=result.metrics,
+        events=result.events,
+        edge_stats=result.edge_stats,
+        plan_geojson=result.plan_geojson,
+        actual_geojson=result.actual_geojson,
+        matched_geojson=result.matched_geojson,
+    )
+    stop = store.get_run(run_id)["events"][0]
+    store.update_event(run_id, stop["id"], label="level_crossing", permanence="permanent")
+    store.save_analysis(
+        run_id,
+        started_at=moved.started_at,
+        metrics=moved.metrics,
+        events=moved.events,
+        edge_stats=moved.edge_stats,
+        plan_geojson=moved.plan_geojson,
+        actual_geojson=moved.actual_geojson,
+        matched_geojson=moved.matched_geojson,
+    )
+    kept = [e for e in store.get_run(run_id)["events"] if e["label"]]
+    assert [(e["kind"], e["label"], e["permanence"]) for e in kept] == [
+        ("stop", "level_crossing", "permanent")
+    ]
+    assert kept[0]["extra"]["kept_from_earlier"] is True
 
 
 def test_reanalyse_endpoint(tmp_path: Path) -> None:
@@ -799,3 +830,31 @@ def test_reanalyse_endpoint(tmp_path: Path) -> None:
     assert detail["state"] == "done"
     assert detail["events"][0]["label"] == "traffic_light"
     assert client.post("/api/runs/ghost123/reanalyse").status_code == 404
+
+
+def test_reanalysis_without_the_job_uses_the_saved_plan(tmp_path: Path) -> None:
+    _make_job(tmp_path)
+    client, _runner = _client(tmp_path)
+    run_id = _upload(client, fit_bytes(walk(LOOP, stops={300.0: 40}))).json()["run_id"]
+    _confirm(client, run_id, "job1-nature-1")
+    shutil.rmtree(tmp_path / "jobs")  # jobs are cleaned up after a few days
+
+    assert client.post(f"/api/runs/{run_id}/reanalyse").status_code == 202
+    detail = client.get(f"/api/runs/{run_id}").json()
+    assert detail["state"] == "done" and detail["plan"] is not None
+    assert detail["metrics"]["plan_followed_pct"] is not None
+
+
+def test_failed_reanalysis_keeps_the_earlier_analysis(tmp_path: Path) -> None:
+    _make_job(tmp_path)
+    client, _runner = _client(tmp_path)
+    run_id = _upload(client, fit_bytes(walk(LOOP, stops={300.0: 40}))).json()["run_id"]
+    _confirm(client, run_id, "job1-nature-1")
+    (tmp_path / "runs" / run_id / "activity.bin").write_bytes(b"not an activity")
+
+    assert client.post(f"/api/runs/{run_id}/reanalyse").status_code == 202
+    detail = client.get(f"/api/runs/{run_id}").json()
+    assert detail["state"] == "done" and detail["metrics"]["stops_count"] == 1
+    status = client.get(f"/api/runs/{run_id}/status").json()
+    assert status["state"] == "done" and "předchozí rozbor" in status["message"]
+    assert "předchozí rozbor" in detail["error"]
