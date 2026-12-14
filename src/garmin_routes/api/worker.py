@@ -27,6 +27,7 @@ from garmin_routes.api.storage import (
     write_tile_status,
 )
 from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
+from garmin_routes.diagnostics import say
 from garmin_routes.elevation import ElevationSource, route_climb
 from garmin_routes.elevation import enabled as elevation_enabled
 from garmin_routes.exceptions import RoutingError
@@ -464,7 +465,7 @@ def execute_job(
 
         total_elapsed = time.perf_counter() - job_t0
         logger.info("Job %s completed %d loop(s) in %.2fs", job_id, len(results), total_elapsed)
-        print(_timing_line(job_id, job_t0, marks, total_elapsed), flush=True)
+        say(_timing_line(job_id, job_t0, marks, total_elapsed))
         try:
             write_status(
                 job_dir,

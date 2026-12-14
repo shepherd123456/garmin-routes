@@ -1,13 +1,8 @@
-import { Pause, Split, Turtle, Undo2 } from "lucide-react"
+import { MapPin, Pause, Split, Turtle, Undo2 } from "lucide-react"
 import { useMemo, type ReactNode } from "react"
-import {
-  OverlayMap,
-  lineCoordinates,
-  type OverlayLine,
-  type OverlayMarker,
-} from "@/components/map"
+import { OverlayMap, lineCoordinates, type OverlayLine, type OverlayMarker } from "@/components/map"
 import type { RunEvent } from "@/lib/api"
-import { eventKindColor, eventKindLabel } from "@/lib/runs"
+import { MARK_KIND, eventKindColor, eventKindLabel, labelName } from "@/lib/runs"
 
 export const PLAN_COLOR = "#2563eb"
 export const ACTUAL_COLOR = "#0f172a"
@@ -18,6 +13,20 @@ const EVENT_ICONS: Record<string, ReactNode> = {
   detour: <Split className="size-3" aria-hidden="true" />,
   reversed: <Undo2 className="size-3" aria-hidden="true" />,
   slow_segment: <Turtle className="size-3" aria-hidden="true" />,
+  mark: <MapPin className="size-3" aria-hidden="true" />,
+}
+
+const UNPLEASANT_MARK_COLOR = "#ea580c"
+
+function markerColor(event: RunEvent): string {
+  if (event.kind === MARK_KIND && event.label === "unpleasant") return UNPLEASANT_MARK_COLOR
+  return eventKindColor(event.kind)
+}
+
+function markerTitle(event: RunEvent): string {
+  if (event.kind === "stop") return `${eventKindLabel(event.kind)} ${Math.round(event.magnitude)} s`
+  if (event.kind === MARK_KIND && event.label) return labelName(event.label)
+  return eventKindLabel(event.kind)
 }
 
 interface RunMapProps {
@@ -31,6 +40,8 @@ interface RunMapProps {
   className?: string
   /** Zoom in on one spot (a question about it) instead of showing the whole run. */
   focus?: { lat: number; lon: number; zoom?: number } | null
+  /** While the runner marks a place: a click on the map gives its position. */
+  onMapClick?: (coord: { lat: number; lon: number }) => void
 }
 
 /** The plan (blue, dashed), the run (dark) and a marker for every event of the run. */
@@ -42,12 +53,19 @@ export function RunMap({
   onEventClick,
   className,
   focus = null,
+  onMapClick,
 }: RunMapProps) {
   const lines = useMemo<OverlayLine[]>(() => {
     const result: OverlayLine[] = []
     const planCoords = lineCoordinates(plan)
     if (planCoords.length >= 2) {
-      result.push({ id: "plan", coordinates: planCoords, color: PLAN_COLOR, width: 5, dashed: true })
+      result.push({
+        id: "plan",
+        coordinates: planCoords,
+        color: PLAN_COLOR,
+        width: 5,
+        dashed: true,
+      })
     }
     const actualCoords = lineCoordinates(actual)
     if (actualCoords.length >= 2) {
@@ -62,12 +80,9 @@ export function RunMap({
         id: String(event.id),
         lat: event.lat,
         lon: event.lon,
-        color: eventKindColor(event.kind),
+        color: markerColor(event),
         icon: EVENT_ICONS[event.kind],
-        title:
-          event.kind === "stop"
-            ? `${eventKindLabel(event.kind)} ${Math.round(event.magnitude)} s`
-            : eventKindLabel(event.kind),
+        title: markerTitle(event),
         active: event.id === activeEventId,
       })),
     [events, activeEventId],
@@ -81,6 +96,7 @@ export function RunMap({
         onMarkerClick={onEventClick ? (id) => onEventClick(Number(id)) : undefined}
         className={className}
         focus={focus}
+        onMapClick={onMapClick}
         emptyLabel="Mapa nemá co zobrazit."
       />
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">

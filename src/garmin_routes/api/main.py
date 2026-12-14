@@ -13,6 +13,11 @@ from garmin_routes.api.settings import Settings
 
 def run() -> None:
     """Start the garmin-routes web server."""
+    # Czech progress and timing lines stay readable when the console output goes to a file.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
     try:
         settings = Settings()
     except ValidationError as exc:

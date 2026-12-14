@@ -7,6 +7,9 @@ import {
   deleteRun,
   reanalyseRun,
   rateRun,
+  markRunPlace,
+  deleteRunMark,
+  type MarkLabel,
   fetchDataStatus,
   fetchAiStatus,
   fetchHealth,
@@ -282,6 +285,42 @@ export function useLearnRunMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["routes"] })
       void queryClient.invalidateQueries({ queryKey: queryKeys.learned })
+    },
+  })
+}
+
+/** A place the runner marks on the map of a run; it teaches the planner right away. */
+export function useMarkPlaceMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      runId,
+      lat,
+      lon,
+      label,
+    }: {
+      runId: string
+      lat: number
+      lon: number
+      label: MarkLabel
+    }) => markRunPlace(runId, { lat, lon, label }),
+    onSuccess: (run) => {
+      queryClient.setQueryData(queryKeys.run(run.id), run)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs, exact: true })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.learningReport })
+    },
+  })
+}
+
+export function useDeleteMarkMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ runId, eventId }: { runId: string; eventId: number }) =>
+      deleteRunMark(runId, eventId),
+    onSuccess: (run) => {
+      queryClient.setQueryData(queryKeys.run(run.id), run)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs, exact: true })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.learningReport })
     },
   })
 }

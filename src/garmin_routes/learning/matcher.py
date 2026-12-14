@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import networkx as nx
@@ -202,19 +203,8 @@ def _path_to_edges(match_map: MatchMap, labels: Sequence[int]) -> list[Edge]:
     return path
 
 
-def match_polyline(
-    graph: nx.MultiDiGraph, lat: np.ndarray, lon: np.ndarray
-) -> tuple[list[Edge | None], list[Edge]]:
-    """Snap a polyline to the graph; return (edge per input point, ordered edge path)."""
-    allowed = corridor_edges(graph, lat, lon)
-    if not allowed:
-        raise AnalysisError("V okolí záznamu nejsou v mapě žádné cesty.")
-    match_map = MatchMap(graph, allowed)
-    lat0 = float(lat.mean())
-    kx = _LON_M * max(0.01, math.cos(math.radians(lat0)))
-    keep = _thin(lon * kx, lat * _LAT_M, MIN_POINT_SPACING_M)
-    observations = [(float(lat[i]), float(lon[i])) for i in keep]
-    matcher = DistanceMatcher(
+def _new_matcher(match_map: MatchMap) -> DistanceMatcher:
+    return DistanceMatcher(
         match_map.map,
         max_dist=60,
         obs_noise=12,
@@ -223,28 +213,91 @@ def match_polyline(
         max_lattice_width=6,
         min_prob_norm=0.0001,
     )
-    try:
-        matcher.match(observations)
-    except Exception as exc:  # leuvenmapmatching raises a family of exceptions
-        logger.warning("Map matching failed: %s", exc)
-        raise AnalysisError("Záznam se nepodařilo přiřadit k mapě.") from exc
-    per_kept: dict[int, Edge | None] = {}
-    for state in matcher.lattice_best:
-        if getattr(state, "obs_ne", 0) != 0:
+
+
+@dataclass(slots=True)
+class _Pieces:
+    """What the matcher made of the observations, piece by piece."""
+
+    per_obs: dict[int, Edge | None] = field(default_factory=dict)  # matched observation -> edge
+    path: list[Edge] = field(default_factory=list)
+    spans: list[tuple[int, int]] = field(default_factory=list)  # first and last obs of a piece
+
+
+def _match_in_pieces(match_map: MatchMap, observations: list[tuple[float, float]]) -> _Pieces:
+    """Match the observations; where the matcher gives up, start again further on.
+
+    The matcher stops for good at the first point it cannot reach (a path the map does not
+    have, a GPS jump). Without restarting, everything after it would be lost: the rest of the
+    run would teach nothing and its time would land on the last matched edge.
+    """
+    pieces = _Pieces()
+    start = 0
+    while start < len(observations) - 1:
+        matcher = _new_matcher(match_map)
+        try:
+            _, last = matcher.match(observations[start:])
+        except Exception as exc:  # noqa: BLE001 - leuvenmapmatching raises a family of exceptions
+            logger.warning("Map matching failed from observation %d: %s", start, exc)
+            last = 0
+        best = matcher.lattice_best or []
+        if last < 1 or not best:
+            start += 1  # this point cannot start a match: try the next one
             continue
-        seg = state.edge_m
-        per_kept[state.obs] = match_map.label_edge(seg.l1, seg.l2)
+        for state in best:
+            if getattr(state, "obs_ne", 0) != 0:
+                continue
+            seg = state.edge_m
+            pieces.per_obs[start + state.obs] = match_map.label_edge(seg.l1, seg.l2)
+        for edge in _path_to_edges(match_map, matcher.path_pred_onlynodes):
+            if not pieces.path or pieces.path[-1] != edge:
+                pieces.path.append(edge)
+        pieces.spans.append((start, start + last))
+        start += last + 1
+    return pieces
+
+
+def match_polyline(
+    graph: nx.MultiDiGraph, lat: np.ndarray, lon: np.ndarray
+) -> tuple[list[Edge | None], list[Edge]]:
+    """Snap a polyline to the graph; return (edge per input point, ordered edge path).
+
+    A point the matcher could not place (between two matched pieces) gets None.
+    """
+    allowed = corridor_edges(graph, lat, lon)
+    if not allowed:
+        raise AnalysisError("V okolí záznamu nejsou v mapě žádné cesty.")
+    match_map = MatchMap(graph, allowed)
+    lat0 = float(lat.mean())
+    kx = _LON_M * max(0.01, math.cos(math.radians(lat0)))
+    keep = _thin(lon * kx, lat * _LAT_M, MIN_POINT_SPACING_M)
+    observations = [(float(lat[i]), float(lon[i])) for i in keep]
+    pieces = _match_in_pieces(match_map, observations)
+    if len(pieces.spans) > 1:
+        matched = sum(b - a + 1 for a, b in pieces.spans)
+        logger.info(
+            "Map matching in %d pieces, %d of %d points matched",
+            len(pieces.spans),
+            matched,
+            len(observations),
+        )
+    in_piece = np.zeros(len(observations), dtype=bool)
+    for a, b in pieces.spans:
+        in_piece[a : b + 1] = True
     edges: list[Edge | None] = []
     last: Edge | None = None
     kept_pos = 0
     for i in range(len(lat)):
         while kept_pos + 1 < len(keep) and keep[kept_pos + 1] <= i:
             kept_pos += 1
-        edge = per_kept.get(kept_pos)
+        if not in_piece[kept_pos]:
+            last = None
+            edges.append(None)
+            continue
+        edge = pieces.per_obs.get(kept_pos)
         last = edge if edge is not None else last
         edges.append(edge if edge is not None else last)
-    path = _path_to_edges(match_map, matcher.path_pred_onlynodes)
-    path = _prune_glitch_spurs(path, edges, lon * kx, lat * _LAT_M)
+    path = _prune_glitch_spurs(pieces.path, edges, lon * kx, lat * _LAT_M)
     if not path:
         raise AnalysisError("Záznam se nepodařilo přiřadit k mapě.")
     return edges, path

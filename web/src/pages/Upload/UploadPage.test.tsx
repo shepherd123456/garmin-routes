@@ -42,13 +42,31 @@ const ROUTE: api.RouteSummary = {
 const CREATED: api.RunCreatedResponse = {
   run_id: "run1",
   candidates: [
-    { route_id: "job1-nature-1", code: "OL-NAT-10A", title: "Kolem Bystrice 10 km", score: 0.91, suggested: true },
-    { route_id: "job1-mixed-2", code: "OL-MIX-12B", title: "Podél řeky 12 km", score: 0.4, suggested: false },
+    {
+      route_id: "job1-nature-1",
+      code: "OL-NAT-10A",
+      title: "Kolem Bystrice 10 km",
+      score: 0.91,
+      suggested: true,
+    },
+    {
+      route_id: "job1-mixed-2",
+      code: "OL-MIX-12B",
+      title: "Podél řeky 12 km",
+      score: 0.4,
+      suggested: false,
+    },
   ],
   actual: {
     type: "Feature",
     properties: {},
-    geometry: { type: "LineString", coordinates: [[17.25, 49.59], [17.26, 49.6]] },
+    geometry: {
+      type: "LineString",
+      coordinates: [
+        [17.25, 49.59],
+        [17.26, 49.6],
+      ],
+    },
   },
 }
 
@@ -81,6 +99,7 @@ function runDetail(events: api.RunEvent[]): api.RunDetail {
     plan: null,
     actual: null,
     matched: null,
+    can_mark: true,
   }
 }
 
@@ -148,7 +167,9 @@ describe("UploadPage", () => {
   it("shows what it recognised and sends the confirmed route", async () => {
     const user = userEvent.setup()
     vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
-    const confirmSpy = vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    const confirmSpy = vi
+      .spyOn(api, "confirmRun")
+      .mockResolvedValue({ run_id: "run1", candidates: [] })
     vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([]))
     renderUpload()
 
@@ -172,7 +193,9 @@ describe("UploadPage", () => {
   it("lets the runner pick another route or run without a plan", async () => {
     const user = userEvent.setup()
     vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
-    const confirmSpy = vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    const confirmSpy = vi
+      .spyOn(api, "confirmRun")
+      .mockResolvedValue({ run_id: "run1", candidates: [] })
     vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([]))
     renderUpload()
     await pick(FIT())
@@ -189,7 +212,9 @@ describe("UploadPage", () => {
   it("confirms without a plan", async () => {
     const user = userEvent.setup()
     vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
-    const confirmSpy = vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    const confirmSpy = vi
+      .spyOn(api, "confirmRun")
+      .mockResolvedValue({ run_id: "run1", candidates: [] })
     vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([]))
     renderUpload()
     await pick(FIT())
@@ -202,7 +227,9 @@ describe("UploadPage", () => {
 
   it("skips the proposal when the route comes from the link", async () => {
     vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
-    const confirmSpy = vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
+    const confirmSpy = vi
+      .spyOn(api, "confirmRun")
+      .mockResolvedValue({ run_id: "run1", candidates: [] })
     vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([]))
     renderUpload("/upload?route=job1-mixed-2")
 
@@ -228,7 +255,9 @@ describe("UploadPage", () => {
     await pick(FIT())
 
     expect(await screen.findByText("Otázka 1 z 2")).toBeInTheDocument()
-    expect(screen.getByTestId("event-question")).toHaveTextContent("Tady jsi stál 42 s. Co to bylo?")
+    expect(screen.getByTestId("event-question")).toHaveTextContent(
+      "Tady jsi stál 42 s. Co to bylo?",
+    )
 
     await user.click(screen.getByRole("button", { name: "Spíš jen tentokrát" }))
     await user.click(screen.getByRole("button", { name: "Železniční přejezd" }))
@@ -293,7 +322,10 @@ describe("UploadPage", () => {
     await pick(FIT())
 
     await user.click(await screen.findByRole("button", { name: "Něco jiného…" }))
-    await user.type(screen.getByRole("textbox", { name: "Co se tam stalo?" }), "Zavazoval jsem boty")
+    await user.type(
+      screen.getByRole("textbox", { name: "Co se tam stalo?" }),
+      "Zavazoval jsem boty",
+    )
     await user.click(screen.getByRole("button", { name: "Uložit" }))
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith("run1", 1, {
@@ -307,7 +339,12 @@ describe("UploadPage", () => {
 
   it("offers the model's reading of an own note and saves it only after a yes", async () => {
     const user = userEvent.setup()
-    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: false, llm: true, ai_review: false })
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({
+      status: "ok",
+      public: false,
+      llm: true,
+      ai_review: false,
+    })
     vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
     vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
     vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([event({ id: 1 })]))

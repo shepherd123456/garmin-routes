@@ -9,6 +9,9 @@ from typing import Any
 import numpy as np
 
 EVENT_KINDS = ("stop", "skipped_segment", "detour", "reversed", "slow_segment")
+# A place the runner marked on the map of a run themselves; it always carries one of MARK_LABELS.
+MARK_KIND = "mark"
+MARK_LABELS = ("liked", "unpleasant")
 RELABELS = (
     "traffic_light",
     "level_crossing",

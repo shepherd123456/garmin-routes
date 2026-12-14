@@ -76,6 +76,14 @@ class RunDetail(RunSummary):
     plan: dict[str, Any] | None = None
     actual: dict[str, Any] | None = None
     matched: dict[str, Any] | None = None
+    # The analysis knows the edges of the run, so places can be marked on its map.
+    can_mark: bool = False
+
+
+class MarkRequest(BaseModel):
+    lat: float = Field(ge=-90.0, le=90.0)
+    lon: float = Field(ge=-180.0, le=180.0)
+    label: Literal["liked", "unpleasant"]
 
 
 class RatingRequest(BaseModel):

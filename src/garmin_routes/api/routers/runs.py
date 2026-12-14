@@ -30,6 +30,7 @@ from garmin_routes.api.routers.jobs import get_settings
 from garmin_routes.api.run_schemas import (
     ConfirmRunRequest,
     EventUpdate,
+    MarkRequest,
     RatingRequest,
     RouteCandidateOut,
     RunCreatedResponse,
@@ -53,6 +54,7 @@ from garmin_routes.learning.registry import RouteNotFoundError, RouteRegistry
 from garmin_routes.learning.store import (
     EventNotFoundError,
     LearningStore,
+    MarkError,
     RunAlreadyConfirmedError,
     RunNotFoundError,
 )
@@ -282,6 +284,49 @@ def rate_run(
         return RunDetail(**store.get_run(run_id))
     except RunNotFoundError as exc:
         raise _not_found() from exc
+
+
+@router.post(
+    "/{run_id}/marks",
+    response_model=RunDetail,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="mark_run_place",
+)
+def mark_place(
+    run_id: str,
+    body: MarkRequest,
+    store: Annotated[LearningStore, Depends(get_store)],
+) -> RunDetail:
+    """The runner marks a place of the run as liked or unpleasant (snapped to the run)."""
+    run_id = _run_id(run_id)
+    try:
+        store.add_mark(run_id, body.lat, body.lon, body.label)
+        return RunDetail(**store.get_run(run_id))
+    except RunNotFoundError as exc:
+        raise _not_found() from exc
+    except MarkError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.delete(
+    "/{run_id}/marks/{event_id}", response_model=RunDetail, operation_id="delete_run_mark"
+)
+def delete_mark(
+    run_id: str,
+    event_id: int,
+    store: Annotated[LearningStore, Depends(get_store)],
+) -> RunDetail:
+    """Take back a place the runner marked; detected events stay."""
+    run_id = _run_id(run_id)
+    try:
+        store.delete_mark(run_id, event_id)
+        return RunDetail(**store.get_run(run_id))
+    except RunNotFoundError as exc:
+        raise _not_found() from exc
+    except EventNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Značka nebyla nalezena."
+        ) from exc
 
 
 @router.get("", response_model=list[RunSummary], operation_id="list_runs")

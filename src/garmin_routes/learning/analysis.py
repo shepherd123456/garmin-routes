@@ -15,6 +15,7 @@ import networkx as nx
 import numpy as np
 
 from garmin_routes.config import GEOFABRIK_REGIONS
+from garmin_routes.diagnostics import say
 from garmin_routes.extract import (
     ContextPoint,
     LoopMapLoader,
@@ -131,6 +132,39 @@ def line_geojson(coords: list[tuple[float, float]]) -> dict[str, Any]:
     }
 
 
+MARK_EDGE_POINTS = 8  # enough to snap a click to the right edge, small enough to store
+
+
+def mark_edges(graph: nx.MultiDiGraph, edges: list[Edge]) -> list[list[Any]]:
+    """Every edge of the run once, as [u, v, way_id, [[lon, lat], ...]].
+
+    Stored with the matched line, so the runner can later mark a place on the run (liked,
+    unpleasant) and the app knows which edge it is without loading the map again.
+    """
+    data = best_edges(graph)
+    seen: set[Edge] = set()
+    out: list[list[Any]] = []
+    for u, v in edges:
+        key = (min(u, v), max(u, v))
+        if key in seen or (u, v) not in data:
+            continue
+        seen.add(key)
+        coords = _edge_coords(graph, u, v, data[(u, v)])
+        if len(coords) > MARK_EDGE_POINTS:
+            idx = np.linspace(0, len(coords) - 1, MARK_EDGE_POINTS).astype(int)
+            coords = [coords[i] for i in idx]
+        way = data[(u, v)].get("way_id")
+        out.append(
+            [
+                int(u),
+                int(v),
+                None if way is None else int(way),
+                [[round(float(x), 6), round(float(y), 6)] for x, y in coords],
+            ]
+        )
+    return out
+
+
 def _edges_line(graph: nx.MultiDiGraph, edges: list[Edge]) -> list[tuple[float, float]]:
     data = best_edges(graph)
     line: list[tuple[float, float]] = []
@@ -172,10 +206,9 @@ def analyse_trace(
     progress_cb("metrics", 0.90, "Počítám statistiky…")
     metrics = compute_metrics(trace, events, match, plan_edges or None, graph)
     edge_stats = compute_edge_stats(trace, match, graph)
-    print(
+    say(
         f"Analýza běhu: přiřazení k mapě {matched - started:.1f} s, "
-        f"události a statistiky {time.perf_counter() - matched:.1f} s",
-        flush=True,
+        f"události a statistiky {time.perf_counter() - matched:.1f} s"
     )
     return AnalysisResult(
         started_at=trace.start_time.isoformat(timespec="seconds"),
@@ -186,9 +219,15 @@ def analyse_trace(
         actual_geojson=line_geojson(
             list(zip(trace.lon.tolist(), trace.lat.tolist(), strict=True))
         ),
-        matched_geojson=line_geojson(_edges_line(graph, match.edge_path)),
+        matched_geojson=_matched_geojson(graph, match.edge_path),
         plan_edges=plan_edges,
     )
+
+
+def _matched_geojson(graph: nx.MultiDiGraph, edge_path: list[Edge]) -> dict[str, Any]:
+    feature = line_geojson(_edges_line(graph, edge_path))
+    feature["properties"]["edges"] = mark_edges(graph, edge_path)
+    return feature
 
 
 def _area_for(trace: Trace, plan: PlanRef | None) -> tuple[Coordinate, int]:
@@ -281,7 +320,7 @@ def run_analysis(
             context_points = (
                 store.load_context_points(tile_dir, center, radius_m) if tile_dir else []
             )
-    print(f"Analýza běhu: mapa načtena za {time.perf_counter() - run_started:.1f} s", flush=True)
+    say(f"Analýza běhu: mapa načtena za {time.perf_counter() - run_started:.1f} s")
     result = analyse_trace(trace, graph, plan, context_points or [], progress_cb)
     progress_cb("done", 1.0, "Hotovo")
     return result

@@ -54,6 +54,8 @@ export interface OverlayMapProps {
   emptyLabel?: string
   /** Zoom in on one spot instead of fitting every line and marker. */
   focus?: { lat: number; lon: number; zoom?: number } | null
+  /** A click on the map itself (not on a marker); the cursor becomes a crosshair. */
+  onMapClick?: (coord: { lat: number; lon: number }) => void
 }
 
 /** A map that draws plain lines and dots; the run and "learned" pages use it. */
@@ -65,6 +67,7 @@ export function OverlayMap({
   className,
   emptyLabel,
   focus = null,
+  onMapClick,
 }: OverlayMapProps) {
   const mapRef = useRef<MapRef | null>(null)
   // The map is rebuilt when the basemap changes, so "loaded" belongs to one basemap.
@@ -133,6 +136,12 @@ export function OverlayMap({
           setLoadedBasemap(basemap)
           fit()
         }}
+        onClick={
+          onMapClick
+            ? (event) => onMapClick({ lat: event.lngLat.lat, lon: event.lngLat.lng })
+            : undefined
+        }
+        cursor={onMapClick ? "crosshair" : undefined}
         style={{ width: "100%", height: "100%" }}
         attributionControl={{ compact: true }}
       >

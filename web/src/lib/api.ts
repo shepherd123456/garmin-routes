@@ -31,6 +31,7 @@ export type RouteReview = components["schemas"]["RouteReviewOut"]
 export type RouteVerdict = components["schemas"]["RouteVerdictOut"]
 export type AiStatus = components["schemas"]["AiStatusOut"]
 export type RunReview = components["schemas"]["RunReviewOut"]
+export type MarkLabel = components["schemas"]["MarkRequest"]["label"]
 
 /** The server fills in every job field but the start, so a caller may send just a part. */
 export type JobCreateInput = Omit<Partial<JobCreateRequest>, "start"> & {
@@ -264,6 +265,26 @@ export async function rateRun(runId: string, rating: number | null): Promise<Run
     await apiClient.PUT("/api/runs/{run_id}/rating", {
       params: { path: { run_id: runId } },
       body: { rating },
+    }),
+  )
+}
+
+export async function markRunPlace(
+  runId: string,
+  place: { lat: number; lon: number; label: MarkLabel },
+): Promise<RunDetail> {
+  return unwrap(
+    await apiClient.POST("/api/runs/{run_id}/marks", {
+      params: { path: { run_id: runId } },
+      body: place,
+    }),
+  )
+}
+
+export async function deleteRunMark(runId: string, eventId: number): Promise<RunDetail> {
+  return unwrap(
+    await apiClient.DELETE("/api/runs/{run_id}/marks/{event_id}", {
+      params: { path: { run_id: runId, event_id: eventId } },
     }),
   )
 }

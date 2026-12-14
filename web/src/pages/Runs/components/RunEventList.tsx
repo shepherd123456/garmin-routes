@@ -4,6 +4,7 @@ import { Switch } from "@/components/ui/switch"
 import type { RunEvent } from "@/lib/api"
 import {
   ANSWER_LABELS,
+  MARK_KIND,
   answersForKind,
   eventKindColor,
   eventKindLabel,
@@ -23,6 +24,8 @@ interface RunEventListProps {
   activeEventId: number | null
   onSelect: (eventId: number) => void
   onChange: (eventId: number, choice: EventChoice) => void
+  /** Take back a place the runner marked on the map. */
+  onDeleteMark?: (eventId: number) => void
 }
 
 export function RunEventList({
@@ -31,6 +34,7 @@ export function RunEventList({
   activeEventId,
   onSelect,
   onChange,
+  onDeleteMark,
 }: RunEventListProps) {
   const copy = RUN_COPY.events
 
@@ -47,6 +51,7 @@ export function RunEventList({
         }
         const offered = answersForKind(event.kind, true)
         const ignored = choice.answer === "stopped" || choice.answer === "fine"
+        const isMark = event.kind === MARK_KIND
         return (
           <li key={event.id} data-testid={`run-event-${event.id}`}>
             <Card className={cn(event.id === activeEventId && "ring-2 ring-primary")}>
@@ -88,7 +93,18 @@ export function RunEventList({
                       {ANSWER_LABELS[id]}
                     </Button>
                   ))}
-                  {choice.answer && !ignored ? (
+                  {isMark && onDeleteMark ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="ml-auto"
+                      onClick={() => onDeleteMark(event.id)}
+                    >
+                      {copy.deleteMark}
+                    </Button>
+                  ) : null}
+                  {choice.answer && !ignored && !isMark ? (
                     <label className="ml-auto flex items-center gap-2 text-xs">
                       <Switch
                         size="sm"

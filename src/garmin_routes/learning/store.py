@@ -12,7 +12,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from garmin_routes.learning.models import PERMANENCE, RELABELS, EdgeStat, Event
+from garmin_routes.learning.models import (
+    MARK_KIND,
+    MARK_LABELS,
+    PERMANENCE,
+    RELABELS,
+    EdgeStat,
+    Event,
+)
 
 # Each entry upgrades the schema by one version. Append new migrations, never edit old ones.
 _MIGRATIONS: list[str] = [
@@ -109,7 +116,64 @@ class EventNotFoundError(KeyError):
     """No event with this id in the run."""
 
 
+class MarkError(ValueError):
+    """A place cannot be marked on this run; the message is Czech and says why."""
+
+
 CARRY_ANSWER_M = 30.0
+MARK_SNAP_M = 40.0  # a mark must be this close to the run, so it lands on the right street
+
+
+def _local_xy(lat0: float) -> tuple[float, float]:
+    return 111_320.0 * math.cos(math.radians(lat0)), 110_540.0
+
+
+def _point_to_segment(
+    px: float, py: float, ax: float, ay: float, bx: float, by: float
+) -> tuple[float, float, float]:
+    """Distance from P to segment AB, and the nearest point on it."""
+    dx, dy = bx - ax, by - ay
+    length2 = dx * dx + dy * dy
+    f = 0.0 if length2 == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length2))
+    nx_, ny_ = ax + f * dx, ay + f * dy
+    return math.hypot(px - nx_, py - ny_), nx_, ny_
+
+
+def snap_to_edges(
+    lat: float, lon: float, edges: Sequence[Sequence[Any]]
+) -> tuple[float, Sequence[Any], float, float] | None:
+    """(distance_m, edge, lat, lon) of the nearest point on the run's edges, None without edges."""
+    kx, ky = _local_xy(lat)
+    best: tuple[float, Sequence[Any], float, float] | None = None
+    for edge in edges:
+        coords = edge[3]
+        for (lon_a, lat_a), (lon_b, lat_b) in zip(coords, coords[1:], strict=False):
+            dist, x, y = _point_to_segment(
+                0.0,
+                0.0,
+                (lon_a - lon) * kx,
+                (lat_a - lat) * ky,
+                (lon_b - lon) * kx,
+                (lat_b - lat) * ky,
+            )
+            if best is None or dist < best[0]:
+                best = (dist, edge, lat + y / ky, lon + x / kx)
+    return best
+
+
+def _time_along(
+    actual: dict[str, Any] | None, duration_s: float | None, lat: float, lon: float
+) -> float:
+    """Roughly when the runner passed a place: share of the recorded line times the duration."""
+    coords = ((actual or {}).get("geometry") or {}).get("coordinates") or []
+    if len(coords) < 2 or not duration_s:
+        return 0.0
+    kx, ky = _local_xy(lat)
+    nearest = min(
+        range(len(coords)),
+        key=lambda i: math.hypot((coords[i][0] - lon) * kx, (coords[i][1] - lat) * ky),
+    )
+    return round(float(duration_s) * nearest / (len(coords) - 1), 1)
 
 
 def _carry_answers(conn: sqlite3.Connection, run_id: str, answered: Sequence[sqlite3.Row]) -> None:
@@ -135,7 +199,8 @@ def _carry_answers(conn: sqlite3.Connection, run_id: str, answered: Sequence[sql
         if best is None:
             if old["label"] not in (None, "ignore"):
                 extra = json.loads(old["extra_json"] or "{}")
-                extra["kept_from_earlier"] = True
+                if old["kind"] != MARK_KIND:  # a mark is the runner's own, never "from earlier"
+                    extra["kept_from_earlier"] = True
                 conn.execute(
                     "INSERT INTO events (run_id, kind, lat, lon, u, v, way_id, t_s, magnitude, "
                     "context, confirmed, label, permanence, disabled, extra_json) "
@@ -342,6 +407,12 @@ class LearningStore:
         for column, name in renamed.items():
             raw = run.pop(column)
             run[name] = None if raw is None else json.loads(raw)
+        # The edges behind the matched line are for marking places, not for the web page.
+        matched = run.get("matched")
+        edges = matched.get("properties", {}).get("edges") if isinstance(matched, dict) else None
+        run["can_mark"] = bool(edges)
+        if run["can_mark"]:
+            matched["properties"].pop("edges")
         run["events"] = [
             {**dict(e), "extra": json.loads(e["extra_json"]), "confirmed": bool(e["confirmed"])}
             for e in events
@@ -473,6 +544,66 @@ class LearningStore:
             cur = conn.execute(
                 f"UPDATE events SET {', '.join(sets)} WHERE id=? AND run_id=?",
                 (*args, event_id, run_id),
+            )
+            if cur.rowcount == 0:
+                raise EventNotFoundError(event_id)
+
+    def add_mark(self, run_id: str, lat: float, lon: float, label: str) -> int:
+        """The runner marks a place of the run as liked or unpleasant; returns the event id.
+
+        The mark snaps to the nearest edge the run went along and teaches the planner like a
+        confirmed answer about that edge.
+        """
+        if label not in MARK_LABELS:
+            raise ValueError(f"Neznámá značka: {label}")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT state, duration_s, actual_geojson, matched_geojson FROM runs WHERE id=?",
+                (run_id,),
+            ).fetchone()
+            if row is None:
+                raise RunNotFoundError(run_id)
+            matched = json.loads(row["matched_geojson"]) if row["matched_geojson"] else {}
+            edges = (matched.get("properties") or {}).get("edges")
+            if row["state"] != "done":
+                edges = None
+            if not edges:
+                raise MarkError(
+                    "Tenhle běh je rozebraný starší verzí aplikace. Přepočítej záznam a pak "
+                    "místa označíš."
+                )
+            snapped = snap_to_edges(lat, lon, edges)
+            if snapped is None or snapped[0] > MARK_SNAP_M:
+                raise MarkError(f"Klikni blíž ke své trase (nejvýš {MARK_SNAP_M:.0f} m od ní).")
+            _, edge, snap_lat, snap_lon = snapped
+            actual = json.loads(row["actual_geojson"]) if row["actual_geojson"] else None
+            cur = conn.execute(
+                "INSERT INTO events (run_id, kind, lat, lon, u, v, way_id, t_s, magnitude, "
+                "confirmed, label, permanence, extra_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    run_id,
+                    MARK_KIND,
+                    round(snap_lat, 6),
+                    round(snap_lon, 6),
+                    edge[0],
+                    edge[1],
+                    edge[2],
+                    _time_along(actual, row["duration_s"], snap_lat, snap_lon),
+                    0.0,
+                    1,
+                    label,
+                    "permanent",
+                    "{}",
+                ),
+            )
+            return int(cur.lastrowid or 0)
+
+    def delete_mark(self, run_id: str, event_id: int) -> None:
+        """Remove a place the runner marked; detected events cannot be removed this way."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM events WHERE id=? AND run_id=? AND kind=?",
+                (event_id, run_id, MARK_KIND),
             )
             if cur.rowcount == 0:
                 raise EventNotFoundError(event_id)

@@ -45,6 +45,10 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-36 | Bez výškových dat se přání terénu přeskočí, trasy se vygenerují a průběh to řekne. | tests/test_terrain.py::test_without_elevation_the_wish_is_skipped_and_said |
 | AC-37 | AI hodnocení zná přání terénu a kontrola kódu označí trasu, která mu neodpovídá. | tests/test_terrain.py::test_the_review_checks_the_climb_against_the_wish |
 | AC-38 | Formulář posílá zvolený terén (výchozí „Je mi to jedno“). | web/src/pages/Generate/GeneratePage.test.tsx::submits address on Enter, auto-selects single result, and navigates on job creation |
+| AC-39 | Místo označené na mapě běhu se přichytí na úsek běhu a plánovač se podle něj učí (líbilo / nepříjemné). | tests/test_marks.py::test_a_mark_snaps_to_the_run_and_teaches_the_planner |
+| AC-40 | Značku daleko od trasy nebo u běhu bez uložených úseků aplikace odmítne a řekne proč. | tests/test_marks.py::test_a_mark_far_from_the_run_or_on_an_old_analysis_is_refused |
+| AC-41 | Přepočet záznamu značky zachová jako vlastní značky běžce. | tests/test_marks.py::test_a_reanalysis_keeps_the_marks_as_the_runners_own |
+| AC-42 | Na stránce běhu jde místo označit kliknutím do mapy a značku zase smazat. | web/src/pages/Runs/RunPage.test.tsx::marks a place on the map and deletes the mark again |
 
 ## Ručně před předáním (nejde automatizovat)
 

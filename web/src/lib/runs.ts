@@ -10,16 +10,18 @@ export type AnswerId =
   | "confusing_junction"
   | "other"
   | "fine"
+  | "liked"
 
 export const ANSWER_LABELS: Record<AnswerId, string> = {
   traffic_light: "Semafor nebo přechod",
   level_crossing: "Železniční přejezd",
   stopped: "Jen jsem se zastavil",
   blocked: "Neprůchodné nebo zavřené",
-  unpleasant: "Nepříjemný povrch",
+  unpleasant: "Nepříjemné místo",
   confusing_junction: "Nevěděl jsem kudy",
   other: "Něco jiného…",
   fine: "V pořádku",
+  liked: "Líbilo se mi tu",
 }
 
 const ANSWER_TO_LABEL: Record<AnswerId, EventLabel> = {
@@ -31,9 +33,13 @@ const ANSWER_TO_LABEL: Record<AnswerId, EventLabel> = {
   confusing_junction: "confusing_junction",
   other: "ignore", // the runner's own words are kept as a note; nothing is learned from them
   fine: "ignore",
+  liked: "liked",
 }
 
 const DEVIATION_KINDS = ["skipped_segment", "detour", "reversed"]
+
+/** A place the runner marked on the map of a run themselves (liked or unpleasant). */
+export const MARK_KIND = "mark"
 
 /** How many places the wizard asks about: the ones that matter most, not every pause. */
 export const MAX_QUESTIONS = 7
@@ -44,6 +50,7 @@ export const MAX_QUESTIONS = 7
  * runner edits answers later, offers every answer.
  */
 export function answersForKind(kind: string, full = false): AnswerId[] {
+  if (kind === MARK_KIND) return ["liked", "unpleasant"]
   if (kind === "stop") {
     return full
       ? ["traffic_light", "level_crossing", "stopped", "confusing_junction", "blocked"]
@@ -54,7 +61,8 @@ export function answersForKind(kind: string, full = false): AnswerId[] {
       ? ["blocked", "unpleasant", "confusing_junction", "fine"]
       : ["blocked", "unpleasant", "fine", "other"]
   }
-  if (kind === "slow_segment") return ["unpleasant", "blocked", "fine", ...(full ? [] : ["other" as const])]
+  if (kind === "slow_segment")
+    return ["unpleasant", "blocked", "fine", ...(full ? [] : ["other" as const])]
   return full ? ["fine"] : ["fine", "other"]
 }
 
@@ -83,7 +91,7 @@ const LABEL_NAMES: Record<string, string> = {
   level_crossing: "Železniční přejezd",
   confusing_junction: "Nejasná křižovatka",
   blocked: "Neprůchodné nebo zavřené",
-  unpleasant: "Nepříjemný povrch",
+  unpleasant: "Nepříjemné místo",
   liked: "Líbilo se mi",
   ignore: "Nic k zapamatování",
 }
@@ -142,6 +150,7 @@ export const EVENT_KIND_LABELS: Record<string, string> = {
   detour: "Odbočka z trasy",
   reversed: "Otočení",
   slow_segment: "Zpomalení",
+  mark: "Tvoje značka",
 }
 
 export const EVENT_KIND_COLORS: Record<string, string> = {
@@ -150,6 +159,7 @@ export const EVENT_KIND_COLORS: Record<string, string> = {
   detour: "#d97706",
   reversed: "#7c3aed",
   slow_segment: "#ea580c",
+  mark: "#16a34a",
 }
 
 export function eventKindLabel(kind: string): string {

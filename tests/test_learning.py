@@ -204,6 +204,25 @@ def test_known_route_is_matched_edge_by_edge() -> None:
     assert sum(e is None for e in point_edges) == 0
 
 
+def test_matching_goes_on_after_a_stretch_the_map_does_not_have() -> None:
+    from learning_support import nid
+
+    # A 500 x 500 m block without any streets: the runner crosses it on a path the map lacks.
+    graph = make_grid()
+    graph.remove_nodes_from([nid(i, j) for i in range(3, 8) for j in range(3, 8)])
+    route = [(0, 5), (1, 5), (2, 5), (8, 5), (8, 6), (8, 7), (8, 8), (9, 8), (10, 8)]
+    trace = load_trace(gpx_bytes(walk(route)), "a.gpx")
+    point_edges, path = match_polyline(graph, trace.lat, trace.lon)
+
+    after = {(nid(8, 6), nid(8, 7)), (nid(9, 8), nid(10, 8))}
+    assert after <= set(path)  # the run after the gap is matched too
+    assert (nid(0, 5), nid(1, 5)) in path
+    # Points in the middle of the block belong to no street, not to the last one before it.
+    middle = len(point_edges) // 2
+    assert point_edges[middle] is None
+    assert point_edges[-1] is not None
+
+
 def test_noise_at_a_corner_does_not_create_a_spur() -> None:
     result = _analyse(LOOP, noise_m=4.0, seed=5)
     assert "detour" not in _kinds(result)

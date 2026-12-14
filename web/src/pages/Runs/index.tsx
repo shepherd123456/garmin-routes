@@ -6,11 +6,13 @@ import { RunMap } from "@/components/RunMap"
 import { StarRating } from "@/components/StarRating"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { ApiError, type RunDetail } from "@/lib/api"
+import { ApiError, type MarkLabel, type RunDetail } from "@/lib/api"
 import {
   queryKeys,
   useAiReviewEnabled,
+  useDeleteMarkMutation,
   useLearnRunMutation,
+  useMarkPlaceMutation,
   useRateRunMutation,
   useReanalyseRunMutation,
   useRoutesQuery,
@@ -24,6 +26,8 @@ import { RUN_COPY } from "./copy"
 import { RunAiReviewCard } from "./components/RunAiReviewCard"
 import { RunEventList, type EventChoice } from "./components/RunEventList"
 import { RunSummaryCards } from "./components/RunSummaryCards"
+
+const MARK_LABELS: readonly MarkLabel[] = ["liked", "unpleasant"]
 
 function savedChoices(run: RunDetail): Record<number, EventChoice> {
   const result: Record<number, EventChoice> = {}
@@ -47,6 +51,9 @@ export function RunPage() {
   const learn = useLearnRunMutation()
   const reanalyse = useReanalyseRunMutation()
   const rate = useRateRunMutation()
+  const markPlace = useMarkPlaceMutation()
+  const deleteMark = useDeleteMarkMutation()
+  const [marking, setMarking] = useState<MarkLabel | null>(null)
 
   const analysing = run !== undefined && run.state !== "done" && run.state !== "error"
   const statusQuery = useRunStatusQuery(runId, analysing)
@@ -220,6 +227,33 @@ export function RunPage() {
 
           <section className="space-y-2">
             <h2 className="text-lg font-semibold">{RUN_COPY.map}</h2>
+            {run.can_mark ? (
+              <div
+                className="flex flex-wrap items-center gap-2 text-sm"
+                role="group"
+                aria-label={RUN_COPY.marks.label}
+              >
+                <span className="font-medium">{RUN_COPY.marks.label}</span>
+                {MARK_LABELS.map((label) => (
+                  <Button
+                    key={label}
+                    type="button"
+                    size="sm"
+                    variant={marking === label ? "default" : "outline"}
+                    aria-pressed={marking === label}
+                    disabled={markPlace.isPending}
+                    onClick={() => setMarking((current) => (current === label ? null : label))}
+                  >
+                    {RUN_COPY.marks.buttons[label]}
+                  </Button>
+                ))}
+                <span className="text-xs text-muted-foreground" aria-live="polite">
+                  {marking ? RUN_COPY.marks.clickHint : RUN_COPY.marks.hint}
+                </span>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">{RUN_COPY.marks.needsReanalysis}</p>
+            )}
             <RunMap
               plan={run.plan}
               actual={run.actual}
@@ -227,6 +261,24 @@ export function RunPage() {
               activeEventId={activeEventId}
               onEventClick={setActiveEventId}
               className="h-96"
+              onMapClick={
+                marking
+                  ? (coord) =>
+                      markPlace.mutate(
+                        { runId: run.id, ...coord, label: marking },
+                        {
+                          onSuccess: () => {
+                            setMarking(null)
+                            toast.success(RUN_COPY.marks.added)
+                          },
+                          onError: (err) =>
+                            toast.error(
+                              err instanceof ApiError ? err.message : RUN_COPY.marks.failed,
+                            ),
+                        },
+                      )
+                  : undefined
+              }
             />
           </section>
 
@@ -244,6 +296,15 @@ export function RunPage() {
               onSelect={setActiveEventId}
               onChange={(eventId, choice) =>
                 setEdits((current) => ({ ...current, [eventId]: choice }))
+              }
+              onDeleteMark={(eventId) =>
+                deleteMark.mutate(
+                  { runId: run.id, eventId },
+                  {
+                    onSuccess: () => toast.success(RUN_COPY.marks.deleted),
+                    onError: () => toast.error(RUN_COPY.marks.deleteFailed),
+                  },
+                )
               }
             />
           </section>

@@ -38,6 +38,7 @@ Events (kind, minute of the run, and what the numbers mean):
 - reversed: the runner ran length_m metres of the plan in the other direction
 - slow_segment: speed fell to speed_pct % of the runner's usual pace for length_m metres, \
 costing time_lost_s seconds
+- mark: a place the runner marked on the map themselves; answer says liked or unpleasant
 answer is what the runner told the app about the place (traffic_light, level_crossing, \
 confusing_junction, blocked, unpleasant, liked, ignore), when they answered.
 

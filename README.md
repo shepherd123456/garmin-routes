@@ -163,7 +163,7 @@ skóre za 1 m/km, nejvýš do 40 m/km). Bez výškových dat se volba neuplatní
 hodnocení dostane přání jako `terrain` a kontrola kódu označí trasu, která mu neodpovídá (rovina:
 od 15 m/km, kopce: pod 10 m/km).
 
-### Běhy: hvězdičky a přepočet
+### Běhy: hvězdičky, značky a přepočet
 
 - **Hvězdičky** (1–5) na stránce běhu: „Jak se ti běželo?“. Úseky běhu s 4–5 hvězdičkami plánovač
   mírně upřednostní, s 1–2 se jim mírně vyhne (nejvýš 30 % váhy potvrzené odpovědi, časem slábne).
@@ -171,6 +171,11 @@ od 15 m/km, kopce: pod 10 m/km).
 - **Přepočítat záznam**: rozebere běh znovu (třeba po opravě aplikace). Odpovědi se přenesou na
   stejná místa; odpověď o místě (přejezd, nejasná křižovatka) zůstane, i když zastavení po přepočtu
   zmizí. Když se úloha s plánem už smazala, použije se plán uložený u běhu.
+- **Označit místo** na mapě běhu: „Líbilo se mi tu“ nebo „Nepříjemné místo“ a klik na svou trasu
+  (nejvýš 40 m od ní). Značka se přichytí na úsek, kudy jsi běžel, a plánovač ji bere jako
+  potvrzenou odpověď k tomu úseku: líbivý upřednostní, nepříjemný obejde. Smazat jde ze seznamu
+  „Co se stalo cestou“. Běhy rozebrané před touto verzí je potřeba jednou přepočítat (rozbor si
+  teprve teď ukládá úseky běhu); značky přepočet přežijí.
 
 ### AI přes AI bránu (volitelné)
 

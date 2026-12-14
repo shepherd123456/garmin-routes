@@ -35,7 +35,7 @@ export const LEARNED_COPY = {
     stop: "Zastavení",
     blocked: "Neprůchodné",
     junction: "Nejasná křižovatka",
-    unpleasant: "Nepříjemný povrch",
+    unpleasant: "Nepříjemné místo",
     liked: "Oblíbený úsek",
   },
 } as const

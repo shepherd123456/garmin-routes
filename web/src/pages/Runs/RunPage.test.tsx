@@ -11,8 +11,21 @@ vi.mock("@/components/map", async () => {
   const actual = await vi.importActual<typeof import("@/components/map")>("@/components/map")
   return {
     ...actual,
-    OverlayMap: ({ markers = [] }: { markers?: unknown[] }) => (
-      <div data-testid="mock-overlay-map">{markers.length} značek</div>
+    OverlayMap: ({
+      markers = [],
+      onMapClick,
+    }: {
+      markers?: unknown[]
+      onMapClick?: (coord: { lat: number; lon: number }) => void
+    }) => (
+      <div data-testid="mock-overlay-map">
+        {markers.length} značek
+        {onMapClick ? (
+          <button type="button" onClick={() => onMapClick({ lat: 49.595, lon: 17.255 })}>
+            Klik do mapy
+          </button>
+        ) : null}
+      </div>
     ),
   }
 })
@@ -97,6 +110,7 @@ function run(overrides: Partial<api.RunDetail> = {}): api.RunDetail {
     plan: LINE,
     actual: LINE,
     matched: null,
+    can_mark: true,
     ...overrides,
   }
 }
@@ -251,6 +265,52 @@ describe("RunPage", () => {
     await waitFor(() => {
       expect(spy).toHaveBeenLastCalledWith("run1", null)
     })
+  })
+
+  it("marks a place on the map and deletes the mark again", async () => {
+    const user = userEvent.setup()
+    const mark = event({ id: 9, kind: "mark", magnitude: 0, label: "liked", confirmed: true })
+    vi.spyOn(api, "fetchRun").mockResolvedValue(run())
+    const markSpy = vi
+      .spyOn(api, "markRunPlace")
+      .mockResolvedValue(run({ events: [event({ id: 1 }), mark] }))
+    const deleteSpy = vi.spyOn(api, "deleteRunMark").mockResolvedValue(run())
+    renderRun()
+
+    const tools = await screen.findByRole("group", { name: "Označit místo:" })
+    expect(screen.queryByRole("button", { name: "Klik do mapy" })).not.toBeInTheDocument()
+    await user.click(within(tools).getByRole("button", { name: "Líbilo se mi tu" }))
+    expect(screen.getByText("Teď klikni do mapy na místo na své trase.")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Klik do mapy" }))
+
+    await waitFor(() => {
+      expect(markSpy).toHaveBeenCalledWith("run1", { lat: 49.595, lon: 17.255, label: "liked" })
+    })
+    const item = await screen.findByTestId("run-event-9")
+    expect(within(item).getByText("Tvoje značka")).toBeInTheDocument()
+    expect(within(item).getByRole("button", { name: "Líbilo se mi tu" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    expect(screen.queryByRole("button", { name: "Klik do mapy" })).not.toBeInTheDocument()
+
+    await user.click(within(item).getByRole("button", { name: "Smazat značku" }))
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith("run1", 9)
+    })
+    await waitFor(() => {
+      expect(screen.queryByTestId("run-event-9")).not.toBeInTheDocument()
+    })
+  })
+
+  it("asks for a re-analysis before places can be marked on an old run", async () => {
+    vi.spyOn(api, "fetchRun").mockResolvedValue(run({ can_mark: false }))
+    renderRun()
+
+    expect(
+      await screen.findByText("Místa na mapě označíš po přepočtu záznamu (tlačítko dole)."),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("group", { name: "Označit místo:" })).not.toBeInTheDocument()
   })
 
   it("says so when the run does not exist", async () => {
