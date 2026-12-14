@@ -303,6 +303,24 @@ def test_skipped_segment_and_suspected_blockage() -> None:
     assert result.metrics["max_deviation_m"] > 250
 
 
+def test_a_parallel_way_on_the_plan_is_not_a_skipped_segment() -> None:
+    """The runner ran the plan, but the matcher put them on a parallel way (a sidewalk)."""
+    from dataclasses import replace
+
+    from learning_support import nid
+
+    from garmin_routes.learning.events import detect_events
+    from garmin_routes.learning.matcher import match_trace
+
+    trace = load_trace(fit_bytes(walk(LOOP)), "run.fit")
+    plan = plan_edges_from_nodes(GRAPH, to_node_ids(LOOP))
+    match = match_trace(GRAPH, trace)
+    side = {(nid(0, 2), nid(0, 3)), (nid(0, 3), nid(0, 4)), (nid(0, 4), nid(0, 5))}
+    elsewhere = replace(match, edge_path=[e for e in match.edge_path if e not in side])
+    events, _ = detect_events(trace, elsewhere, plan, GRAPH, ContextIndex([]))
+    assert "skipped_segment" not in [e.kind for e in events]
+
+
 def test_stopping_early_is_not_a_skipped_segment() -> None:
     early = _analyse(LOOP[:15])  # the run ends at the north-east corner
     assert "skipped_segment" not in _kinds(early)

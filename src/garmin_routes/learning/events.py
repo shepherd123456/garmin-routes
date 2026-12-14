@@ -8,9 +8,10 @@ from dataclasses import dataclass
 
 import networkx as nx
 import numpy as np
+from scipy.spatial import cKDTree
 
 from garmin_routes.learning.context import ContextIndex
-from garmin_routes.learning.matcher import best_edges
+from garmin_routes.learning.matcher import _edge_coords, best_edges
 from garmin_routes.learning.models import Edge, Event, MatchResult, Trace
 
 STOP_SPEED_MS = 0.8
@@ -18,6 +19,11 @@ STOP_MIN_S = 6.0
 STOP_MERGE_M = 25.0
 STOP_MERGE_GAP_S = 120.0
 SKIPPED_MIN_M = 80.0
+# A planned stretch the matched path avoids still counts as run when the recording passes this
+# close to most of it: the matcher took a parallel way (a sidewalk next to the road).
+SKIPPED_COVERED_M = 20.0
+SKIPPED_COVERED_SHARE = 0.8
+SKIPPED_SAMPLE_M = 10.0
 SUSPECT_BLOCKED_STOP_S = 60.0
 SUSPECT_BLOCKED_RADIUS_M = 40.0
 DETOUR_MIN_M = 50.0
@@ -100,6 +106,32 @@ class _Detector:
         self.plan_directed = set(self.plan)
         self.plan_keys = {_undirected(e) for e in self.plan}
         self.stops = find_stops(trace)
+        self._kx = 111_320.0 * math.cos(math.radians(float(trace.lat[0])))
+        self._trace_tree: cKDTree | None = None
+
+    def _ran_along(self, edges: Sequence[Edge]) -> bool:
+        """Did the recording pass close to most of these edges (whatever the matcher chose)?"""
+        if self._trace_tree is None:
+            xy = np.column_stack((self.trace.lon * self._kx, self.trace.lat * 110_540.0))
+            self._trace_tree = cKDTree(xy)
+        samples: list[tuple[float, float]] = []
+        for u, v in edges:
+            data = self.edge_data.get((u, v))
+            if data is None:
+                data, (u, v) = self.edge_data.get((v, u)), (v, u)
+            if data is None:
+                continue
+            geometry = _edge_coords(self.graph, u, v, data)
+            coords = [(x * self._kx, y * 110_540.0) for x, y in geometry]
+            for (ax, ay), (bx, by) in zip(coords, coords[1:], strict=False):
+                steps = max(1, int(math.hypot(bx - ax, by - ay) // SKIPPED_SAMPLE_M))
+                samples += [
+                    (ax + (bx - ax) * k / steps, ay + (by - ay) * k / steps) for k in range(steps)
+                ]
+        if not samples:
+            return False
+        dist, _ = self._trace_tree.query(np.asarray(samples))
+        return float(np.mean(dist <= SKIPPED_COVERED_M)) >= SKIPPED_COVERED_SHARE
 
     def length(self, edge: Edge) -> float:
         data = self.edge_data.get(edge) or self.edge_data.get((edge[1], edge[0])) or {}
@@ -149,7 +181,7 @@ class _Detector:
             if first == 0 or last == len(self.plan) - 1:
                 continue  # the plan ended or began there: nothing "else" was run
             length = sum(self.length(e) for e in self.plan[first : last + 1])
-            if length < SKIPPED_MIN_M:
+            if length < SKIPPED_MIN_M or self._ran_along(self.plan[first : last + 1]):
                 continue
             edge = self.plan[first]
             lat, lon = self.node_xy(edge[0])
