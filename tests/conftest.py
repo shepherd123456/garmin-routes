@@ -1,4 +1,4 @@
-"""Tests must not depend on the developer's machine: no model key from the environment or .env."""
+"""Tests must not depend on the developer's machine: no AI gate, no .env, no ambient settings."""
 
 from __future__ import annotations
 
@@ -6,17 +6,19 @@ import pytest
 
 from garmin_routes.api.settings import Settings
 
-LLM_ENV = (
-    "GEMINI_API_KEY",
-    "GARMIN_LLM_API_KEY",
-    "GARMIN_ROUTES_LLM_API_KEY",
-    "GARMIN_LLM_BASE_URL",
-    "GARMIN_LLM_MODEL",
+AI_ENV = (
+    "GARMIN_AI_GATE_URL",
+    "GARMIN_ROUTES_AI_GATE_TOKEN",
+    "GARMIN_AI_GATE_TOKEN",
+    "GARMIN_ROUTES_AI_ALLOW_PAID",
+    "GARMIN_AI_ALLOW_PAID",
 )
 
 
 @pytest.fixture(autouse=True)
-def _no_ambient_model_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in LLM_ENV:
+def _no_ambient_ai_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in AI_ENV:
         monkeypatch.delenv(name, raising=False)
+    # An empty address switches AI off, so no test can reach a gate running on this computer.
+    monkeypatch.setenv("GARMIN_ROUTES_AI_GATE_URL", "")
     monkeypatch.setitem(Settings.model_config, "env_file", None)

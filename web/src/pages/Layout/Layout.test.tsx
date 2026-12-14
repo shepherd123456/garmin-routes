@@ -26,7 +26,7 @@ function renderLayout() {
 describe("Layout", () => {
   beforeEach(() => {
     vi.restoreAllMocks()
-    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: false, llm: false })
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: false, llm: false, ai_review: false })
     localStorage.clear()
     document.documentElement.classList.remove("dark")
     useUiStore.setState(useUiStore.getInitialState(), true)
@@ -64,7 +64,7 @@ describe("Layout", () => {
   })
 
   it("hides the personal pages in public mode", async () => {
-    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: true, llm: false })
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: true, llm: false, ai_review: false })
     renderLayout()
     await waitFor(() =>
       expect(screen.queryByRole("link", { name: /moje trasy/i })).not.toBeInTheDocument(),

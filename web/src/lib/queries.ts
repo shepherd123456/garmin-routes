@@ -6,11 +6,13 @@ import {
   deleteLearned,
   deleteRun,
   fetchDataStatus,
+  fetchAiStatus,
   fetchHealth,
   fetchJobRoutes,
   fetchJobStatus,
   fetchLearned,
   fetchLearningReport,
+  fetchRouteReview,
   fetchRoutes,
   fetchRun,
   fetchRunStatus,
@@ -18,6 +20,7 @@ import {
   geocodeAddress,
   learnRun,
   renameRoute,
+  requestRouteReview,
   setLearnedEnabled,
   triggerDataBuild,
   updateRunEvent,
@@ -40,6 +43,8 @@ export const queryKeys = {
   runStatus: (runId: string) => ["runs", runId, "status"] as const,
   learned: ["learned"] as const,
   learningReport: ["learned", "report"] as const,
+  routeReview: (jobId: string) => ["jobs", jobId, "review"] as const,
+  aiStatus: ["ai", "status"] as const,
 }
 
 export function useHealthQuery() {
@@ -53,6 +58,43 @@ export function useHealthQuery() {
 export function usePublicMode(): boolean {
   const health = useHealthQuery()
   return health.data?.public ?? false
+}
+
+/** True when the AI gate is configured, so planned loops can get an AI review. */
+export function useAiReviewEnabled(): boolean {
+  const health = useHealthQuery()
+  return health.data?.ai_review ?? false
+}
+
+/** The stored AI review of a job's loops (null until one was asked for). */
+export function useRouteReviewQuery(jobId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.routeReview(jobId ?? ""),
+    queryFn: () => fetchRouteReview(jobId!),
+    enabled: Boolean(jobId) && enabled,
+  })
+}
+
+/** Ask the AI gate for a review; the answer replaces the stored one in the cache. */
+export function useRequestRouteReviewMutation(jobId: string | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (fresh: boolean) => requestRouteReview(jobId!, fresh),
+    onSuccess: (review) => {
+      queryClient.setQueryData(queryKeys.routeReview(jobId ?? ""), review)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aiStatus })
+    },
+  })
+}
+
+/** Whether the AI gate answers and what this app spent through it. */
+export function useAiStatusQuery(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.aiStatus,
+    queryFn: fetchAiStatus,
+    enabled,
+    staleTime: 30_000,
+  })
 }
 
 /** True when a language model is configured, so own notes can get a suggested answer. */

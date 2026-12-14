@@ -144,3 +144,48 @@ def zip_cmd(
     except ArchiveError as exc:
         console.print(f"[bold red]{exc}[/bold red]")
         raise SystemExit(1) from exc
+
+@main.command("ai", help="Ukáže, jestli AI brána odpovídá, a útratu AI této aplikace.")
+@click.option("--days", default=7, show_default=True, type=click.IntRange(1, 90))
+def ai_cmd(days: int) -> None:
+    """Print the AI gate state and this program's row of its economy."""
+    from datetime import UTC, datetime
+
+    from garmin_routes.ai.gate import (
+        GATE_DOWN_MESSAGE,
+        Gate,
+        NotLocalError,
+        available_models,
+        summarize_economy,
+    )
+    from garmin_routes.api.settings import Settings
+
+    console = Console()
+    settings = Settings()
+    if not settings.ai_gate_url.strip():
+        console.print("AI je vypnutá (GARMIN_ROUTES_AI_GATE_URL je prázdná).")
+        return
+    try:
+        gate = Gate(settings.ai_gate_url, token=settings.ai_gate_token)
+    except NotLocalError as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        raise SystemExit(1) from exc
+    health = gate.health()
+    if health is None:
+        console.print(f"[yellow]{GATE_DOWN_MESSAGE}[/yellow]")
+        raise SystemExit(1)
+    console.print(f"AI brána {gate.url}: modelů, které teď můžou odpovědět: "
+                  f"{available_models(health)}")
+    economy = gate.economy(days=days)
+    today, period = summarize_economy(economy, datetime.now(UTC).date().isoformat())
+    for label, spent in (("dnes", today), (f"za {days} dní", period)):
+        console.print(
+            f"Útrata AI garmin-routes {label}: {spent.calls} dotazů "
+            f"(placených {spent.paid_calls}), tokeny {spent.tokens_in} + {spent.tokens_out}, "
+            f"{spent.cost_usd:.4f} USD"
+        )
+    paid = (economy or {}).get("paid") or {}
+    if paid.get("month_left") is not None:
+        console.print(f"Placená AI do stropu: zbývá {paid['month_left']} USD tento měsíc.")
+    if settings.ai_allow_paid:
+        console.print("Placené modely jsou povolené (GARMIN_ROUTES_AI_ALLOW_PAID).")

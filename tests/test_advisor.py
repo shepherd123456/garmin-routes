@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import Any
 
 import pytest
 import requests
 from fastapi.testclient import TestClient
+from gate_support import FakeResponse, answer, fake_gate
 from learning_support import lonlat
 
 from garmin_routes.api.app import create_app
 from garmin_routes.api.settings import Settings
 from garmin_routes.learning.advisor import (
     AdvisorError,
-    ChatAdvisor,
+    GateAdvisor,
     PlaceFacts,
     Suggestion,
     parse_suggestion,
@@ -59,69 +59,40 @@ def test_anything_else_is_refused(text: str) -> None:
         parse_suggestion(text)
 
 
-# ----------------------------------------------------------------- HTTP client
+# ----------------------------------------------------------------- through the AI gate
 
 
-class FakeResponse:
-    def __init__(self, content: str | None, status: int = 200) -> None:
-        self._content, self.status = content, status
-
-    def raise_for_status(self) -> None:
-        if self.status >= 400:
-            raise requests.HTTPError(f"{self.status} for https://x/?key=SECRET")
-
-    def json(self) -> Any:
-        return {"choices": [{"message": {"content": self._content}}]}
+GOOD = {"label": "level_crossing", "permanence": "occasional", "summary": "Stál vlak."}
 
 
-class FakeSession:
-    def __init__(self, response: FakeResponse | Exception) -> None:
-        self.response, self.calls = response, []
-
-    def post(self, url: str, **kwargs: Any) -> FakeResponse:
-        self.calls.append((url, kwargs))
-        if isinstance(self.response, Exception):
-            raise self.response
-        return self.response
-
-
-GOOD = '{"label": "level_crossing", "permanence": "occasional", "summary": "Stál vlak."}'
-
-
-def test_the_client_sends_the_note_and_the_facts_but_no_place_or_file_name() -> None:
-    session = FakeSession(FakeResponse(GOOD))
-    advisor = ChatAdvisor("KEY", "https://example.test/v1/", "m1", session=session)
-    result = advisor.suggest("Stál tu vlak", PlaceFacts("stop", 240.0, "level_crossing"))
-    assert result.label == "level_crossing" and result.permanence == "occasional"
-    url, kwargs = session.calls[0]
-    assert url == "https://example.test/v1/chat/completions"
-    assert kwargs["headers"]["Authorization"] == "Bearer KEY"
-    assert kwargs["json"]["model"] == "m1"
-    sent = kwargs["json"]["messages"][1]["content"]
-    assert "Stál tu vlak" in sent and "240" in sent and "level_crossing" in sent
-    assert "lat" not in sent and "lon" not in sent
+def test_the_advisor_asks_the_gate_with_the_note_and_facts_but_no_place() -> None:
+    gate, session = fake_gate(answer(GOOD))
+    result = GateAdvisor(gate).suggest("Stál tu vlak", PlaceFacts("stop", 240.0, "level_crossing"))
+    assert result == Suggestion("level_crossing", "occasional", "Stál vlak.")
+    method, url, kwargs = session.calls[0]
+    assert url == "http://127.0.0.1:8000/api/ai/complete-json"
+    body = kwargs["json"]
+    assert body["client"] == "garmin-routes" and body["background"] is False
+    assert "allow_paid" not in body
+    assert body["schema"]["properties"]["label"]["enum"]
+    assert "Stál tu vlak" in body["user"] and "240" in body["user"]
+    assert "lat" not in body["user"] and "lon" not in body["user"]
 
 
 @pytest.mark.parametrize(
     "response",
     [
-        FakeResponse(GOOD, status=429),
-        FakeResponse("not json"),
+        FakeResponse({"detail": {"kind": "unavailable", "retry_after_s": 30}}, 503),
+        FakeResponse({"detail": {"kind": "failed"}}, 502),
+        answer({"label": "nonsense"}),
         requests.ConnectionError("down"),
         requests.Timeout("slow"),
     ],
 )
-def test_network_and_format_problems_become_one_error(response: Any) -> None:
-    advisor = ChatAdvisor("KEY", session=FakeSession(response))
+def test_gate_and_format_problems_become_one_error(response: Any) -> None:
+    gate, _ = fake_gate(response)
     with pytest.raises(AdvisorError):
-        advisor.suggest("x", PlaceFacts("stop"))
-
-
-def test_the_key_and_url_never_reach_the_log(caplog: pytest.LogCaptureFixture) -> None:
-    advisor = ChatAdvisor("SECRET", session=FakeSession(FakeResponse(GOOD, status=500)))
-    with caplog.at_level(logging.DEBUG), pytest.raises(AdvisorError):
-        advisor.suggest("x", PlaceFacts("stop"))
-    assert "SECRET" not in caplog.text and "https://x" not in caplog.text
+        GateAdvisor(gate).suggest("x", PlaceFacts("stop"))
 
 
 # ----------------------------------------------------------------- endpoint
@@ -223,26 +194,35 @@ def test_unknown_run_or_event_and_bad_notes_are_refused(tmp_path: Path) -> None:
 # ----------------------------------------------------------------- configuration
 
 
-def test_the_key_comes_from_gemini_api_key_and_the_defaults_are_gemini(
+def test_the_gate_is_on_by_default_on_this_computer_but_never_in_public_mode(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", "abc")
+    monkeypatch.delenv("GARMIN_ROUTES_AI_GATE_URL")
     settings = Settings(data_dir=tmp_path)
-    assert settings.llm_api_key == "abc"
-    assert settings.llm_model == "gemini-3.8-flash"
-    assert settings.llm_base_url.startswith("https://generativelanguage.googleapis.com/")
-    monkeypatch.setenv("GARMIN_LLM_MODEL", "other")
-    assert Settings(data_dir=tmp_path).llm_model == "other"
-
-
-def test_a_key_in_the_environment_turns_the_model_on_but_never_in_public_mode(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", "abc")
-    on = create_app(settings=Settings(data_dir=tmp_path), job_runner=NoopRunner())  # type: ignore[arg-type]
-    assert TestClient(on).get("/api/health").json()["llm"] is True
+    assert settings.ai_gate_url == "http://127.0.0.1:8000"
+    assert settings.ai_allow_paid is False
+    on = create_app(settings=settings, job_runner=NoopRunner())  # type: ignore[arg-type]
+    health = TestClient(on).get("/api/health").json()
+    assert health["llm"] is True and health["ai_review"] is True
     off = create_app(
         settings=Settings(data_dir=tmp_path, public=True, public_password="long-enough-1"),
         job_runner=NoopRunner(),  # type: ignore[arg-type]
     )
-    assert off.state.note_advisor is None
+    assert off.state.note_advisor is None and off.state.route_reviewer is None
+
+
+def test_a_remote_gate_without_a_token_is_refused(tmp_path: Path) -> None:
+    app = create_app(
+        settings=Settings(data_dir=tmp_path, ai_gate_url="http://example.com:8000"),
+        job_runner=NoopRunner(),  # type: ignore[arg-type]
+    )
+    assert app.state.ai_gate is None
+
+
+def test_a_gate_error_message_reaches_the_runner(tmp_path: Path) -> None:
+    event_id = _store_with_event(tmp_path)
+    gate, _ = fake_gate(requests.ConnectionError("down"))
+    client = _client(tmp_path, GateAdvisor(gate))
+    resp = client.post(f"/api/runs/run1/events/{event_id}/suggest", json={"note": "x"})
+    assert resp.status_code == 502
+    assert "AI brána neběží" in resp.json()["detail"]

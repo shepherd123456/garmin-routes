@@ -12,7 +12,7 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-03 | Po nahrání se ptá po jedné otázce, nejvýš na pár nejdelších míst, a lze přeskočit. | web/src/pages/Upload/UploadPage.test.tsx::asks one question at a time, saves answers and lets the runner skip |
 | AC-04 | Vlastní odpověď se uloží jako poznámka a sama o sobě nic neučí. | web/src/pages/Upload/UploadPage.test.tsx::keeps an answer in the runner's own words as a note and learns nothing from it |
 | AC-05 | Návrh jazykového modelu se uloží jen po potvrzení; selhání modelu poznámku neztratí. | web/src/pages/Upload/UploadPage.test.tsx::offers the model's reading of an own note and saves it only after a yes |
-| AC-06 | Model nikdy neposílá souřadnice ani názvy souborů a je vypnutý ve veřejném režimu. | tests/test_advisor.py::test_the_client_sends_the_note_and_the_facts_but_no_place_or_file_name |
+| AC-06 | Model nikdy neposílá souřadnice ani názvy souborů a je vypnutý ve veřejném režimu. | tests/test_advisor.py::test_the_advisor_asks_the_gate_with_the_note_and_facts_but_no_place |
 | AC-07 | Potvrzená místa se objeví v „Co se naučilo". | tests/test_learned_api.py::test_learned_lists_what_the_runs_taught |
 | AC-08 | Naučené místo lze vypnout, zapnout a smazat; plánovač to respektuje. | tests/test_learned_api.py::test_a_switched_off_item_is_kept_but_the_planner_ignores_it |
 | AC-09 | Naučené zastavení se při rovnocenné alternativě obejde. | tests/test_learn_planner.py::test_a_learned_stop_is_avoided_when_an_equal_alternative_exists |
@@ -24,10 +24,14 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-15 | Veřejný režim vypíná osobní a drahé koncové body. | tests/test_public_mode.py::test_personal_and_costly_endpoints_are_disabled |
 | AC-16 | Veřejné úlohy nikdy nepoužijí osobní učení. | tests/test_public_mode.py::test_public_jobs_never_use_personal_learning |
 | AC-17 | Seznam tras ukazuje jen stavy, které existují. | web/src/pages/Routes/RoutesPage.test.tsx::filters the cards by status |
+| AC-18 | AI hodnocení tras posílá jen čísla o trasách a přání běžce, nikdy polohu, adresu, názvy míst ani souborů. | tests/test_route_review.py::test_the_question_carries_measures_and_wishes_but_nothing_that_locates_the_runner |
+| AC-19 | Stejné trasy se modelu nepošlou dvakrát; „Druhý názor" se ptá jiného modelu. | tests/test_route_review.py::test_the_review_is_kept_and_not_asked_twice |
+| AC-20 | Veškerá AI jde přes AI bránu: projekt nemá vlastní klíče ani SDK poskytovatelů. | tests/test_no_own_ai.py::test_the_project_has_no_ai_provider_of_its_own |
+| AC-21 | Výsledky tras ukazují AI hodnocení, doporučenou trasu a útratu AI. | web/src/pages/Results/AiReviewCard.test.tsx::asks for a review and shows the scores, the pick and the spending |
 
 ## Ručně před předáním (nejde automatizovat)
 
 1. Čistá instalace: `uv sync`, spuštění serveru, první generování po stažení dlaždic mapy.
 2. Skutečný záznam z hodinek: nahrát, odpovědět na otázky, ověřit, že se místo objeví v „Co se naučilo".
 3. Další trasa po „poučení": místo z bodu 2 se obchází, nebo je to ve zprávě vysvětleno.
-4. Klíč `GEMINI_API_KEY`: vlastní poznámka vrátí návrh; bez klíče se aplikace chová normálně.
+4. Běžící AI brána (`..\ai_gate`, port 8000): vlastní poznámka vrátí návrh a „Ohodnotit trasy" vrátí hodnocení; bez brány se aplikace chová normálně a řekne, jak bránu spustit.

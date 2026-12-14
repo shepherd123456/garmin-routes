@@ -27,6 +27,9 @@ export type EventLabel = NonNullable<EventUpdate["label"]>
 export type LearnedItem = components["schemas"]["LearnedItemOut"]
 export type LearningReport = components["schemas"]["LearningReportOut"]
 export type AnswerSuggestion = components["schemas"]["SuggestionOut"]
+export type RouteReview = components["schemas"]["RouteReviewOut"]
+export type RouteVerdict = components["schemas"]["RouteVerdictOut"]
+export type AiStatus = components["schemas"]["AiStatusOut"]
 
 /** The server fills in every job field but the start, so a caller may send just a part. */
 export type JobCreateInput = Omit<Partial<JobCreateRequest>, "start"> & {
@@ -307,3 +310,24 @@ export function jobRoutesZipUrl(jobId: string): string {
   return joinUrl(API_BASE_URL, `/api/jobs/${encodeURIComponent(jobId)}/routes.zip`)
 }
 
+
+export async function fetchRouteReview(jobId: string): Promise<RouteReview | null> {
+  return unwrap(
+    await apiClient.GET("/api/jobs/{job_id}/review", {
+      params: { path: { job_id: jobId } },
+    }),
+  )
+}
+
+export async function requestRouteReview(jobId: string, fresh = false): Promise<RouteReview> {
+  return unwrap(
+    await apiClient.POST("/api/jobs/{job_id}/review", {
+      params: { path: { job_id: jobId } },
+      body: { fresh },
+    }),
+  )
+}
+
+export async function fetchAiStatus(): Promise<AiStatus> {
+  return unwrap(await apiClient.GET("/api/ai/status"))
+}

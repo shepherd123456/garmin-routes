@@ -64,7 +64,7 @@ describe("SelectedRouteBar", () => {
   })
 
   it("hides the run button in public mode", async () => {
-    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: true, llm: false })
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: true, llm: false, ai_review: false })
     renderBar()
     expect(screen.getByRole("button", { name: /poběžím/i })).toBeInTheDocument()
     await waitFor(() =>

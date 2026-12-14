@@ -13,8 +13,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.types import Scope
 
+from garmin_routes.ai.gate import Gate, NotLocalError
+from garmin_routes.ai.review import RouteReviewer
 from garmin_routes.api.public import GEOCODE_PER_MINUTE, MSG_GENERIC_ERROR, SlidingWindowLimiter
-from garmin_routes.api.routers import data, geocode, jobs, learned, routes, runs
+from garmin_routes.api.routers import ai, data, geocode, jobs, learned, routes, runs
 from garmin_routes.api.routers.geocode import GeocodeService, geocode_user_agent
 from garmin_routes.api.runner import ProcessJobRunner
 from garmin_routes.api.runner_protocol import (
@@ -28,7 +30,7 @@ from garmin_routes.api.schemas import HealthResponse
 from garmin_routes.api.security import BasicAuthMiddleware, SecurityHeadersMiddleware
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import cleanup_old_jobs
-from garmin_routes.learning.advisor import ChatAdvisor
+from garmin_routes.learning.advisor import GateAdvisor
 
 logger = logging.getLogger(__name__)
 
@@ -56,11 +58,19 @@ class SPAStaticFiles(StaticFiles):
             raise
 
 
-def _default_advisor(settings: Settings) -> NoteAdvisorProtocol | None:
-    """The configured language model, or None without a key (and always in public mode)."""
-    if settings.public or not settings.llm_api_key:
+def _default_gate(settings: Settings) -> Gate | None:
+    """The AI gate client, or None without an address (and always in public mode)."""
+    if settings.public or not settings.ai_gate_url.strip():
         return None
-    return ChatAdvisor(settings.llm_api_key, settings.llm_base_url, settings.llm_model)
+    try:
+        return Gate(
+            settings.ai_gate_url.strip(),
+            token=settings.ai_gate_token,
+            allow_paid=settings.ai_allow_paid,
+        )
+    except NotLocalError as exc:
+        logger.warning("AI is off: %s", exc)
+        return None
 
 
 def create_app(
@@ -70,6 +80,7 @@ def create_app(
     data_builder: DataBuildRunner | None = None,
     analysis_runner: RunAnalysisRunner | None = None,
     note_advisor: NoteAdvisorProtocol | None = None,
+    ai_gate: Gate | None = None,
 ) -> FastAPI:
     """Build and configure the FastAPI application instance."""
     resolved_settings = settings or Settings()
@@ -121,9 +132,17 @@ def create_app(
     app.state.job_runner = resolved_runner
     app.state.data_builder = resolved_builder
     app.state.analysis_runner = resolved_analysis
+    gate = ai_gate if ai_gate is not None else _default_gate(resolved_settings)
+    if resolved_settings.public:
+        # Public mode never spends the owner's AI quota on strangers.
+        gate = None
+    app.state.ai_gate = gate
     app.state.note_advisor = (
-        note_advisor if note_advisor is not None else _default_advisor(resolved_settings)
+        note_advisor
+        if note_advisor is not None
+        else (GateAdvisor(gate) if gate is not None else None)
     )
+    app.state.route_reviewer = RouteReviewer(gate) if gate is not None else None
     app.state.geocode_service = GeocodeService(
         geocoder=geocoder,
         min_interval_s=resolved_settings.geocode_min_interval_s,
@@ -170,6 +189,7 @@ def create_app(
             status="ok",
             public=resolved_settings.public,
             llm=app.state.note_advisor is not None,
+            ai_review=app.state.route_reviewer is not None,
         )
 
     app.include_router(geocode.router)
@@ -178,6 +198,7 @@ def create_app(
     app.include_router(learned.router)
     app.include_router(data.router)
     app.include_router(runs.router)
+    app.include_router(ai.router)
 
     web_dist = resolved_settings.resolve_web_dist_dir()
     if web_dist is not None:

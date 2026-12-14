@@ -143,17 +143,41 @@ Start the local FastAPI backend:
 uv run garmin-routes-web
 ```
 
-- **Local-only binding & no authentication**: `garmin-routes-web` binds to `127.0.0.1:8000` by default and has no authentication, as it is designed as a single-user local application.
+- **Local-only binding & no authentication**: `garmin-routes-web` binds to `127.0.0.1:8004` by default (ports: ai_gate 8000, product-search 8001, MRA 8002, mail-story 8003) and has no authentication, as it is designed as a single-user local application.
 - When `web/dist` exists, the server also serves the compiled frontend at `/` with an SPA fallback to `index.html`.
 
-### Jazykový model (volitelné)
+### AI přes AI bránu (volitelné)
 
-K vlastní poznámce u otázky po běhu umí aplikace navrhnout, jak si místo zapamatovat (semafor, přejezd, ...).
-Nic se neuloží, dokud to nepotvrdíš. Zapne se nastavením klíče ve stejném okně PowerShellu, kde spouštíš server:
+Jazykové modely aplikace volá jen přes **AI bránu** (`..\ai_gate`) na tomto počítači. Brána drží
+klíče, řetěz modelů, útratu a strop placené AI pro všechny programy (product-search, MRA,
+mail-story, garmin-routes). Vlastní klíče garmin-routes nemá. Bránu spusť jako první:
 
-Výchozí model je `gemini-3.8-flash` (`GARMIN_LLM_MODEL`), adresa `GARMIN_LLM_BASE_URL` (jakékoli rozhraní kompatibilní s OpenAI).
-Odesílá se jen text poznámky, druh události, délka zastavení a okolí z mapy; žádné souřadnice ani názvy souborů.
-Ve veřejném režimu je model vždy vypnutý.
+```powershell
+cd ..\ai_gate; uv run ai-gate serve        # port 8000
+cd ..\garmin_routes; uv run garmin-routes-web   # port 8004
+```
+
+Co AI dělá:
+
+- **Hodnocení tras**: na stránce výsledků tlačítko „Ohodnotit trasy“. Model porovná nalezené
+  okruhy podle tvého zadání, dá každému skóre 1–10, jednu větu, plusy a minusy a doporučí, kterou
+  běžet. Porovnání s přáním (délka v rozsahu, překryv, zatáčky, šířka, povrch) spočítá aplikace
+  přesně a model ho jen převezme. Nejdřív se ptá nejsilnějších modelů brány, když nemůžou,
+  kteréhokoli. Hodnocení se uloží k úloze (`ai_review.json`) a stejné trasy se znovu neposílají;
+  „Druhý názor“ se zeptá jiného modelu.
+- **Návrh k vlastní poznámce** po běhu (semafor, přejezd, …). Nic se neuloží, dokud to nepotvrdíš.
+
+Co odchází: u hodnocení jen čísla o trasách a přání ze zadání, u poznámky jen její text, druh
+události, délka zastavení a okolí z mapy. Nikdy souřadnice, adresa startu, názvy míst ani souborů.
+Ve veřejném režimu je AI vždy vypnutá.
+
+Nastavení (proměnné prostředí nebo `.env`, vzor je v `.env.example`):
+
+- `GARMIN_ROUTES_AI_GATE_URL`: adresa brány (výchozí `http://127.0.0.1:8000`, prázdná = AI vypnutá).
+  Mimo tento počítač jen s `GARMIN_ROUTES_AI_GATE_TOKEN`.
+- `GARMIN_ROUTES_AI_ALLOW_PAID=1`: povolí placené modely (výchozí jen bezplatné; strop hlídá brána).
+
+Útrata: řádek pod hodnocením tras, nebo `uv run garmin-tools ai`.
 
 ## Zveřejnění přes tunel
 
@@ -173,7 +197,7 @@ Ve druhém okně spusť tunel. Například Cloudflare Quick Tunnel je zdarma a n
 (`winget install Cloudflare.cloudflared`):
 
 ```powershell
-cloudflared tunnel --url http://127.0.0.1:8000
+cloudflared tunnel --url http://127.0.0.1:8004
 ```
 
 Vypíše adresu `https://….trycloudflare.com`. Pošli ji kamarádům spolu s jménem a heslem, prohlížeč se

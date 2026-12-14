@@ -307,7 +307,7 @@ describe("UploadPage", () => {
 
   it("offers the model's reading of an own note and saves it only after a yes", async () => {
     const user = userEvent.setup()
-    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: false, llm: true })
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: false, llm: true, ai_review: false })
     vi.spyOn(api, "uploadRun").mockResolvedValue(CREATED)
     vi.spyOn(api, "confirmRun").mockResolvedValue({ run_id: "run1", candidates: [] })
     vi.spyOn(api, "fetchRun").mockResolvedValue(runDetail([event({ id: 1 })]))

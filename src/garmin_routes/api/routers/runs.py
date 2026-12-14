@@ -18,6 +18,7 @@ from fastapi import (
     status,
 )
 
+from garmin_routes.ai.gate import GateError
 from garmin_routes.api.routers.jobs import get_settings
 from garmin_routes.api.run_schemas import (
     ConfirmRunRequest,
@@ -323,8 +324,12 @@ def suggest_event_answer(
     try:
         suggestion = advisor.suggest(body.note, facts)
     except AdvisorError as exc:
+        # The gate says why in plain Czech (down, busy, ...); keep that for the runner.
+        cause = exc.__cause__
+        reason = f" {cause.message}" if isinstance(cause, GateError) else ""
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail="Návrh se nepodařilo získat."
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Návrh se nepodařilo získat.{reason}",
         ) from exc
     return SuggestionOut(
         label=suggestion.label,  # type: ignore[arg-type]

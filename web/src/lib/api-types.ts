@@ -446,10 +446,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ai Status
+         * @description Whether the gate answers, how many models can answer now and what this app spent.
+         */
+        get: operations["ai_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Route Review
+         * @description The stored AI review of the job's loops, or null when there is none yet.
+         */
+        get: operations["get_route_review"];
+        put?: never;
+        /**
+         * Review Routes
+         * @description Ask a language model (through the AI gate) which loop to run; answers are stored.
+         */
+        post: operations["review_routes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AiStatusOut */
+        AiStatusOut: {
+            /** Configured */
+            configured: boolean;
+            /**
+             * Reachable
+             * @default false
+             */
+            reachable: boolean;
+            /**
+             * Models Available
+             * @default 0
+             */
+            models_available: number;
+            /**
+             * Allow Paid
+             * @default false
+             */
+            allow_paid: boolean;
+            today?: components["schemas"]["SpendingOut"];
+            week?: components["schemas"]["SpendingOut"];
+            /** Paid Month Left Usd */
+            paid_month_left_usd?: number | null;
+        };
         /** Body_create_run */
         Body_create_run: {
             /** File */
@@ -581,6 +649,11 @@ export interface components {
              * @default false
              */
             llm: boolean;
+            /**
+             * Ai Review
+             * @default false
+             */
+            ai_review: boolean;
         };
         /** JobCreateRequest */
         JobCreateRequest: {
@@ -757,6 +830,14 @@ export interface components {
             /** Coordinates */
             coordinates: number[];
         };
+        /** ReviewRequest */
+        ReviewRequest: {
+            /**
+             * Fresh
+             * @default false
+             */
+            fresh: boolean;
+        };
         /** RouteCandidateOut */
         RouteCandidateOut: {
             /** Route Id */
@@ -826,6 +907,28 @@ export interface components {
             /** Learned Items Used */
             learned_items_used?: number | null;
         };
+        /** RouteReviewOut */
+        RouteReviewOut: {
+            /** Job Id */
+            job_id: string;
+            /** Summary */
+            summary: string;
+            /** Best Route Id */
+            best_route_id: string;
+            /** Routes */
+            routes: components["schemas"]["RouteVerdictOut"][];
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+            /** Created At */
+            created_at: string;
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+        };
         /** RouteSummary */
         RouteSummary: {
             /** Route Id */
@@ -878,6 +981,25 @@ export interface components {
         RouteUpdate: {
             /** User Title */
             user_title?: string | null;
+        };
+        /** RouteVerdictOut */
+        RouteVerdictOut: {
+            /** Route Id */
+            route_id: string;
+            /** Score */
+            score: number;
+            /** Verdict */
+            verdict: string;
+            /**
+             * Pros
+             * @default []
+             */
+            pros: string[];
+            /**
+             * Cons
+             * @default []
+             */
+            cons: string[];
         };
         /** RoutesGeoJson */
         RoutesGeoJson: {
@@ -976,6 +1098,34 @@ export interface components {
              * @default 0
              */
             events_count: number;
+        };
+        /** SpendingOut */
+        SpendingOut: {
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /**
+             * Paid Calls
+             * @default 0
+             */
+            paid_calls: number;
+            /**
+             * Tokens In
+             * @default 0
+             */
+            tokens_in: number;
+            /**
+             * Tokens Out
+             * @default 0
+             */
+            tokens_out: number;
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
         };
         /** StartFeature */
         StartFeature: {
@@ -1831,6 +1981,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuggestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ai_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiStatusOut"];
+                };
+            };
+        };
+    };
+    get_route_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteReviewOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_routes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteReviewOut"];
                 };
             };
             /** @description Validation Error */

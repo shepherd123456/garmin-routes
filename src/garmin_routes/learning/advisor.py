@@ -1,28 +1,21 @@
-"""A language model that reads a runner's own note about a place and suggests how to file it.
+"""A language model reads a runner's own note about a place and suggests how to file it.
 
 It only ever suggests: the runner confirms before anything is learned. No coordinates and no
 file names are sent, just what kind of event it was, how long it lasted, what the map knows
-about the spot and the note itself. The API speaks the OpenAI chat format, which Gemini (the
-default), Groq, OpenRouter and a local Ollama all understand.
+about the spot and the note itself. The model is reached only through the local AI gate.
 """
 
 from __future__ import annotations
 
 import json
-import logging
 import re
 from dataclasses import dataclass
 from typing import Any
 
-import requests
-
+from garmin_routes.ai.gate import Gate, GateError
 from garmin_routes.learning.models import PERMANENCE, RELABELS
 
-logger = logging.getLogger(__name__)
-
-DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-DEFAULT_MODEL = "gemini-3.8-flash"
-TIMEOUT_S = (10.0, 30.0)
+DEADLINE_S = 30.0
 MAX_SUMMARY_CHARS = 140
 
 SYSTEM_PROMPT = """You help a running-route app understand a runner's short note about one \
@@ -67,15 +60,8 @@ class AdvisorError(Exception):
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 
 
-def parse_suggestion(text: str) -> Suggestion:
-    """The model's answer as a validated Suggestion; raises AdvisorError for anything else."""
-    match = _JSON_BLOCK.search(text or "")
-    if match is None:
-        raise AdvisorError("Odpověď modelu není JSON.")
-    try:
-        data = json.loads(match.group(0))
-    except ValueError as exc:
-        raise AdvisorError("Odpověď modelu není platný JSON.") from exc
+def suggestion_from_data(data: Any) -> Suggestion:
+    """A validated Suggestion from the model's JSON object, or AdvisorError."""
     if not isinstance(data, dict):
         raise AdvisorError("Odpověď modelu má špatný tvar.")
     label = data.get("label")
@@ -88,52 +74,54 @@ def parse_suggestion(text: str) -> Suggestion:
     return Suggestion(label=label, permanence=permanence, summary=summary)
 
 
-class ChatAdvisor:
-    """Talks to any OpenAI-compatible chat endpoint."""
+def parse_suggestion(text: str) -> Suggestion:
+    """The model's answer text as a validated Suggestion; raises AdvisorError for anything else."""
+    match = _JSON_BLOCK.search(text or "")
+    if match is None:
+        raise AdvisorError("Odpověď modelu není JSON.")
+    try:
+        data = json.loads(match.group(0))
+    except ValueError as exc:
+        raise AdvisorError("Odpověď modelu není platný JSON.") from exc
+    return suggestion_from_data(data)
 
-    def __init__(
-        self,
-        api_key: str,
-        base_url: str = DEFAULT_BASE_URL,
-        model: str = DEFAULT_MODEL,
-        session: Any = None,
-    ) -> None:
-        self._api_key = api_key
-        self._url = base_url.rstrip("/") + "/chat/completions"
-        self._model = model
-        self._session = session or requests
+
+SUGGESTION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "label": {"type": "string", "enum": sorted(RELABELS)},
+        "permanence": {"type": ["string", "null"], "enum": [*sorted(PERMANENCE), None]},
+        "summary": {"type": "string"},
+    },
+    "required": ["label", "permanence", "summary"],
+}
+
+
+class GateAdvisor:
+    """Asks the AI gate; the runner is waiting, so it is not background work."""
+
+    def __init__(self, gate: Gate) -> None:
+        self._gate = gate
 
     def suggest(self, note: str, facts: PlaceFacts) -> Suggestion:
-        payload = {
-            "model": self._model,
-            "temperature": 0.1,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {
-                            "event_kind": facts.kind,
-                            "duration_s": facts.duration_s,
-                            "map_context": facts.context,
-                            "note": note,
-                        },
-                        ensure_ascii=False,
-                    ),
-                },
-            ],
-        }
+        user = json.dumps(
+            {
+                "event_kind": facts.kind,
+                "duration_s": facts.duration_s,
+                "map_context": facts.context,
+                "note": note,
+            },
+            ensure_ascii=False,
+        )
         try:
-            response = self._session.post(
-                self._url,
-                headers={"Authorization": f"Bearer {self._api_key}"},
-                json=payload,
-                timeout=TIMEOUT_S,
+            answer = self._gate.ask(
+                SYSTEM_PROMPT,
+                user,
+                SUGGESTION_SCHEMA,
+                deadline_s=DEADLINE_S,
+                max_output_tokens=300,
+                temperature=0.1,
             )
-            response.raise_for_status()
-            text = response.json()["choices"][0]["message"]["content"]
-        except (requests.RequestException, KeyError, IndexError, TypeError, ValueError) as exc:
-            # The status and error type are enough; the URL and key never go to the log.
-            logger.warning("Language model request failed: %s", type(exc).__name__)
-            raise AdvisorError("Jazykový model neodpověděl.") from exc
-        return parse_suggestion(text)
+        except GateError as exc:
+            raise AdvisorError(exc.message) from exc
+        return suggestion_from_data(answer.data)

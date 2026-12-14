@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     )
 
     host: str = "127.0.0.1"
-    port: int = 8000
+    # Ports on this computer: ai_gate 8000, product-search 8001, MRA 8002, mail-story 8003.
+    port: int = 8004
     data_dir: Path = Field(default_factory=_default_data_dir)
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
     sse_poll_interval_s: float = Field(default=0.5, gt=0.0)
@@ -50,21 +51,21 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GARMIN_CONTACT", "GARMIN_ROUTES_CONTACT"),
     )
 
-    # Optional language model that suggests how to file a runner's own note. Gemini by default
-    # (GEMINI_API_KEY); any OpenAI-compatible endpoint works. Off in public mode.
-    llm_api_key: str | None = Field(
+    # Language models are reached only through the local AI gate (ai_gate), which holds the keys,
+    # the model chain and the spending for every program on this computer. Empty URL = no AI.
+    ai_gate_url: str = Field(
+        default="http://127.0.0.1:8000",
+        validation_alias=AliasChoices("GARMIN_ROUTES_AI_GATE_URL", "GARMIN_AI_GATE_URL"),
+    )
+    # Only needed when the gate is not on this computer.
+    ai_gate_token: str | None = Field(
         default=None,
-        validation_alias=AliasChoices(
-            "GARMIN_LLM_API_KEY", "GEMINI_API_KEY", "GARMIN_ROUTES_LLM_API_KEY"
-        ),
+        validation_alias=AliasChoices("GARMIN_ROUTES_AI_GATE_TOKEN", "GARMIN_AI_GATE_TOKEN"),
     )
-    llm_base_url: str = Field(
-        default="https://generativelanguage.googleapis.com/v1beta/openai/",
-        validation_alias=AliasChoices("GARMIN_LLM_BASE_URL", "GARMIN_ROUTES_LLM_BASE_URL"),
-    )
-    llm_model: str = Field(
-        default="gemini-3.8-flash",
-        validation_alias=AliasChoices("GARMIN_LLM_MODEL", "GARMIN_ROUTES_LLM_MODEL"),
+    # Paid models only when the user says so; the gate's cap on paid AI still applies.
+    ai_allow_paid: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("GARMIN_ROUTES_AI_ALLOW_PAID", "GARMIN_AI_ALLOW_PAID"),
     )
 
     @model_validator(mode="after")
