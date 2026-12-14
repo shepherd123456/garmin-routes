@@ -3,7 +3,7 @@
 Stav ke dni **14. 12. 2026**. Porovnal jsem, co slibují tyto zdroje, s kódem a testy v repozitáři:
 
 - `SPEC.md` (původní zadání webové aplikace, části A–E, body 1–15),
-- `prompts/*.md` (etapy 01–21, včetně `PLAN-uzivatelsky-postup.md` a `09-learn-planner.md`),
+- `docs/history/prompts/*.md` (etapy 01–21, včetně `PLAN-uzivatelsky-postup.md` a `09-learn-planner.md`),
 - `README.md`, `README.cs.md`, `docs/REFERENCE.md`, `docs/ACCEPTANCE.md` (co aplikace tvrdí dnes),
 - `git log --oneline` (etapy 22–29 bez souborů se zadáním; popisují je zprávy commitů).
 
@@ -14,7 +14,7 @@ a `garmin-tools --help`; spustil jsem jen vybrané testy backendu (33 testů z `
 440 testů. Testy webu (Vitest) jsem kvůli paměti **nespouštěl**: frontend je ověřený čtením kódu a názvů
 testů, ne během.
 
-Pozor na číslování: čísla etap v commitech nesedí s čísly souborů v `prompts/` (viz „Protiřečí si“).
+Pozor na číslování: čísla etap v commitech nesedí s čísly souborů v `docs/history/prompts/` (viz „Protiřečí si“).
 
 ## Hotovo
 
@@ -76,15 +76,15 @@ Pozor na číslování: čísla etap v commitech nesedí s čísly souborů v `p
 
 ### Doděláno 14. 12. 2026 (podle tohoto porovnání)
 
-1. **Šířka cest, měkké povrchy a plynulost ve webu** (`prompts/02`, `prompts/04`): volby ve formuláři
+1. **Šířka cest, měkké povrchy a plynulost ve webu** (`docs/history/prompts/02`, `docs/history/prompts/04`): volby ve formuláři
    (krok 3), nejužší úsek s poznámkou o odhadu a zatáčky na km na liště a v tabulce. AC-43, AC-44.
-2. **Návod pro netechnického uživatele** (`prompts/10b`, body 1–6): stránka `/guide`, „?“ v hlavičce,
+2. **Návod pro netechnického uživatele** (`docs/history/prompts/10b`, body 1–6): stránka `/guide`, „?“ v hlavičce,
    návod v okně u nahrání, přívětivé chyby (`lib/friendlyError.ts`), pruh „4 kroky“. AC-45 až AC-48.
-3. **Spuštění dvojklikem** (`prompts/13`): `start.cmd` se při chybě nezavře, `start.ps1` nabídne
+3. **Spuštění dvojklikem** (`docs/history/prompts/13`): `start.cmd` se při chybě nezavře, `start.ps1` nabídne
    instalaci uv a Node.js přes winget, vysvětlí obsazený port, `shortcut.cmd` dá ikonu na plochu,
    kroky v README.cs. Místo `Instalovat.bat` a `Spustit.bat` jeden `start.cmd`, který obojí umí. AC-50.
-4. **Stoupání na kartě v „Moje trasy“** (`prompts/18`, bod 2).
-5. **Plán vybrané trasy po 7 dnech** (`prompts/07` bod 4, `prompts/08` bod 2): úklid vynechá úlohy,
+4. **Stoupání na kartě v „Moje trasy“** (`docs/history/prompts/18`, bod 2).
+5. **Plán vybrané trasy po 7 dnech** (`docs/history/prompts/07` bod 4, `docs/history/prompts/08` bod 2): úklid vynechá úlohy,
    ze kterých byla trasa vybrána, odběhnuta nebo naučena; nečitelný registr nesmaže nic. AC-49.
    Úlohy smazané před touto opravou vrátit nejde.
 6. **`garmin-tools --help` do roury na Windows**: všechny příkazy píšou UTF-8.
@@ -99,27 +99,27 @@ Nic. Doplněno později téhož dne:
 
 ## Už neplatí
 
-- **Hvězdičky u každého místa** (`prompts/21`, body 1 a 3): nahradily je značky míst z etapy 29
+- **Hvězdičky u každého místa** (`docs/history/prompts/21`, body 1 a 3): nahradily je značky míst z etapy 29
   (líbilo / nepříjemné), které plánovač přímo používá. Hvězdičky zůstávají u celého běhu.
 - **Google Maps** (SPEC D14, volitelné): potřebují klíč a účet s platbami; mapa běží zdarma na
   OpenFreeMap, OpenTopoMap a Esri. Jen na přání uživatele.
 
-- **Port 8000 → 8004** (SPEC A1, B8 `gen:api`; `prompts/13-launcher.md`, bod 3). Port 8000 patří AI bráně (commit 7ca5d82, komentář v `api/settings.py`, `CLAUDE.md`).
-- **Aider a Gemini jako nástroj pro psaní kódu.** Týká se `prompts/run-stage.ps1`, `prompts/README.txt`, limitu Hydrogenu a rady „spouštěj fázi 10 po částech“ v `PLAN-uzivatelsky-postup.md`, oddíl 4. Pozdější etapy psal Claude Code (README, „How it was built“). Zadání v `prompts/` zůstávají jako historie.
-- **Vlastní klíč a volání Gemini.** Týká se `GEMINI_API_KEY` / `GARMIN_LLM_API_KEY`, `llm_base_url`, `llm_model` a přímého volání `/chat/completions` (`prompts/16-llm-note-suggestions.md`, body 1–2) a dotazu na klíč při spuštění (`prompts/19-one-click-start.md`, bod 1). Všechna AI jde jen přes AI bránu, projekt nemá klíče ani SDK (etapa 22, commit 7ca5d82; `tests/test_no_own_ai.py`, AC-20).
+- **Port 8000 → 8004** (SPEC A1, B8 `gen:api`; `docs/history/prompts/13-launcher.md`, bod 3). Port 8000 patří AI bráně (commit 7ca5d82, komentář v `api/settings.py`, `CLAUDE.md`).
+- **Aider a Gemini jako nástroj pro psaní kódu.** Týká se `docs/history/prompts/run-stage.ps1`, `docs/history/prompts/README.txt`, limitu Hydrogenu a rady „spouštěj fázi 10 po částech“ v `PLAN-uzivatelsky-postup.md`, oddíl 4. Pozdější etapy psal Claude Code (README, „How it was built“). Zadání v `docs/history/prompts/` zůstávají jako historie.
+- **Vlastní klíč a volání Gemini.** Týká se `GEMINI_API_KEY` / `GARMIN_LLM_API_KEY`, `llm_base_url`, `llm_model` a přímého volání `/chat/completions` (`docs/history/prompts/16-llm-note-suggestions.md`, body 1–2) a dotazu na klíč při spuštění (`docs/history/prompts/19-one-click-start.md`, bod 1). Všechna AI jde jen přes AI bránu, projekt nemá klíče ani SDK (etapa 22, commit 7ca5d82; `tests/test_no_own_ai.py`, AC-20).
 - **Hodnocení tras jedním modelem s „druhým názorem“ od jiného modelu** (etapa 22). Nahradily ho dva názory najednou (etapa 23) a „Důkladnější názor“ přes `quality: "best"` (etapa 23b).
 - **Obrázek trasy pro AI** (`docs/AI_GATE_REQUESTS.md`, bod 2): stažen 14. 12. 2026 (commit 1a2de92). Vyžadoval by změnu pravidel soukromí.
 - **Výchozí podklad OpenFreeMap** (SPEC D13). Výchozí je rastr OpenStreetMap (`components/map/basemaps.ts`), změna v commitu 5163976 „Map shows routes“. Důvod v commitu není (neověřeno).
 - **TanStack Table** (SPEC C11). Balíček `@tanstack/react-table` byl odebrán v commitu 5163976, tabulka je vlastní, řaditelná (`RoutesTable.tsx`). Důvod není uveden.
 - **ESLint** (SPEC B8). Šablona frontendu měla od začátku oxlint (commit b9fa36d, `web/.oxlintrc.json`). Místo react-router v7 je v8 (aktualizace).
 - **Persist jen pro motiv a podklad** (SPEC B6). Ve store se trvale ukládá i `useLearning` (etapa 10a, přepínač „Zohlednit moje běhy při hledání“).
-- **Navigace s pěti položkami** (`prompts/10-frontend-flow.md`, bod 5). Nahradilo ji minimální UI (`prompts/17-minimal-ui.md`): tři položky v hlavičce, zbytek v patičce.
-- **Přepínač „Jen občas“ a pevná sada odpovědí** (`prompts/10-frontend-flow.md`, bod 3). Etapy 14–15 (commity d781361, 8a9ceb3) ho nahradily otázkou „Bude to tam i příště?“ (Asi ano / Spíš jen tentokrát), třemi odpověďmi a vlastní poznámkou. Ptá se nejvýš na 7 nejdůležitějších míst (`MAX_QUESTIONS` v `web/src/lib/runs.ts`).
-- **Názvy stavů tras** (`prompts/10-frontend-flow.md`, bod 2: „Čeká na záznam“ jako stav). Stav `ran` se teď jmenuje „Záznam nahrán“ (etapa 15, „clearer route states“). „Čeká na záznam“ zůstal v banneru pro vybrané trasy.
-- **Hvězdičky 0–5** (`prompts/21-star-ratings.md`). Hodnotí se 1–5 a opětovný klik hodnocení zruší (etapa 25, commit 4fcc68a).
-- **Instalátor `Instalovat.bat` / `Spustit.bat` a složka `scripts/`** (`prompts/13-launcher.md`). Nahradily je `start.cmd` a `start.ps1` (etapa 26). Co z původního slibu chybí, je v bodě 7 výše. Node.js 20+ → README dnes chce 22+.
-- **Sekce README „Distribuce projektu“, „Zveřejnění přes tunel“, „Pro koho nejsou příkazy“ a vývojářské sekce ze SPEC E15** (`prompts/05-tools.md`, bod 10; `12-public-mode.md`, bod 6; `13-launcher.md`, bod 5). README se přepsalo pro cizí čtenáře v angličtině a češtině (commit fe57a45). Podrobnosti jsou anglicky v `docs/REFERENCE.md` („Maintenance“, „Public mode through a tunnel“) a ve `web/README.md` (pravidla stavu, `gen:api`). Česká sekce pro laiky nikde není (bod 7).
-- **Aider artefakty v `garmin-tools clean`** (`prompts/05-tools.md`, bod 1). Pořád se mažou, s přechodem na Claude Code ale ztratily význam. Neškodí.
+- **Navigace s pěti položkami** (`docs/history/prompts/10-frontend-flow.md`, bod 5). Nahradilo ji minimální UI (`docs/history/prompts/17-minimal-ui.md`): tři položky v hlavičce, zbytek v patičce.
+- **Přepínač „Jen občas“ a pevná sada odpovědí** (`docs/history/prompts/10-frontend-flow.md`, bod 3). Etapy 14–15 (commity d781361, 8a9ceb3) ho nahradily otázkou „Bude to tam i příště?“ (Asi ano / Spíš jen tentokrát), třemi odpověďmi a vlastní poznámkou. Ptá se nejvýš na 7 nejdůležitějších míst (`MAX_QUESTIONS` v `web/src/lib/runs.ts`).
+- **Názvy stavů tras** (`docs/history/prompts/10-frontend-flow.md`, bod 2: „Čeká na záznam“ jako stav). Stav `ran` se teď jmenuje „Záznam nahrán“ (etapa 15, „clearer route states“). „Čeká na záznam“ zůstal v banneru pro vybrané trasy.
+- **Hvězdičky 0–5** (`docs/history/prompts/21-star-ratings.md`). Hodnotí se 1–5 a opětovný klik hodnocení zruší (etapa 25, commit 4fcc68a).
+- **Instalátor `Instalovat.bat` / `Spustit.bat` a složka `scripts/`** (`docs/history/prompts/13-launcher.md`). Nahradily je `start.cmd` a `start.ps1` (etapa 26). Co z původního slibu chybí, je v bodě 7 výše. Node.js 20+ → README dnes chce 22+.
+- **Sekce README „Distribuce projektu“, „Zveřejnění přes tunel“, „Pro koho nejsou příkazy“ a vývojářské sekce ze SPEC E15** (`docs/history/prompts/05-tools.md`, bod 10; `12-public-mode.md`, bod 6; `13-launcher.md`, bod 5). README se přepsalo pro cizí čtenáře v angličtině a češtině (commit fe57a45). Podrobnosti jsou anglicky v `docs/REFERENCE.md` („Maintenance“, „Public mode through a tunnel“) a ve `web/README.md` (pravidla stavu, `gen:api`). Česká sekce pro laiky nikde není (bod 7).
+- **Aider artefakty v `garmin-tools clean`** (`docs/history/prompts/05-tools.md`, bod 1). Pořád se mažou, s přechodem na Claude Code ale ztratily význam. Neškodí.
 
 ## Protiřečí si
 
@@ -132,5 +132,5 @@ je historický.
 2. **README × webová aplikace.** `README.md` i `README.cs.md` („What it does“ / „Co umí“) uvádějí jako volby minimální šířku cesty, vyhnutí se měkkým povrchům a plynulejší trasy. Ve webovém formuláři nejsou (body 1–2 výše), jen v CLI a API. `docs/REFERENCE.md` je správně uvádí jen u `garmin-loops`.
 3. **`PLAN-uzivatelsky-postup.md` × stav.** Cesta uživatele počítá s „Instalovat.bat“ a ikonou „Garmin trasy“ na ploše (krok 0) a s tlačítkem „Jak ho získám? Návod krok za krokem“ (krok 3). Oddíl 5 říká, že texty jsou ve `web/src/lib/copy.ts` a `guideCopy.ts`. Nic z toho neexistuje. Texty jsou rozdělené do `copy.ts` u jednotlivých stránek a `guideCopy.ts` není.
 4. **`docs/ACCEPTANCE.md` × zadání.** Dokument říká „Aplikace je hotová, když projdou všechny řádky“ a nástroj pak vypíše „HOTOVO“. Žádné kritérium ale nepokrývá zadání 02, 04, 10b a 13, takže verdikt HOTOVO nic neříká o bodech 1–7 výše.
-5. **Číslování etap.** Čísla v commitech nesedí se soubory v `prompts/`. Commit „Stage 10b“ (6c72611) je druhá půlka zadání 10, ne `10b-beginner-guide.md`. „Stage 13“ je oprava koridoru, ne `13-launcher.md`. Zadání 20 se udělalo jako „Stage 19“, zadání 21 jako „Stage 25“, zadání 18 jako „Stage 27–28“, zadání 19 jako „Stage 26“. Commity „Stage 14“ a „Stage 15“ nemají soubor se zadáním. `prompts/README.txt` popisuje jen „01..12“.
+5. **Číslování etap.** Čísla v commitech nesedí se soubory v `docs/history/prompts/`. Commit „Stage 10b“ (6c72611) je druhá půlka zadání 10, ne `10b-beginner-guide.md`. „Stage 13“ je oprava koridoru, ne `13-launcher.md`. Zadání 20 se udělalo jako „Stage 19“, zadání 21 jako „Stage 25“, zadání 18 jako „Stage 27–28“, zadání 19 jako „Stage 26“. Commity „Stage 14“ a „Stage 15“ nemají soubor se zadáním. `docs/history/prompts/README.txt` popisuje jen „01..12“.
 6. **SPEC A3 × zadání 07 a 08.** SPEC chce mazat úlohy po 7 dnech. Registr tras ze zadání 07 a 08 přitom počítá s tím, že se k vybrané trase později přiřadí odběhnutý záznam, a geometrii bere ze složky úlohy. Obojí naráz platit nemůže (bod 10 výše).

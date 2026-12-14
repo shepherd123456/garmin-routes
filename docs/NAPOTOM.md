@@ -15,8 +15,7 @@ Ve frontě API pracanta v ai_gate jsou body 1 až 4 a plánovač jako úkoly 11 
    Návrh: pořadí posílat ze serveru.
 3. ~~Zámek sestavení mapových dat nic nehlídá.~~ Nebyla to chyba: zámek zjišťuje, jestli dlaždice
    právě nestaví nebo nečte jiný proces. Vysvětleno komentářem v kódu, úkol 12 ve frontě zrušen.
-4. **Složka `prompts/`** je pracovní lešení z doby Aideru. Před zveřejněním ji přesunout do
-   `docs/history/`, nebo k ní napsat krátké README.
+4. ~~Složka `prompts/`~~ Hotovo: přesunuta do `docs/history/prompts/` s README. Úkol 14 zrušen.
 
 ## Plánovač tras (neudělané, limit)
 

@@ -135,7 +135,7 @@ docs/REFERENCE.md             podrobné použití, volby a chování (anglicky)
 Patrik Pastor vymyslel nápad, sepsal zadání, rozhodoval o architektuře a podobě produktu a každou
 etapu zkontroloval a převzal na skutečných bězích. Kód psali AI asistenti pro programování po
 etapách, každá s testy a kritérii hotovosti: první etapy [Aider](https://aider.chat) s Gemini
-(zadání etap jsou v `prompts/`), pozdější [Claude Code](https://claude.com/claude-code).
+(zadání etap jsou v `docs/history/prompts/`), pozdější [Claude Code](https://claude.com/claude-code).
 
 ## Data a licence
 

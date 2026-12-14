@@ -124,7 +124,7 @@ docs/REFERENCE.md             detailed usage, options and behaviour
 Patrik Pastor came up with the idea and the requirements, made the architecture and product
 decisions, and reviewed and accepted every stage against real runs. The code was written by AI
 coding assistants, stage by stage, each stage with tests and acceptance criteria: the first
-stages with [Aider](https://aider.chat) and Gemini (their stage prompts are in `prompts/`), the
+stages with [Aider](https://aider.chat) and Gemini (their stage prompts are in `docs/history/prompts/`), the
 later ones with [Claude Code](https://claude.com/claude-code).
 
 ## Data and licence
