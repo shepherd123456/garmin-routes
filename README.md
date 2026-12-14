@@ -137,6 +137,10 @@ Override the Overpass API endpoints (comma-separated) via the `GARMIN_ROUTES_OVE
 
 ## Web Server (`garmin-routes-web`)
 
+**Jedním klikem (Windows):** dvojklik na `start.cmd`. Při prvním spuštění připraví Python
+(`uv sync`) a sestaví webové rozhraní, spustí AI bránu ze sousední složky `..\ai_gate`, pokud
+neběží, spustí server a otevře prohlížeč. Volby: `start.ps1 -NoAi` (bez brány), `-NoBrowser`.
+
 Start the local FastAPI backend:
 
 ```bash
