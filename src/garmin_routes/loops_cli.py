@@ -336,3 +336,11 @@ def main(
     )
     click.echo(f"Map: {map_path}")
     click.echo(f"View in browser: uv run {view_cmd}")
+
+
+def run() -> None:
+    """Console entry point: UTF-8 output first, then the click command."""
+    from garmin_routes.diagnostics import utf8_console
+
+    utf8_console()
+    main()

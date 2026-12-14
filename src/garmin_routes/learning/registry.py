@@ -189,6 +189,14 @@ class RouteRegistry:
                 )
         return self.get_route(route_id)
 
+    def kept_job_ids(self) -> set[str]:
+        """Jobs a route was chosen, run or learned from: their plans must outlive cleanup."""
+        with self._store._connect() as conn:  # noqa: SLF001
+            rows = conn.execute(
+                "SELECT DISTINCT job_id FROM routes WHERE status != 'proposed'"
+            ).fetchall()
+        return {str(row["job_id"]) for row in rows if row["job_id"]}
+
     def choose(self, route_id: str) -> RegisteredRoute:
         """Move a route from proposed to chosen; idempotent, never downgrades a later status."""
         route = self.get_route(route_id)

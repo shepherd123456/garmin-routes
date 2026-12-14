@@ -100,3 +100,11 @@ def main(
         f"\nHotovo: {out} | {route.length_km:.2f} km | "
         f"bodu {len(route.track)} | mist {len(route.waypoints) - 1}"
     )
+
+
+def run() -> None:
+    """Console entry point: UTF-8 output first, then the click command."""
+    from garmin_routes.diagnostics import utf8_console
+
+    utf8_console()
+    main()

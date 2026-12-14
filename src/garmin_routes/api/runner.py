@@ -18,6 +18,7 @@ from garmin_routes.api.storage import (
     write_tile_status,
 )
 from garmin_routes.api.worker import run_analysis_task, run_data_build_task, run_job_task
+from garmin_routes.learning.registry import RouteRegistry
 from garmin_routes.learning.store import LearningStore
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,23 @@ def _default_process_executor() -> ProcessPoolExecutor:
     return ProcessPoolExecutor(
         max_workers=1,
         mp_context=multiprocessing.get_context("spawn"),
+    )
+
+
+def cleanup_expired_jobs(settings: Settings) -> list[str]:
+    """Delete old jobs, but never one a route was chosen from (its runs need the plan).
+
+    When the registry cannot be read, nothing is deleted: a lost plan cannot be rebuilt.
+    """
+    keep: set[str] = set()
+    if settings.learning_db_path.is_file():
+        try:
+            keep = RouteRegistry(LearningStore(settings.learning_db_path)).kept_job_ids()
+        except Exception:  # noqa: BLE001 - keeping everything is the safe answer
+            logger.warning("Route registry unreadable; old jobs are kept this time", exc_info=True)
+            return []
+    return cleanup_old_jobs(
+        settings.jobs_dir, max_age_days=settings.job_retention_days, keep=keep
     )
 
 
@@ -58,7 +76,7 @@ class ProcessJobRunner:
 
     def submit(self, job_id: str, request: JobCreateRequest, job_dir: Path) -> None:
         """Clean up expired jobs and schedule `job_id` on the worker pool."""
-        cleanup_old_jobs(self._settings.jobs_dir, max_age_days=self._settings.job_retention_days)
+        cleanup_expired_jobs(self._settings)
         executor = self._get_executor()
         future = executor.submit(
             self._job_task_fn,

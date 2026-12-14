@@ -921,3 +921,45 @@ def test_enriched_graph_memory_cache_keeps_last_two_entries(tmp_path: Path) -> N
     keys_for_cache = [k for k in _ENRICHED_GRAPH_MEMORY_CACHE if k[0] == resolved_cache]
     assert len(keys_for_cache) == 2
     assert [k[1] for k in keys_for_cache] == [((199, 69),), ((200, 69),)]
+
+
+def test_old_jobs_with_a_chosen_route_are_kept(tmp_path: Path) -> None:
+    from garmin_routes.api.runner import cleanup_expired_jobs
+    from garmin_routes.learning.registry import RouteRegistry
+    from garmin_routes.learning.store import LearningStore
+
+    settings = Settings(data_dir=tmp_path, geocode_min_interval_s=0.0, job_retention_days=7)
+    eight_days_ago = time.time() - 8 * 86_400
+    for job in ("chosenjob", "proposedjob"):
+        (settings.jobs_dir / job).mkdir(parents=True)
+        status = settings.jobs_dir / job / "status.json"
+        status.write_text("{}", encoding="utf-8")
+        os.utime(status, (eight_days_ago, eight_days_ago))
+    registry = RouteRegistry(LearningStore(settings.learning_db_path))
+    for job, code in (("chosenjob", "AAAA"), ("proposedjob", "BBBB")):
+        registry.add_route(
+            route_id=f"{job}-nature-1",
+            code=code,
+            title=code,
+            landmarks=[],
+            job_id=job,
+            profile="nature",
+            length_km=10.0,
+        )
+    registry.choose("chosenjob-nature-1")
+
+    assert cleanup_expired_jobs(settings) == ["proposedjob"]
+    assert (settings.jobs_dir / "chosenjob").is_dir()
+
+
+def test_an_unreadable_registry_deletes_no_job(tmp_path: Path) -> None:
+    from garmin_routes.api.runner import cleanup_expired_jobs
+
+    settings = Settings(data_dir=tmp_path, geocode_min_interval_s=0.0)
+    (settings.jobs_dir / "oldjob").mkdir(parents=True)
+    old = time.time() - 30 * 86_400
+    os.utime(settings.jobs_dir / "oldjob", (old, old))
+    settings.learning_db_path.write_bytes(b"not a database")
+
+    assert cleanup_expired_jobs(settings) == []
+    assert (settings.jobs_dir / "oldjob").is_dir()

@@ -16,3 +16,11 @@ def say(line: str) -> None:
     except UnicodeEncodeError:
         encoding = getattr(sys.stdout, "encoding", None) or "ascii"
         print(line.encode(encoding, errors="replace").decode(encoding), flush=True)
+
+
+def utf8_console() -> None:
+    """Write UTF-8 to stdout and stderr, so Czech text survives a redirected Windows console."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")

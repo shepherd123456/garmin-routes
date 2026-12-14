@@ -189,3 +189,11 @@ def ai_cmd(days: int) -> None:
         console.print(f"Placená AI do stropu: zbývá {paid['month_left']} USD tento měsíc.")
     if settings.ai_allow_paid:
         console.print("Placené modely jsou povolené (GARMIN_ROUTES_AI_ALLOW_PAID).")
+
+
+def run() -> None:
+    """Console entry point: UTF-8 output first, then the click command."""
+    from garmin_routes.diagnostics import utf8_console
+
+    utf8_console()
+    main()

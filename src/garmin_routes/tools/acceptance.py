@@ -13,6 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from garmin_routes.diagnostics import utf8_console
+
 ROOT = Path(__file__).resolve().parents[3]
 DOC = ROOT / "docs" / "ACCEPTANCE.md"
 ROW = re.compile(r"^\| (AC-\d+) \| (.+?) \| (\S+?)::(.+?) \|$", re.MULTILINE)
@@ -67,10 +69,7 @@ def web_results(names: list[tuple[str, str]]) -> dict[tuple[str, str], bool]:
 
 
 def main() -> int:
-    for stream in (sys.stdout, sys.stderr):
-        # Czech output must not crash on a cp1252 console or a redirected pipe on Windows.
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+    utf8_console()  # Czech output must not crash on a redirected Windows console
     rows = parse_criteria(DOC.read_text(encoding="utf-8"))
     py = [(path, name) for _, _, path, name in rows if path.endswith(".py")]
     web = [(path, name) for _, _, path, name in rows if not path.endswith(".py")]

@@ -9,15 +9,13 @@ from pydantic import ValidationError
 
 from garmin_routes.api.app import create_app
 from garmin_routes.api.settings import Settings
+from garmin_routes.diagnostics import utf8_console
 
 
 def run() -> None:
     """Start the garmin-routes web server."""
     # Czech progress and timing lines stay readable when the console output goes to a file.
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if reconfigure is not None:
-            reconfigure(encoding="utf-8", errors="replace")
+    utf8_console()
     try:
         settings = Settings()
     except ValidationError as exc:

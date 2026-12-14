@@ -10,6 +10,7 @@ import tempfile
 import time
 import unicodedata
 import zipfile
+from collections.abc import Collection
 from pathlib import Path
 
 from fastapi import HTTPException, status
@@ -308,8 +309,12 @@ def cleanup_old_jobs(
     jobs_dir: Path,
     max_age_days: int = 7,
     now: float | None = None,
+    keep: Collection[str] = (),
 ) -> list[str]:
-    """Delete persisted job directories older than `max_age_days` and return removed IDs."""
+    """Delete persisted job directories older than `max_age_days` and return removed IDs.
+
+    Jobs in `keep` stay whatever their age (a chosen route's plan is needed for its runs).
+    """
     if not jobs_dir.is_dir():
         return []
 
@@ -318,7 +323,7 @@ def cleanup_old_jobs(
     removed: list[str] = []
 
     for entry in jobs_dir.iterdir():
-        if not entry.is_dir():
+        if not entry.is_dir() or entry.name in keep:
             continue
         status_file = entry / "status.json"
         try:

@@ -19,7 +19,7 @@ from garmin_routes.ai.run_review import RunReviewer
 from garmin_routes.api.public import GEOCODE_PER_MINUTE, MSG_GENERIC_ERROR, SlidingWindowLimiter
 from garmin_routes.api.routers import ai, data, geocode, jobs, learned, routes, runs
 from garmin_routes.api.routers.geocode import GeocodeService, geocode_user_agent
-from garmin_routes.api.runner import ProcessJobRunner
+from garmin_routes.api.runner import ProcessJobRunner, cleanup_expired_jobs
 from garmin_routes.api.runner_protocol import (
     DataBuildRunner,
     GeocoderProtocol,
@@ -30,7 +30,6 @@ from garmin_routes.api.runner_protocol import (
 from garmin_routes.api.schemas import HealthResponse
 from garmin_routes.api.security import BasicAuthMiddleware, SecurityHeadersMiddleware
 from garmin_routes.api.settings import Settings
-from garmin_routes.api.storage import cleanup_old_jobs
 from garmin_routes.learning.advisor import GateAdvisor
 
 logger = logging.getLogger(__name__)
@@ -109,10 +108,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        cleanup_old_jobs(
-            resolved_settings.jobs_dir,
-            max_age_days=resolved_settings.job_retention_days,
-        )
+        cleanup_expired_jobs(resolved_settings)
         try:
             yield
         finally:
