@@ -16,9 +16,7 @@ function distanceMeters(a: number[], b: number[]): number {
   const dLon = toRadians(b[0] - a[0])
   const lat1 = toRadians(a[1])
   const lat2 = toRadians(b[1])
-  const h =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
   return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)))
 }
 
@@ -53,7 +51,5 @@ export function computeKmMarkers(coordinates: number[][]): KmMarker[] {
     travelled += segment
   }
 
-  return found
-    .filter((item) => travelled - item.distanceM > END_GAP_M)
-    .map((item) => item.marker)
+  return found.filter((item) => travelled - item.distanceM > END_GAP_M).map((item) => item.marker)
 }

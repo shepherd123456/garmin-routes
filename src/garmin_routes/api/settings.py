@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from platformdirs import user_data_dir
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -50,6 +50,10 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("GARMIN_CONTACT", "GARMIN_ROUTES_CONTACT"),
     )
+
+    # Optional key for the CARTO basemap (free for non-commercial use, e-mail only, no card:
+    # https://carto.com/basemaps/apikey/). Without it the CARTO layer is simply not offered.
+    carto_key: SecretStr | None = None
 
     # Language models are reached only through the local AI gate (ai_gate), which holds the keys,
     # the model chain and the spending for every program on this computer. Empty URL = no AI.

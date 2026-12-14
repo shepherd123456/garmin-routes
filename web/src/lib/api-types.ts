@@ -760,6 +760,8 @@ export interface components {
              * @default false
              */
             ai_review: boolean;
+            /** Carto Key */
+            carto_key?: string | null;
         };
         /** JobCreateRequest */
         JobCreateRequest: {

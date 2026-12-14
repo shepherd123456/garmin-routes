@@ -12,6 +12,7 @@ import Map, {
 } from "react-map-gl/maplibre"
 import { cn } from "@/lib/utils"
 import { useUiStore } from "@/stores/ui"
+import { useCartoKey } from "@/lib/queries"
 import { getBasemapConfig } from "./basemaps"
 import { isMarkerClick, overlayBounds, type OverlayLine, type OverlayMarker } from "./overlay"
 
@@ -73,7 +74,8 @@ export function OverlayMap({
   // The map is rebuilt when the basemap changes, so "loaded" belongs to one basemap.
   const [loadedBasemap, setLoadedBasemap] = useState<string | null>(null)
   const basemap = useUiStore((state) => state.basemap)
-  const basemapConfig = getBasemapConfig(basemap)
+  const cartoKey = useCartoKey()
+  const basemapConfig = getBasemapConfig(basemap, cartoKey)
 
   const loaded = loadedBasemap === basemap
 

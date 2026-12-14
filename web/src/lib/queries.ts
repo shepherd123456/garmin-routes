@@ -62,6 +62,11 @@ export function useHealthQuery() {
   })
 }
 
+/** The server's CARTO basemap key, or null when that basemap is not offered. */
+export function useCartoKey(): string | null {
+  return useHealthQuery().data?.carto_key ?? null
+}
+
 /** True when the server runs in public mode (personal pages and actions are switched off). */
 export function usePublicMode(): boolean {
   const health = useHealthQuery()

@@ -82,6 +82,21 @@ explanation of `GARMIN_ROUTES_PORT`.
 The server binds to `127.0.0.1` and has no authentication. It is a single-user local app; see
 "Public mode" below for sharing.
 
+### Basemaps
+
+The map switcher offers OpenStreetMap, OpenTopoMap and Esri imagery, none of them needs an account.
+A fourth, lighter basemap from CARTO (Voyager) appears once you add a key:
+
+1. Open https://carto.com/basemaps/apikey/, enter your e-mail address and request a key. It is free
+   for non-commercial use (up to 5 million tiles a month), needs no account and no card.
+2. Copy the key from the e-mail into `.env` in the project folder:
+   `GARMIN_ROUTES_CARTO_KEY=<your key>` (`.env` is not committed).
+3. Restart the app; the switcher shows "Světlá".
+
+The key reaches only your own browser through `/api/health`; public mode never hands it out. Above
+the free limit CARTO blocks tiles, it does not bill. Attribution "© OpenStreetMap contributors,
+© CARTO" is shown on the map.
+
 ### Elevation and terrain
 
 Every loop gets ascent and descent from SRTM tiles. Each tile covers 1° × 1° and is about 9 MB,

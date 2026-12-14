@@ -47,10 +47,7 @@ export function MapView({
 
   return (
     <div
-      className={cn(
-        "relative h-80 w-full overflow-hidden rounded-xl border bg-muted",
-        className,
-      )}
+      className={cn("relative h-80 w-full overflow-hidden rounded-xl border bg-muted", className)}
     >
       <Provider
         center={effectiveCenter}

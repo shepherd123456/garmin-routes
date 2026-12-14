@@ -20,6 +20,8 @@ class HealthResponse(BaseModel):
     llm: bool = False
     # ... and planned loops can get an AI review.
     ai_review: bool = False
+    # The CARTO basemap key; the browser puts it on the tile URLs (None: no CARTO layer).
+    carto_key: str | None = None
 
 
 class GeocodeRequest(BaseModel):

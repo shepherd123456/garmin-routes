@@ -2,11 +2,13 @@ import { create } from "zustand"
 import { devtools, persist } from "zustand/middleware"
 
 export type RouteProfile = "nature" | "mixed" | "far"
-export type BasemapId = "osm" | "opentopomap" | "esri"
+export type BasemapId = "osm" | "opentopomap" | "esri" | "carto"
 export type ThemePreference = "system" | "light" | "dark"
 
 function normalizeBasemap(value: unknown): BasemapId {
-  return value === "osm" || value === "opentopomap" || value === "esri" ? value : "osm"
+  return value === "osm" || value === "opentopomap" || value === "esri" || value === "carto"
+    ? value
+    : "osm"
 }
 
 function normalizeTheme(value: unknown): ThemePreference {

@@ -79,6 +79,13 @@ Command-line tools are included as well, for example:
 uv run garmin-loops --start "Horní náměstí, Olomouc" --min-km 8 --max-km 12
 ```
 
+### Optional CARTO basemap
+
+Besides OpenStreetMap, OpenTopoMap and Esri imagery (no account needed), a light CARTO basemap
+appears once you put a free key (non-commercial use, e-mail only, no card, from
+https://carto.com/basemaps/apikey/) into `.env` as `GARMIN_ROUTES_CARTO_KEY`. See
+[docs/REFERENCE.md](docs/REFERENCE.md#basemaps).
+
 ## Tests
 
 ```bash

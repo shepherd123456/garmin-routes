@@ -12,6 +12,7 @@ import Map, {
   type MapLayerMouseEvent,
   type MapRef,
 } from "react-map-gl/maplibre"
+import { useCartoKey } from "@/lib/queries"
 import { getBasemapConfig } from "./basemaps"
 import { computeGeoJsonBounds, filterVisibleRouteFeatures } from "./bounds"
 import { computeKmMarkers } from "./kmMarkers"
@@ -100,7 +101,8 @@ export function MapLibreProvider({
 }: MapProviderProps) {
   const mapRef = useRef<MapRef | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const basemapConfig = getBasemapConfig(basemap)
+  const cartoKey = useCartoKey()
+  const basemapConfig = getBasemapConfig(basemap, cartoKey)
 
   useEffect(() => {
     setLoaded(false)
@@ -125,10 +127,7 @@ export function MapLibreProvider({
   }, [routeCollection, loaded])
 
   const unselectedFilter = useMemo<FilterSpecification>(
-    () =>
-      selectedRouteId
-        ? ["!=", ["get", "id"], selectedRouteId]
-        : ["has", "id"],
+    () => (selectedRouteId ? ["!=", ["get", "id"], selectedRouteId] : ["has", "id"]),
     [selectedRouteId],
   )
 
@@ -177,9 +176,7 @@ export function MapLibreProvider({
   }, [loaded, center.lat, center.lon, routes])
 
   const handleClick = (event: MapLayerMouseEvent) => {
-    const clickedRoute = event.features?.find(
-      (item) => typeof item.properties?.id === "string",
-    )
+    const clickedRoute = event.features?.find((item) => typeof item.properties?.id === "string")
     if (clickedRoute && onSelectRoute) {
       onSelectRoute(String(clickedRoute.properties.id))
       return
@@ -226,11 +223,7 @@ export function MapLibreProvider({
           <Source id="routes-source" type="geojson" data={routeCollection}>
             <Layer {...CASING_LAYER} filter={casingFilter} />
             {othersVisible && (
-              <Layer
-                {...UNSELECTED_LAYER}
-                filter={unselectedFilter}
-                beforeId="routes-casing"
-              />
+              <Layer {...UNSELECTED_LAYER} filter={unselectedFilter} beforeId="routes-casing" />
             )}
             <Layer {...SELECTED_LAYER} filter={selectedFilter} />
           </Source>

@@ -379,7 +379,13 @@ def test_spa_static_files_and_fallback(tmp_path: Path) -> None:
     assert client.get("/results/job123").text == "<html><body>SPA</body></html>"
     assert client.get("/assets/app.js").text == "console.log('ok');"
     health = client.get("/api/health").json()
-    assert health == {"status": "ok", "public": False, "llm": False, "ai_review": False}
+    assert health == {
+        "status": "ok",
+        "public": False,
+        "llm": False,
+        "ai_review": False,
+        "carto_key": None,
+    }
     assert client.get("/api/does-not-exist").status_code == 404
 
 

@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { RoutesGeoJson } from "@/lib/api"
-import { BASEMAP_OPTIONS, getBasemapConfig } from "./basemaps"
-import {
-  computeGeoJsonBounds,
-  extractStartFromRoutes,
-  filterVisibleRouteFeatures,
-} from "./bounds"
+import { BASEMAP_OPTIONS, basemapOptions, getBasemapConfig } from "./basemaps"
+import { computeGeoJsonBounds, extractStartFromRoutes, filterVisibleRouteFeatures } from "./bounds"
 
 const SAMPLE_ROUTES: RoutesGeoJson = {
   type: "FeatureCollection",
@@ -62,16 +58,8 @@ const SAMPLE_ROUTES: RoutesGeoJson = {
 
 describe("map basemaps and bounds", () => {
   it("provides OSM, Topo and Esri raster basemaps with Czech labels and attribution", () => {
-    expect(BASEMAP_OPTIONS.map((item) => item.id)).toEqual([
-      "osm",
-      "opentopomap",
-      "esri",
-    ])
-    expect(BASEMAP_OPTIONS.map((item) => item.label)).toEqual([
-      "Mapa",
-      "Topo",
-      "Satelit",
-    ])
+    expect(BASEMAP_OPTIONS.map((item) => item.id)).toEqual(["osm", "opentopomap", "esri"])
+    expect(BASEMAP_OPTIONS.map((item) => item.label)).toEqual(["Mapa", "Topo", "Satelit"])
     expect(typeof getBasemapConfig("osm").style).toBe("object")
     expect(typeof getBasemapConfig("opentopomap").style).toBe("object")
     expect(getBasemapConfig("esri").attribution).toContain("Esri")
@@ -95,5 +83,18 @@ describe("map basemaps and bounds", () => {
       [17.25, 49.59],
       [17.26, 49.6],
     ])
+  })
+})
+
+describe("CARTO basemap", () => {
+  it("is offered only with a key, and puts the key on every tile", () => {
+    expect(basemapOptions(null).map((option) => option.id)).not.toContain("carto")
+    const carto = basemapOptions("k&1").find((option) => option.id === "carto")
+    expect(carto?.attribution).toContain("CARTO")
+    expect(JSON.stringify(carto?.style)).toContain("key=k%261")
+  })
+
+  it("falls back to the plain map when the key is gone", () => {
+    expect(getBasemapConfig("carto", null).id).toBe("osm")
   })
 })

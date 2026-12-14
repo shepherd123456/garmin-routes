@@ -88,6 +88,16 @@ K dispozici jsou i nástroje pro příkazovou řádku, třeba:
 uv run garmin-loops --start "Horní náměstí, Olomouc" --min-km 8 --max-km 12
 ```
 
+### Světlá mapa CARTO (volitelné)
+
+Kromě map OpenStreetMap, OpenTopoMap a satelitu bez registrace můžeš zapnout světlou mapu CARTO:
+
+1. Otevři https://carto.com/basemaps/apikey/, zadej e-mail a požádej o klíč. Pro nekomerční
+   použití je zdarma, nechce účet ani kartu.
+2. Klíč z e-mailu vlož do souboru `.env` ve složce projektu jako
+   `GARMIN_ROUTES_CARTO_KEY=tvůj-klíč` (soubor `.env` se nikam nenahrává).
+3. Restartuj aplikaci. V přepínači map přibude „Světlá“.
+
 ## Testy
 
 ```bash

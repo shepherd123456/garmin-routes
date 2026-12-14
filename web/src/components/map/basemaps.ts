@@ -72,7 +72,7 @@ const ESRI_WORLD_IMAGERY_STYLE: StyleSpecification = {
   ],
 }
 
-export const BASEMAP_CONFIGS: Record<BasemapId, BasemapConfig> = {
+export const BASEMAP_CONFIGS: Record<Exclude<BasemapId, "carto">, BasemapConfig> = {
   osm: {
     id: "osm",
     label: "Mapa",
@@ -101,6 +101,41 @@ export const BASEMAP_OPTIONS: BasemapConfig[] = [
   BASEMAP_CONFIGS.esri,
 ]
 
-export function getBasemapConfig(id: BasemapId): BasemapConfig {
+const CARTO_ATTRIBUTION =
+  '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, © <a href="https://carto.com/attribution/">CARTO</a>'
+
+/** CARTO Voyager raster tiles; needs the owner's free key on every tile URL. */
+export function cartoBasemap(key: string): BasemapConfig {
+  const param = encodeURIComponent(key)
+  return {
+    id: "carto",
+    label: "Světlá",
+    attribution: "© OpenStreetMap contributors, © CARTO",
+    style: {
+      version: 8,
+      sources: {
+        carto: {
+          type: "raster",
+          tiles: [`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${param}`],
+          tileSize: 256,
+          maxzoom: 20,
+          attribution: CARTO_ATTRIBUTION,
+        },
+      },
+      layers: [{ id: "carto-layer", type: "raster", source: "carto" }],
+    },
+  }
+}
+
+/** The basemaps on offer: CARTO only when the server has a key for it. */
+export function basemapOptions(cartoKey?: string | null): BasemapConfig[] {
+  return cartoKey ? [...BASEMAP_OPTIONS, cartoBasemap(cartoKey)] : BASEMAP_OPTIONS
+}
+
+/** A chosen CARTO basemap falls back to the plain map when there is no key (any more). */
+export function getBasemapConfig(id: BasemapId, cartoKey?: string | null): BasemapConfig {
+  if (id === "carto") {
+    return cartoKey ? cartoBasemap(cartoKey) : BASEMAP_CONFIGS.osm
+  }
   return BASEMAP_CONFIGS[id] ?? BASEMAP_CONFIGS.osm
 }

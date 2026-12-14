@@ -1,7 +1,8 @@
 import { Info } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { BasemapId, RouteProfile } from "@/stores/ui"
-import { BASEMAP_OPTIONS, getBasemapConfig } from "./basemaps"
+import { useCartoKey } from "@/lib/queries"
+import { basemapOptions, getBasemapConfig } from "./basemaps"
 import { PROFILE_COLORS, PROFILE_LABELS } from "./types"
 
 interface MapControlsProps {
@@ -21,7 +22,8 @@ export function MapControls({
   visibleProfiles,
   hasStart,
 }: MapControlsProps) {
-  const activeConfig = getBasemapConfig(basemap)
+  const cartoKey = useCartoKey()
+  const activeConfig = getBasemapConfig(basemap, cartoKey)
   const [infoOpen, setInfoOpen] = useState(false)
   const switcherContainerRef = useRef<HTMLDivElement | null>(null)
 
@@ -60,7 +62,7 @@ export function MapControls({
             role="group"
             aria-label="Podkladová mapa"
           >
-            {BASEMAP_OPTIONS.map((option) => {
+            {basemapOptions(cartoKey).map((option) => {
               const active = option.id === basemap
               return (
                 <button
@@ -95,10 +97,9 @@ export function MapControls({
               aria-label="K čemu jsou podkladové mapy?"
               className="w-72 max-w-[calc(100vw-3rem)] rounded-lg border bg-background/95 p-3 text-xs leading-relaxed text-foreground shadow-md backdrop-blur-xs"
             >
-              Mapa: běžná mapa s ulicemi a názvy, nejlepší na orientaci. Topo:
-              turistická mapa s vrstevnicemi, lesy a stezkami, hodí se na terén
-              a trasy mimo silnici. Satelit: letecké snímky, uvidíš, kde je
-              stín, pole nebo zástavba. Trasa je na všech stejná, mění se jen
+              Mapa: běžná mapa s ulicemi a názvy, nejlepší na orientaci. Topo: turistická mapa s
+              vrstevnicemi, lesy a stezkami, hodí se na terén a trasy mimo silnici. Satelit: letecké
+              snímky, uvidíš, kde je stín, pole nebo zástavba. Trasa je na všech stejná, mění se jen
               podklad.
             </div>
           )}

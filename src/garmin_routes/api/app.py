@@ -192,6 +192,12 @@ def create_app(
             public=resolved_settings.public,
             llm=app.state.note_advisor is not None,
             ai_review=app.state.route_reviewer is not None,
+            # Never in public mode: strangers would spend the owner's free quota.
+            carto_key=(
+                resolved_settings.carto_key.get_secret_value()
+                if resolved_settings.carto_key and not resolved_settings.public
+                else None
+            ),
         )
 
     app.include_router(geocode.router)

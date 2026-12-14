@@ -74,7 +74,20 @@ def test_health_check(tmp_path: Path) -> None:
     client = _make_client(tmp_path, FakeJobRunner())
     resp = client.get("/api/health")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok", "public": False, "llm": False, "ai_review": False}
+    assert resp.json() == {
+        "status": "ok",
+        "public": False,
+        "llm": False,
+        "ai_review": False,
+        "carto_key": None,
+    }
+
+
+def test_health_gives_the_web_app_the_carto_key(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path, carto_key="owner-key")  # type: ignore[arg-type]
+    client = TestClient(create_app(settings=settings, job_runner=FakeJobRunner()))
+    assert client.get("/api/health").json()["carto_key"] == "owner-key"
+    assert "owner-key" not in repr(settings)
 
 
 @pytest.mark.parametrize(

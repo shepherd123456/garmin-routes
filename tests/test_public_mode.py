@@ -175,7 +175,18 @@ def test_health_stays_open_and_reports_public(tmp_path: Path) -> None:
     client, _ = _make(tmp_path)
     resp = client.get("/api/health")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok", "public": True, "llm": False, "ai_review": False}
+    assert resp.json() == {
+        "status": "ok",
+        "public": True,
+        "llm": False,
+        "ai_review": False,
+        "carto_key": None,
+    }
+
+
+def test_public_mode_never_hands_out_the_carto_key(tmp_path: Path) -> None:
+    client, _ = _make(tmp_path, carto_key="owner-key")
+    assert client.get("/api/health").json()["carto_key"] is None
 
 
 def test_every_kind_of_endpoint_is_protected(tmp_path: Path) -> None:
