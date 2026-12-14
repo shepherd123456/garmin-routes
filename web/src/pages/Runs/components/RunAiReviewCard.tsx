@@ -21,9 +21,7 @@ export function RunAiReviewCard({ runId }: { runId: string }) {
         {review ? (
           <>
             <p>{review.summary}</p>
-            {review.plan_fit ? (
-              <p className="text-muted-foreground">{review.plan_fit}</p>
-            ) : null}
+            {review.plan_fit ? <p className="text-muted-foreground">{review.plan_fit}</p> : null}
             <div className="grid gap-3 sm:grid-cols-2">
               {review.went_well.length > 0 ? (
                 <div>

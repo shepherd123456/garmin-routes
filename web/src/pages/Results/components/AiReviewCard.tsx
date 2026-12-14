@@ -4,11 +4,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import type { RouteFeature, RouteReview, RouteVerdict } from "@/lib/api"
-import {
-  useAiStatusQuery,
-  useRequestRouteReviewMutation,
-  useRouteReviewQuery,
-} from "@/lib/queries"
+import { useAiStatusQuery, useRequestRouteReviewMutation, useRouteReviewQuery } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import { RESULTS_COPY } from "../copy"
 import { AI_REVIEW_COPY } from "../aiReviewCopy"
@@ -42,12 +38,7 @@ function VerdictRow({
   onShowOnMap: (route: RouteFeature) => void
 }) {
   return (
-    <li
-      className={cn(
-        "space-y-1.5 rounded-lg border p-3",
-        isSelected && "ring-2 ring-primary",
-      )}
-    >
+    <li className={cn("space-y-1.5 rounded-lg border p-3", isSelected && "ring-2 ring-primary")}>
       <div className="flex items-start gap-3">
         <span
           className={cn(
@@ -66,9 +57,7 @@ function VerdictRow({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">
-              {routeLabel(route, verdict.route_id)}
-            </span>
+            <span className="font-medium">{routeLabel(route, verdict.route_id)}</span>
             {isBest ? <Badge>{AI_REVIEW_COPY.best}</Badge> : null}
           </div>
           <p className="text-sm text-muted-foreground">{verdict.verdict}</p>
@@ -89,18 +78,12 @@ function VerdictRow({
       {verdict.pros.length > 0 || verdict.cons.length > 0 ? (
         <ul className="flex flex-wrap gap-x-4 gap-y-1 pl-13 text-xs">
           {verdict.pros.map((point) => (
-            <li
-              key={`+${point}`}
-              className="text-emerald-700 dark:text-emerald-400"
-            >
+            <li key={`+${point}`} className="text-emerald-700 dark:text-emerald-400">
               + {point}
             </li>
           ))}
           {verdict.cons.map((point) => (
-            <li
-              key={`-${point}`}
-              className="text-amber-700 dark:text-amber-400"
-            >
+            <li key={`-${point}`} className="text-amber-700 dark:text-amber-400">
               − {point}
             </li>
           ))}
@@ -132,10 +115,7 @@ function ReviewBody({
               <li key={opinion.model}>
                 {AI_REVIEW_COPY.pickBy(
                   opinion.model,
-                  routeLabel(
-                    routesById.get(opinion.best_route_id),
-                    opinion.best_route_id,
-                  ),
+                  routeLabel(routesById.get(opinion.best_route_id), opinion.best_route_id),
                 )}
               </li>
             ))}
@@ -158,12 +138,7 @@ function ReviewBody({
   )
 }
 
-export function AiReviewCard({
-  jobId,
-  routes,
-  selectedRouteId,
-  onShowOnMap,
-}: AiReviewCardProps) {
+export function AiReviewCard({ jobId, routes, selectedRouteId, onShowOnMap }: AiReviewCardProps) {
   const reviewQuery = useRouteReviewQuery(jobId)
   const statusQuery = useAiStatusQuery()
   const mutation = useRequestRouteReviewMutation(jobId)
@@ -174,10 +149,8 @@ export function AiReviewCard({
 
   const review = reviewQuery.data ?? null
   const status = statusQuery.data
-  const gateDown =
-    status !== undefined && status.configured && !status.reachable
-  const noModels =
-    status !== undefined && status.reachable && status.models_available === 0
+  const gateDown = status !== undefined && status.configured && !status.reachable
+  const noModels = status !== undefined && status.reachable && status.models_available === 0
 
   return (
     <Card size="sm">
@@ -196,17 +169,13 @@ export function AiReviewCard({
             onShowOnMap={onShowOnMap}
           />
         ) : (
-          <p className="text-sm text-muted-foreground">
-            {AI_REVIEW_COPY.intro}
-          </p>
+          <p className="text-sm text-muted-foreground">{AI_REVIEW_COPY.intro}</p>
         )}
 
         {mutation.isPending ? (
           <p className="flex items-center gap-2 text-sm" role="status">
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            {mutation.variables
-              ? AI_REVIEW_COPY.pendingBest
-              : AI_REVIEW_COPY.pending}
+            {mutation.variables ? AI_REVIEW_COPY.pendingBest : AI_REVIEW_COPY.pending}
           </p>
         ) : null}
         {mutation.error ? (
@@ -215,14 +184,10 @@ export function AiReviewCard({
           </p>
         ) : null}
         {gateDown ? (
-          <p className="text-sm text-amber-700 dark:text-amber-400">
-            {AI_REVIEW_COPY.gateDown}
-          </p>
+          <p className="text-sm text-amber-700 dark:text-amber-400">{AI_REVIEW_COPY.gateDown}</p>
         ) : null}
         {noModels ? (
-          <p className="text-sm text-amber-700 dark:text-amber-400">
-            {AI_REVIEW_COPY.noModels}
-          </p>
+          <p className="text-sm text-amber-700 dark:text-amber-400">{AI_REVIEW_COPY.noModels}</p>
         ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -234,9 +199,7 @@ export function AiReviewCard({
                     ? review.opinions.map((opinion) => opinion.model)
                     : [review.model],
                 )}
-                {review.quality === "best"
-                  ? ` · ${AI_REVIEW_COPY.bestModels}`
-                  : ""}
+                {review.quality === "best" ? ` · ${AI_REVIEW_COPY.bestModels}` : ""}
                 {review.cached ? ` · ${AI_REVIEW_COPY.stored}` : ""}
               </span>
             ) : null}

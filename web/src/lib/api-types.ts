@@ -396,6 +396,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rate Run
+         * @description The runner's stars for the whole run (None takes them back); a weak planning hint.
+         */
+        put: operations["rate_run"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -885,6 +905,11 @@ export interface components {
             /** Coordinates */
             coordinates: number[];
         };
+        /** RatingRequest */
+        RatingRequest: {
+            /** Rating */
+            rating?: number | null;
+        };
         /** ReviewRequest */
         ReviewRequest: {
             /**
@@ -1126,6 +1151,8 @@ export interface components {
              * @default 0
              */
             events_count: number;
+            /** Rating */
+            rating?: number | null;
             /** Metrics */
             metrics?: {
                 [key: string]: unknown;
@@ -1214,6 +1241,8 @@ export interface components {
              * @default 0
              */
             events_count: number;
+            /** Rating */
+            rating?: number | null;
         };
         /** SpendingOut */
         SpendingOut: {
@@ -1957,6 +1986,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rate_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RatingRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -58,13 +58,16 @@ describe("SelectedRouteBar", () => {
     expect(screen.getByText("Kolem Bystrice 10 km")).toBeInTheDocument()
     expect(screen.getByText("OL-NAT-10A")).toBeInTheDocument()
     expect(screen.getByText("Odhad zdržení na křižovatkách: 42 s")).toBeInTheDocument()
-    expect(
-      screen.getByText("Zohledněny 3 poznatky z dřívějších běhů"),
-    ).toBeInTheDocument()
+    expect(screen.getByText("Zohledněny 3 poznatky z dřívějších běhů")).toBeInTheDocument()
   })
 
   it("hides the run button in public mode", async () => {
-    vi.spyOn(api, "fetchHealth").mockResolvedValue({ status: "ok", public: true, llm: false, ai_review: false })
+    vi.spyOn(api, "fetchHealth").mockResolvedValue({
+      status: "ok",
+      public: true,
+      llm: false,
+      ai_review: false,
+    })
     renderBar()
     expect(screen.getByRole("button", { name: /poběžím/i })).toBeInTheDocument()
     await waitFor(() =>

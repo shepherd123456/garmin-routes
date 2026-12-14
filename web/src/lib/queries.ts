@@ -6,6 +6,7 @@ import {
   deleteLearned,
   deleteRun,
   reanalyseRun,
+  rateRun,
   fetchDataStatus,
   fetchAiStatus,
   fetchHealth,
@@ -228,7 +229,9 @@ export function useConfirmRunMutation() {
     mutationFn: (payload: { runId: string; routeId: string | null }) =>
       confirmRun(payload.runId, payload.routeId),
     onSuccess: (_data, payload) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.run(payload.runId) })
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.run(payload.runId),
+      })
       void queryClient.invalidateQueries({ queryKey: ["routes"] })
     },
   })
@@ -265,7 +268,9 @@ export function useUpdateRunEventMutation() {
     mutationFn: (payload: { runId: string; eventId: number; body: EventUpdate }) =>
       updateRunEvent(payload.runId, payload.eventId, payload.body),
     onSuccess: (_data, payload) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.run(payload.runId) })
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.run(payload.runId),
+      })
     },
   })
 }
@@ -277,6 +282,19 @@ export function useLearnRunMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["routes"] })
       void queryClient.invalidateQueries({ queryKey: queryKeys.learned })
+    },
+  })
+}
+
+export function useRateRunMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ runId, rating }: { runId: string; rating: number | null }) =>
+      rateRun(runId, rating),
+    onSuccess: (run) => {
+      queryClient.setQueryData(queryKeys.run(run.id), run)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs, exact: true })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.learningReport })
     },
   })
 }
@@ -303,7 +321,10 @@ export function useDeleteRunMutation() {
 }
 
 export function useLearningReportQuery() {
-  return useQuery({ queryKey: queryKeys.learningReport, queryFn: fetchLearningReport })
+  return useQuery({
+    queryKey: queryKeys.learningReport,
+    queryFn: fetchLearningReport,
+  })
 }
 
 export function useLearnedQuery() {

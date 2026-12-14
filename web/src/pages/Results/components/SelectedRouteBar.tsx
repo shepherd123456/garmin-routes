@@ -4,12 +4,7 @@ import { toast } from "sonner"
 import { PROFILE_COLORS } from "@/components/map"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import {
-  routeGpxUrl,
-  type RouteFeature,
-  type RouteSummary,
-  type RouteVerdict,
-} from "@/lib/api"
+import { routeGpxUrl, type RouteFeature, type RouteSummary, type RouteVerdict } from "@/lib/api"
 import { useChooseRouteMutation, usePublicMode, useRenameRouteMutation } from "@/lib/queries"
 import { AI_REVIEW_COPY } from "../aiReviewCopy"
 import { formatScore } from "../aiScore"

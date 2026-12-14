@@ -33,6 +33,11 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-24 | AI shrnutí běhu posílá jen čísla a druhy událostí, nikdy polohu, soubor ani poznámky. | tests/test_run_review.py::test_the_facts_carry_numbers_and_kinds_but_nothing_that_locates_the_run |
 | AC-25 | S `GARMIN_ROUTES_AI_NOTES_LOCAL=1` čte poznámky jen model na tomto počítači. | tests/test_advisor.py::test_notes_can_stay_on_this_computer |
 | AC-26 | Tabulka tras ukazuje skóre AI a řadí podle něj. | web/src/pages/Results/RoutesTable.test.tsx::shows the scores and sorts by them, unscored loops last |
+| AC-27 | Záznam s body po několika sekundách (chytrý záznam Garmin) nevypadá jako stání. | tests/test_learning.py::test_sparse_recording_still_has_speed |
+| AC-28 | Přepočet záznamu zachová odpovědi u stejných míst a odpověď o místě i u zmizelé události. | tests/test_learning.py::test_reanalysis_keeps_answers_at_the_same_place |
+| AC-29 | Hvězdičky běhu jen mírně posunou jeho úseky (nejvýš 30 % potvrzené odpovědi), nikdy úsek nezavřou. | tests/test_learn_planner.py::test_stars_nudge_the_edges_of_a_run_weakly |
+| AC-30 | Potvrzená odpověď k úseku má vždy přednost před hvězdičkami. | tests/test_learn_planner.py::test_a_confirmed_answer_wins_over_stars |
+| AC-31 | AI hodnocení tras vidí hvězdičky dřívějších běhů jen jako čísla, bez polohy a názvů. | tests/test_route_review.py::test_the_runners_stars_go_to_the_review_as_numbers_only |
 
 ## Ručně před předáním (nejde automatizovat)
 

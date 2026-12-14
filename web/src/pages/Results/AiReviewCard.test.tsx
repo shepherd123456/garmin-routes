@@ -6,11 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as api from "@/lib/api"
 import { AiReviewCard } from "./components/AiReviewCard"
 
-function route(
-  id: string,
-  profile: "nature" | "far",
-  title: string,
-): api.RouteFeature {
+function route(id: string, profile: "nature" | "far", title: string): api.RouteFeature {
   return {
     type: "Feature",
     geometry: {
@@ -35,10 +31,7 @@ function route(
   } as api.RouteFeature
 }
 
-const ROUTES = [
-  route("r-nature", "nature", "Kolem řeky"),
-  route("r-far", "far", "Velké kolo"),
-]
+const ROUTES = [route("r-nature", "nature", "Kolem řeky"), route("r-far", "far", "Velké kolo")]
 
 const REVIEW: api.RouteReview = {
   job_id: "job1",
@@ -90,12 +83,7 @@ function renderCard(onShowOnMap = vi.fn()) {
   })
   render(
     <QueryClientProvider client={client}>
-      <AiReviewCard
-        jobId="job1"
-        routes={ROUTES}
-        selectedRouteId={null}
-        onShowOnMap={onShowOnMap}
-      />
+      <AiReviewCard jobId="job1" routes={ROUTES} selectedRouteId={null} onShowOnMap={onShowOnMap} />
     </QueryClientProvider>,
   )
   return onShowOnMap
@@ -113,14 +101,10 @@ describe("AiReviewCard", () => {
   it("asks for a review and shows the scores, the pick and the spending", async () => {
     vi.spyOn(api, "fetchRouteReview").mockResolvedValue(null)
     vi.spyOn(api, "fetchAiStatus").mockResolvedValue(STATUS)
-    const request = vi
-      .spyOn(api, "requestRouteReview")
-      .mockResolvedValue(REVIEW)
+    const request = vi.spyOn(api, "requestRouteReview").mockResolvedValue(REVIEW)
     const onShowOnMap = renderCard()
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Ohodnotit trasy/ }),
-    )
+    await userEvent.click(await screen.findByRole("button", { name: /Ohodnotit trasy/ }))
     expect(request).toHaveBeenCalledWith("job1", false)
 
     expect(await screen.findByText(REVIEW.summary)).toBeInTheDocument()
@@ -131,13 +115,9 @@ describe("AiReviewCard", () => {
     expect(screen.queryByText(/neshodly/)).not.toBeInTheDocument()
     expect(screen.getByText("Doporučeno")).toBeInTheDocument()
     expect(screen.getByText("− blátivé")).toBeInTheDocument()
-    expect(
-      screen.getByText(/dnes 3 dotazy \(0\.00 USD\), za 7 dní 12/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/dnes 3 dotazy \(0\.00 USD\), za 7 dní 12/)).toBeInTheDocument()
 
-    await userEvent.click(
-      screen.getByRole("button", { name: /Na mapě: Velké kolo/ }),
-    )
+    await userEvent.click(screen.getByRole("button", { name: /Na mapě: Velké kolo/ }))
     expect(onShowOnMap).toHaveBeenCalledWith(ROUTES[1])
   })
 
@@ -153,9 +133,7 @@ describe("AiReviewCard", () => {
     renderCard()
 
     expect(await screen.findByText(/uložené hodnocení/)).toBeInTheDocument()
-    await userEvent.click(
-      screen.getByRole("button", { name: /Důkladnější názor/ }),
-    )
+    await userEvent.click(screen.getByRole("button", { name: /Důkladnější názor/ }))
     expect(request).toHaveBeenCalledWith("job1", true)
     expect(await screen.findByText(/nejsilnější modely/)).toBeInTheDocument()
   })
@@ -166,21 +144,13 @@ describe("AiReviewCard", () => {
       ...STATUS,
       reachable: false,
     })
-    vi.spyOn(api, "requestRouteReview").mockRejectedValue(
-      new api.ApiError(503, "AI brána neběží."),
-    )
+    vi.spyOn(api, "requestRouteReview").mockRejectedValue(new api.ApiError(503, "AI brána neběží."))
     renderCard()
 
     expect(await screen.findByText(/uv run ai-gate serve/)).toBeInTheDocument()
-    await userEvent.click(
-      screen.getByRole("button", { name: /Ohodnotit trasy/ }),
-    )
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "AI brána neběží.",
-    )
-    expect(
-      screen.getByRole("button", { name: /Zkusit znovu/ }),
-    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: /Ohodnotit trasy/ }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("AI brána neběží.")
+    expect(screen.getByRole("button", { name: /Zkusit znovu/ })).toBeInTheDocument()
   })
 
   it("shows when the models picked different loops", async () => {
@@ -200,8 +170,6 @@ describe("AiReviewCard", () => {
     renderCard()
 
     expect(await screen.findByText(/Modely se neshodly/)).toBeInTheDocument()
-    expect(
-      screen.getByText(/groq\/gpt-oss doporučuje Kolem řeky · 10.2 km/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/groq\/gpt-oss doporučuje Kolem řeky · 10.2 km/)).toBeInTheDocument()
   })
 })

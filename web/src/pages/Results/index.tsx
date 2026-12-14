@@ -77,14 +77,8 @@ export function ResultsPage() {
     [reviewQuery.data],
   )
 
-  const routeFeatures = useMemo(
-    () => extractRouteFeatures(routesQuery.data),
-    [routesQuery.data],
-  )
-  const recommendedRoutes = useMemo(
-    () => pickRecommendedRoutes(routeFeatures),
-    [routeFeatures],
-  )
+  const routeFeatures = useMemo(() => extractRouteFeatures(routesQuery.data), [routesQuery.data])
+  const recommendedRoutes = useMemo(() => pickRecommendedRoutes(routeFeatures), [routeFeatures])
   const availableProfiles = useMemo(
     () => Array.from(new Set(routeFeatures.map((route) => route.properties.profile))),
     [routeFeatures],

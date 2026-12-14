@@ -1,12 +1,6 @@
 import "@testing-library/jest-dom/vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react"
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -14,8 +8,7 @@ import * as api from "@/lib/api"
 import { RunPage } from "./index"
 
 vi.mock("@/components/map", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/components/map")>("@/components/map")
+  const actual = await vi.importActual<typeof import("@/components/map")>("@/components/map")
   return {
     ...actual,
     OverlayMap: ({ markers = [] }: { markers?: unknown[] }) => (
@@ -100,10 +93,7 @@ function run(overrides: Partial<api.RunDetail> = {}): api.RunDetail {
       plan_followed_pct: 87.4,
       extra_km: 0.8,
     },
-    events: [
-      event({ id: 1 }),
-      event({ id: 2, kind: "detour", magnitude: 150 }),
-    ],
+    events: [event({ id: 1 }), event({ id: 2, kind: "detour", magnitude: 150 })],
     plan: LINE,
     actual: LINE,
     matched: null,
@@ -141,9 +131,7 @@ describe("RunPage", () => {
     vi.spyOn(api, "fetchRun").mockResolvedValue(run())
     renderRun()
 
-    expect(
-      await screen.findByRole("heading", { name: "Kolem Bystrice 10 km" }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "Kolem Bystrice 10 km" })).toBeInTheDocument()
     const summary = screen.getByTestId("run-summary")
     expect(within(summary).getByText("10,9 km")).toBeInTheDocument()
     expect(within(summary).getByText("plán 10,2 km")).toBeInTheDocument()
@@ -173,14 +161,10 @@ describe("RunPage", () => {
     )
     renderRun()
 
-    expect(
-      await screen.findByRole("heading", { name: "Běh bez plánu" }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "Běh bez plánu" })).toBeInTheDocument()
     expect(screen.queryByText("Dodrženo plánu")).not.toBeInTheDocument()
     expect(screen.queryByText("Kilometry navíc")).not.toBeInTheDocument()
-    expect(
-      screen.getByText(/nic, na co by se bylo potřeba ptát/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/nic, na co by se bylo potřeba ptát/)).toBeInTheDocument()
   })
 
   it("saves the changed answers and then the learning", async () => {
@@ -191,9 +175,7 @@ describe("RunPage", () => {
     renderRun()
 
     const first = await screen.findByTestId("run-event-1")
-    await user.click(
-      within(first).getByRole("button", { name: "Semafor nebo přechod" }),
-    )
+    await user.click(within(first).getByRole("button", { name: "Semafor nebo přechod" }))
     const second = screen.getByTestId("run-event-2")
     await user.click(within(second).getByRole("button", { name: "V pořádku" }))
     await user.click(screen.getByRole("button", { name: "Uložit poučení" }))
@@ -220,9 +202,7 @@ describe("RunPage", () => {
     const spy = vi.spyOn(api, "reanalyseRun").mockResolvedValue(undefined)
     renderRun()
 
-    await user.click(
-      await screen.findByRole("button", { name: "Přepočítat záznam" }),
-    )
+    await user.click(await screen.findByRole("button", { name: "Přepočítat záznam" }))
     await waitFor(() => {
       expect(spy).toHaveBeenCalledWith("run1")
     })
@@ -246,14 +226,37 @@ describe("RunPage", () => {
     expect(await screen.findByText(/Z dřívějšího rozboru/)).toBeInTheDocument()
   })
 
-  it("says so when the run does not exist", async () => {
-    vi.spyOn(api, "fetchRun").mockRejectedValue(
-      new api.ApiError(404, "Nenalezeno"),
+  it("rates the run with stars and takes the rating back", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "fetchRun").mockResolvedValue(run({ rating: 4 }))
+    const spy = vi.spyOn(api, "rateRun").mockResolvedValue(run({ rating: 2 }))
+    renderRun()
+
+    const stars = await screen.findByRole("group", {
+      name: "Jak se ti běželo?",
+    })
+    expect(within(stars).getByRole("button", { name: "4 z 5" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
     )
+    await user.click(within(stars).getByRole("button", { name: "2 z 5" }))
+    await waitFor(() => {
+      expect(within(stars).getByRole("button", { name: "2 z 5" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      )
+    })
+    expect(spy).toHaveBeenCalledWith("run1", 2)
+    await user.click(within(stars).getByRole("button", { name: "2 z 5" }))
+    await waitFor(() => {
+      expect(spy).toHaveBeenLastCalledWith("run1", null)
+    })
+  })
+
+  it("says so when the run does not exist", async () => {
+    vi.spyOn(api, "fetchRun").mockRejectedValue(new api.ApiError(404, "Nenalezeno"))
     renderRun("nope")
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Tenhle běh neexistuje",
-    )
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tenhle běh neexistuje")
   })
 })

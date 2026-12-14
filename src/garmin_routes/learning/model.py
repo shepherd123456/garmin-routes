@@ -24,6 +24,10 @@ AUTO_WEIGHT = 0.3  # auto-detected, unconfirmed items count at most 30 %
 OCCASIONAL_WEIGHT = 0.35  # "only this time" (a train on the crossing) counts a third
 CONFIRMED_N = 2.0  # a user-confirmed event counts as two observations
 FALLBACK_RADIUS_M = 10.0  # nearest-edge fallback after the map was rebuilt
+# Stars for a whole run are a weak hint about all of its edges: five stars count at most 30 %
+# of a confirmed "liked", one star at most 30 % of a confirmed "unpleasant". Never more.
+RATING_WEIGHT = 0.3
+RATING_NEUTRAL = 3.0
 
 Edge = tuple[int, int]
 logger = logging.getLogger(__name__)
@@ -73,6 +77,7 @@ class LearnedModel:
     hints: dict[Edge, str] = field(default_factory=dict)
     hint_anchors: list[Anchor] = field(default_factory=list)
     items: int = 0
+    rated_edges: int = 0  # edges nudged only by the runner's stars
 
     @property
     def is_empty(self) -> bool:
@@ -220,6 +225,38 @@ def expected_stop_seconds(
     return _mean_magnitude(group, now) * share * strength_of(group, now)
 
 
+def rating_multiplier(rows: list[dict[str, Any]], now: datetime) -> float | None:
+    """Multiplier from the stars of the runs that passed one edge (fresher runs count more)."""
+    weights = [_decay(row.get("run_created_at"), now) for row in rows]
+    total = sum(weights)
+    if total <= 0.0:
+        return None
+    # -1 (one star) .. +1 (five stars), freshness-weighted over the runs on this edge
+    leans = [(float(row["rating"]) - RATING_NEUTRAL) / 2.0 for row in rows]
+    lean = sum(w * x for w, x in zip(weights, leans, strict=True)) / total
+    lean *= max(weights)  # an old opinion fades like any other learned item
+    if abs(lean) < 1e-6:
+        return None
+    if lean > 0:
+        return 1.0 - (1.0 - LIKED_MULTIPLIER) * RATING_WEIGHT * lean
+    return 1.0 + (UNPLEASANT_MAX - 1.0) * RATING_WEIGHT * -lean
+
+
+def _apply_ratings(store: LearningStore, model: LearnedModel, now: datetime) -> None:
+    """Nudge the edges of rated runs, except where the runner already said something specific."""
+    by_edge: dict[Edge, dict[str, dict[str, Any]]] = defaultdict(dict)
+    for row in store.rated_edges():
+        by_edge[canonical_edge(int(row["u"]), int(row["v"]))][row["run_id"]] = row
+    for key, runs in by_edge.items():
+        if key in model.edges:  # a confirmed answer (or a blockage) always wins over stars
+            continue
+        multiplier = rating_multiplier(list(runs.values()), now)
+        if multiplier is None:
+            continue
+        model.edges[key] = LearnedEdge(multiplier=multiplier)
+        model.rated_edges += 1
+
+
 def build_learned_model(store: LearningStore, now: datetime | None = None) -> LearnedModel:
     """Read every finished run's events and turn them into planner penalties."""
     now = now or datetime.now(UTC)
@@ -270,6 +307,11 @@ def build_learned_model(store: LearningStore, now: datetime | None = None) -> Le
             model.ways[int(way_id)] = entry
         first = group[0]
         model.edge_anchors.append(Anchor(first["lat"], first["lon"], edge=key))
+
+    try:
+        _apply_ratings(store, model, now)
+    except Exception:  # noqa: BLE001 - stars are a nicety, planning goes on without them
+        logger.warning("Failed to read run ratings", exc_info=True)
 
     logger.info(
         "Learned model: %d edge(s), %d node(s), %d item(s)",

@@ -1,8 +1,6 @@
 /** "8" or "7,5": the averaged AI score the Czech way. */
 export function formatScore(score: number): string {
-  return Number.isInteger(score)
-    ? String(score)
-    : score.toFixed(1).replace(".", ",")
+  return Number.isInteger(score) ? String(score) : score.toFixed(1).replace(".", ",")
 }
 
 export function scoreClass(score: number): string {

@@ -357,7 +357,7 @@ def _saved_run(store: LearningStore) -> str:
 
 def test_store_roundtrip_relabel_and_cascade(tmp_path: Path) -> None:
     store = LearningStore(tmp_path / "learning.sqlite")
-    assert store.schema_version == 3
+    assert store.schema_version == 4
     run_id = _saved_run(store)
     run = store.get_run(run_id)
     assert run["state"] == "done"
@@ -395,11 +395,11 @@ def test_store_roundtrip_relabel_and_cascade(tmp_path: Path) -> None:
 def test_store_migrations_are_idempotent_and_upgrade_old_files(tmp_path: Path) -> None:
     path = tmp_path / "db.sqlite"
     LearningStore(path)
-    assert LearningStore(path).schema_version == 3  # reopening changes nothing
+    assert LearningStore(path).schema_version == 4  # reopening changes nothing
     old = tmp_path / "fresh.sqlite"
     with sqlite3.connect(old) as conn:
         conn.execute("PRAGMA user_version = 0")
-    assert LearningStore(old).schema_version == 3
+    assert LearningStore(old).schema_version == 4
 
 
 # ---------------------------------------------------------------- worker, API, CLI
@@ -858,3 +858,17 @@ def test_failed_reanalysis_keeps_the_earlier_analysis(tmp_path: Path) -> None:
     status = client.get(f"/api/runs/{run_id}/status").json()
     assert status["state"] == "done" and "předchozí rozbor" in status["message"]
     assert "předchozí rozbor" in detail["error"]
+
+
+def test_rate_endpoint(tmp_path: Path) -> None:
+    _make_job(tmp_path)
+    client, _runner = _client(tmp_path)
+    run_id = _upload(client, fit_bytes(walk(LOOP))).json()["run_id"]
+    _confirm(client, run_id, "job1-nature-1")
+
+    rated = client.put(f"/api/runs/{run_id}/rating", json={"rating": 4})
+    assert rated.status_code == 200 and rated.json()["rating"] == 4
+    assert client.get("/api/runs").json()[0]["rating"] == 4
+    assert client.put(f"/api/runs/{run_id}/rating", json={"rating": 0}).status_code == 422
+    assert client.put(f"/api/runs/{run_id}/rating", json={"rating": None}).json()["rating"] is None
+    assert client.put("/api/runs/ghost123/rating", json={"rating": 3}).status_code == 404

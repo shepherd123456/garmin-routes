@@ -49,6 +49,8 @@ class RunSummary(BaseModel):
     duration_s: float | None = None
     distance_km: float | None = None
     events_count: int = 0
+    # The runner's stars (1-5); a weak preference for the edges of this run.
+    rating: int | None = None
 
 
 class EventOut(BaseModel):
@@ -74,6 +76,10 @@ class RunDetail(RunSummary):
     plan: dict[str, Any] | None = None
     actual: dict[str, Any] | None = None
     matched: dict[str, Any] | None = None
+
+
+class RatingRequest(BaseModel):
+    rating: int | None = Field(default=None, ge=1, le=5)
 
 
 class SuggestRequest(BaseModel):

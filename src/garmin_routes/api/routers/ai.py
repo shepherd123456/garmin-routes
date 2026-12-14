@@ -16,6 +16,7 @@ from garmin_routes.ai.gate import (
     available_models,
     summarize_economy,
 )
+from garmin_routes.ai.history import rated_runs
 from garmin_routes.ai.review import ReviewError, RouteReviewer, load_review
 from garmin_routes.api.ai_schemas import (
     AiStatusOut,
@@ -25,6 +26,7 @@ from garmin_routes.api.ai_schemas import (
 )
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import read_routes_geojson, resolve_job_dir
+from garmin_routes.learning.store import LearningStore
 
 router = APIRouter(prefix="/api", tags=["ai"])
 
@@ -112,7 +114,8 @@ def review_routes(
     except (OSError, ValueError):
         job_request = {}
     try:
-        review = reviewer.review(job_dir, routes, job_request, fresh=body.fresh)
+        history = rated_runs(LearningStore(settings.learning_db_path))
+        review = reviewer.review(job_dir, routes, job_request, fresh=body.fresh, history=history)
     except GateUnavailable as exc:
         headers = (
             {"Retry-After": str(round(exc.retry_after_s))}

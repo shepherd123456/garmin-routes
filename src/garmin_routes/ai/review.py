@@ -69,6 +69,9 @@ single-track; compare with min_path_width_m the runner asked for
 - expected_stop_s: seconds the runner probably waits at known traffic lights and crossings
 - learned_items_used: how many things the planner learned from the runner's earlier runs \
 (waits, blocked ways, liked stretches) it took into account; more means better-informed
+- history (may be empty): the runner's own stars (1-5) for earlier runs, with the planner's \
+profile and length. A weak hint of taste: among loops that fit the wishes, lean towards the kind \
+rated high. The wishes always come first.
 - checks: what the app computed exactly by comparing the loop with the runner's wishes. Trust \
 checks over your own arithmetic. Mention a flaw of length, overlap, turns, width or surface only \
 when checks list it; when checks say the length is within the range, never call it too long or \
@@ -260,7 +263,9 @@ def flagged_by_route(routes: list[dict[str, Any]], request: dict[str, Any]) -> d
 
 
 def build_question(
-    routes: list[dict[str, Any]], request: dict[str, Any]
+    routes: list[dict[str, Any]],
+    request: dict[str, Any],
+    history: list[dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, str]]:
     """The user message and the letter -> route id map. Routes are GeoJSON route properties."""
     routes = routes[:MAX_ROUTES]
@@ -269,6 +274,7 @@ def build_question(
     by_letter = {letter: str(props["id"]) for letter, props in zip(letters, routes, strict=True)}
     question = {
         "runner": runner_wishes(request),
+        "history": history or [],
         "loops": [
             {
                 "letter": letter,
@@ -421,10 +427,14 @@ class RouteReviewer:
         request: dict[str, Any],
         *,
         fresh: bool = False,
+        history: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """The stored review when the loops are unchanged, otherwise a new one from the gate."""
+        """The stored review when the loops are unchanged, otherwise a new one from the gate.
+
+        history: the runner's stars for earlier runs (ai.history.rated_runs).
+        """
         routes = list(routes)
-        user, by_letter = build_question(routes, request)
+        user, by_letter = build_question(routes, request, history)
         flagged = flagged_by_route(routes, request)
         key = fingerprint(user)
         # Two clicks at once must not ask the gate twice.

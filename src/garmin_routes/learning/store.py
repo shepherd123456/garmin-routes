@@ -89,7 +89,12 @@ _MIGRATIONS: list[str] = [
     """
     ALTER TABLE events ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    ALTER TABLE runs ADD COLUMN rating INTEGER;
+    """,
 ]
+
+RATING_MIN, RATING_MAX = 1, 5
 
 
 class RunNotFoundError(KeyError):
@@ -313,7 +318,7 @@ class LearningStore:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT r.id, r.created_at, r.filename, r.route_id, r.state, r.error, "
-                "r.started_at, r.duration_s, r.distance_km, "
+                "r.started_at, r.duration_s, r.distance_km, r.rating, "
                 "(SELECT COUNT(*) FROM events e WHERE e.run_id = r.id) AS events_count "
                 "FROM runs r ORDER BY r.created_at DESC, r.rowid DESC"
             ).fetchall()
@@ -365,6 +370,34 @@ class LearningStore:
             event["confirmed"] = bool(event["confirmed"])
             events.append(event)
         return events
+
+    def set_rating(self, run_id: str, rating: int | None) -> None:
+        """The runner's stars for a run (1-5), or None to take them back."""
+        if rating is not None and not RATING_MIN <= rating <= RATING_MAX:
+            raise ValueError(f"Hodnocení musí být {RATING_MIN} až {RATING_MAX} hvězdiček.")
+        with self._connect() as conn:
+            cur = conn.execute("UPDATE runs SET rating=? WHERE id=?", (rating, run_id))
+            if cur.rowcount == 0:
+                raise RunNotFoundError(run_id)
+
+    def rated_edges(self) -> list[dict[str, Any]]:
+        """Every edge of every finished, rated run, with the run's stars and age."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT r.id AS run_id, r.rating, r.created_at AS run_created_at, e.u, e.v "
+                "FROM runs r JOIN edge_stats e ON e.run_id = r.id "
+                "WHERE r.rating IS NOT NULL AND r.state = 'done'"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_rated_runs(self) -> dict[int, int]:
+        """How many finished runs have each number of stars."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT rating, COUNT(*) AS n FROM runs "
+                "WHERE rating IS NOT NULL AND state = 'done' GROUP BY rating"
+            ).fetchall()
+        return {int(r["rating"]): int(r["n"]) for r in rows}
 
     def count_done_runs(self) -> int:
         """How many runs were analysed and finished (the ones the app can learn from)."""

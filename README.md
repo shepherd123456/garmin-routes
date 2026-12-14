@@ -146,6 +146,15 @@ uv run garmin-routes-web
 - **Local-only binding & no authentication**: `garmin-routes-web` binds to `127.0.0.1:8004` by default (ports: ai_gate 8000, product-search 8001, MRA 8002, mail-story 8003) and has no authentication, as it is designed as a single-user local application.
 - When `web/dist` exists, the server also serves the compiled frontend at `/` with an SPA fallback to `index.html`.
 
+### Běhy: hvězdičky a přepočet
+
+- **Hvězdičky** (1–5) na stránce běhu: „Jak se ti běželo?“. Úseky běhu s 4–5 hvězdičkami plánovač
+  mírně upřednostní, s 1–2 se jim mírně vyhne (nejvýš 30 % váhy potvrzené odpovědi, časem slábne).
+  Hvězdičky nikdy nepřebijí tvou odpověď k místu a nikdy úsek nezavřou. Opětovný klik je zruší.
+- **Přepočítat záznam**: rozebere běh znovu (třeba po opravě aplikace). Odpovědi se přenesou na
+  stejná místa; odpověď o místě (přejezd, nejasná křižovatka) zůstane, i když zastavení po přepočtu
+  zmizí. Když se úloha s plánem už smazala, použije se plán uložený u běhu.
+
 ### AI přes AI bránu (volitelné)
 
 Jazykové modely aplikace volá jen přes **AI bránu** (`..\ai_gate`) na tomto počítači. Brána drží
@@ -173,7 +182,8 @@ Co AI dělá:
   až když odpovíš na otázky k místům.
 - **Návrh k vlastní poznámce** po běhu (semafor, přejezd, …). Nic se neuloží, dokud to nepotvrdíš.
 
-Co odchází: u hodnocení jen čísla o trasách a přání ze zadání; u shrnutí běhu čísla, druhy
+Co odchází: u hodnocení jen čísla o trasách, přání ze zadání a tvé hvězdičky u posledních běhů
+(profil, délka, tempo, počet zastavení); u shrnutí běhu čísla, druhy
 událostí, minuta běhu a druh místa z mapy; u poznámky její text, druh události, délka zastavení a
 okolí z mapy. Nikdy souřadnice, adresa startu, názvy míst ani souborů (a do shrnutí běhu ani
 poznámky). Ve veřejném režimu je AI vždy vypnutá.

@@ -67,6 +67,19 @@ def test_switched_off_items_leave_the_report(tmp_path: Path) -> None:
     assert client.get("/api/learned/report").json()["switched_off"] == 1
 
 
+def test_stars_for_a_run_show_in_the_report(tmp_path: Path) -> None:
+    from garmin_routes.learning.store import LearningStore
+
+    store = LearningStore(tmp_path / "learning.sqlite")
+    for index, stars in ((1, 5), (2, 4), (3, 1), (4, 3)):
+        store.create_run(f"run{index}.fit", None, run_id=f"run{index}", state="done")
+        store.set_rating(f"run{index}", stars)
+    report = build_report(store)
+    assert "hvězdiček" in report.headline
+    assert any("4 nebo 5" in line and "2 běhy" in line for line in report.prefer)
+    assert any("1 nebo 2" in line and "1 běh" in line for line in report.avoid)
+
+
 def test_the_acceptance_tool_reads_every_row_of_the_table() -> None:
     from garmin_routes.tools.acceptance import parse_criteria
 

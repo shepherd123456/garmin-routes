@@ -30,6 +30,7 @@ from garmin_routes.api.routers.jobs import get_settings
 from garmin_routes.api.run_schemas import (
     ConfirmRunRequest,
     EventUpdate,
+    RatingRequest,
     RouteCandidateOut,
     RunCreatedResponse,
     RunDetail,
@@ -266,6 +267,21 @@ def learn_run(
         except RouteNotFoundError:
             pass  # the route predates the registry or was removed; nothing to update
     return RunDetail(**run)
+
+
+@router.put("/{run_id}/rating", response_model=RunDetail, operation_id="rate_run")
+def rate_run(
+    run_id: str,
+    body: RatingRequest,
+    store: Annotated[LearningStore, Depends(get_store)],
+) -> RunDetail:
+    """The runner's stars for the whole run (None takes them back); a weak planning hint."""
+    run_id = _run_id(run_id)
+    try:
+        store.set_rating(run_id, body.rating)
+        return RunDetail(**store.get_run(run_id))
+    except RunNotFoundError as exc:
+        raise _not_found() from exc
 
 
 @router.get("", response_model=list[RunSummary], operation_id="list_runs")

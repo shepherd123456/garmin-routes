@@ -126,11 +126,7 @@ export function RoutesTable({
 
   const renderSortHeader = (column: SortableColumn, label: string) => {
     const isSorted = sortKey === column
-    const direction: false | "asc" | "desc" = isSorted
-      ? sortDesc
-        ? "desc"
-        : "asc"
-      : false
+    const direction: false | "asc" | "desc" = isSorted ? (sortDesc ? "desc" : "asc") : false
 
     return (
       <TableHead>
@@ -209,24 +205,16 @@ export function RoutesTable({
                       </span>
                     </TableCell>
                     <TableCell>
-                      <span className="tabular-nums">
-                        {Math.round(row.green_pct)} %
-                      </span>
+                      <span className="tabular-nums">{Math.round(row.green_pct)} %</span>
                     </TableCell>
                     <TableCell>
-                      <span className="tabular-nums">
-                        {Math.round(row.unpaved_pct)} %
-                      </span>
+                      <span className="tabular-nums">{Math.round(row.unpaved_pct)} %</span>
                     </TableCell>
                     <TableCell>
-                      <span className="tabular-nums">
-                        {row.max_dist_km.toFixed(1)} km
-                      </span>
+                      <span className="tabular-nums">{row.max_dist_km.toFixed(1)} km</span>
                     </TableCell>
                     <TableCell>
-                      <span className="tabular-nums">
-                        {Math.round(row.overlap_pct)} %
-                      </span>
+                      <span className="tabular-nums">{Math.round(row.overlap_pct)} %</span>
                     </TableCell>
                     <TableCell>
                       <span className="tabular-nums">{row.hotspots_used}</span>

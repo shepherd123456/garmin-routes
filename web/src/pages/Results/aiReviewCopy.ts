@@ -6,8 +6,7 @@ export const AI_REVIEW_COPY = {
     "překryv…), žádnou adresu ani polohu.",
   ask: "Ohodnotit trasy",
   pending: "Dva modely hodnotí trasy, obvykle do půl minuty…",
-  pendingBest:
-    "Nejsilnější modely hodnotí trasy, mohou potřebovat až dvě minuty…",
+  pendingBest: "Nejsilnější modely hodnotí trasy, mohou potřebovat až dvě minuty…",
   retry: "Zkusit znovu",
   secondOpinion: "Důkladnější názor",
   secondOpinionHint: "Zeptá se jen nejsilnějších modelů AI brány; trvá déle.",
@@ -27,12 +26,10 @@ export const AI_REVIEW_COPY = {
     models.length > 1
       ? `Hodnotily ${models.length} modely: ${models.join(", ")}`
       : `Hodnotil ${models[0]}`,
-  scoresDetail: (scores: number[]) =>
-    scores.length > 1 ? `jednotlivě ${scores.join(" a ")}` : "",
+  scoresDetail: (scores: number[]) => (scores.length > 1 ? `jednotlivě ${scores.join(" a ")}` : ""),
   disagree: "Modely se neshodly, kterou trasu běžet:",
   pickBy: (model: string, route: string) => `${model} doporučuje ${route}`,
   tableColumn: "AI",
   tableColumnHint: "Hodnocení jazykovým modelem (1–10)",
-  selectedLine: (score: string, verdict: string) =>
-    `AI ${score}/10: ${verdict}`,
+  selectedLine: (score: string, verdict: string) => `AI ${score}/10: ${verdict}`,
 } as const

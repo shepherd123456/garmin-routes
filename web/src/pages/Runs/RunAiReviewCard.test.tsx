@@ -38,9 +38,7 @@ describe("RunAiReviewCard", () => {
     const request = vi.spyOn(api, "requestRunReview").mockResolvedValue(REVIEW)
     renderCard()
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Shrnout běh/ }),
-    )
+    await userEvent.click(await screen.findByRole("button", { name: /Shrnout běh/ }))
     expect(request).toHaveBeenCalledWith("run1", false)
     expect(await screen.findByText(REVIEW.summary)).toBeInTheDocument()
     expect(screen.getByText("odpověz na otázky u semaforů")).toBeInTheDocument()
@@ -52,16 +50,10 @@ describe("RunAiReviewCard", () => {
 
   it("shows the gate's error", async () => {
     vi.spyOn(api, "fetchRunReview").mockResolvedValue(null)
-    vi.spyOn(api, "requestRunReview").mockRejectedValue(
-      new api.ApiError(503, "AI brána neběží."),
-    )
+    vi.spyOn(api, "requestRunReview").mockRejectedValue(new api.ApiError(503, "AI brána neběží."))
     renderCard()
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Shrnout běh/ }),
-    )
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "AI brána neběží.",
-    )
+    await userEvent.click(await screen.findByRole("button", { name: /Shrnout běh/ }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("AI brána neběží.")
   })
 })

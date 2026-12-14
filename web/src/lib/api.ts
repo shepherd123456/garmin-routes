@@ -139,16 +139,16 @@ export async function fetchDataStatus(): Promise<DataStatusResponse> {
   return unwrap(await apiClient.GET("/api/data/status"))
 }
 
-export async function triggerDataBuild(
-  body: DataBuildRequest,
-): Promise<DataBuildResponse> {
+export async function triggerDataBuild(body: DataBuildRequest): Promise<DataBuildResponse> {
   return unwrap(await apiClient.POST("/api/data/build", { body }))
 }
 
 export async function fetchRoutes(statuses?: RouteStatus[]): Promise<RouteSummary[]> {
   return unwrap(
     await apiClient.GET("/api/routes", {
-      params: { query: statuses && statuses.length > 0 ? { status: statuses } : {} },
+      params: {
+        query: statuses && statuses.length > 0 ? { status: statuses } : {},
+      },
     }),
   )
 }
@@ -210,13 +210,17 @@ export async function fetchRuns(): Promise<RunSummary[]> {
 
 export async function fetchRun(runId: string): Promise<RunDetail> {
   return unwrap(
-    await apiClient.GET("/api/runs/{run_id}", { params: { path: { run_id: runId } } }),
+    await apiClient.GET("/api/runs/{run_id}", {
+      params: { path: { run_id: runId } },
+    }),
   )
 }
 
 export async function fetchRunStatus(runId: string): Promise<JobStatus> {
   return unwrap(
-    await apiClient.GET("/api/runs/{run_id}/status", { params: { path: { run_id: runId } } }),
+    await apiClient.GET("/api/runs/{run_id}/status", {
+      params: { path: { run_id: runId } },
+    }),
   )
 }
 
@@ -249,13 +253,26 @@ export async function suggestEventAnswer(
 
 export async function learnRun(runId: string): Promise<RunDetail> {
   return unwrap(
-    await apiClient.POST("/api/runs/{run_id}/learn", { params: { path: { run_id: runId } } }),
+    await apiClient.POST("/api/runs/{run_id}/learn", {
+      params: { path: { run_id: runId } },
+    }),
+  )
+}
+
+export async function rateRun(runId: string, rating: number | null): Promise<RunDetail> {
+  return unwrap(
+    await apiClient.PUT("/api/runs/{run_id}/rating", {
+      params: { path: { run_id: runId } },
+      body: { rating },
+    }),
   )
 }
 
 export async function reanalyseRun(runId: string): Promise<void> {
   unwrap(
-    await apiClient.POST("/api/runs/{run_id}/reanalyse", { params: { path: { run_id: runId } } }),
+    await apiClient.POST("/api/runs/{run_id}/reanalyse", {
+      params: { path: { run_id: runId } },
+    }),
   )
 }
 
@@ -280,10 +297,7 @@ export async function fetchLearned(): Promise<LearnedItem[]> {
   return unwrap(await apiClient.GET("/api/learned"))
 }
 
-export async function setLearnedEnabled(
-  itemId: string,
-  enabled: boolean,
-): Promise<LearnedItem> {
+export async function setLearnedEnabled(itemId: string, enabled: boolean): Promise<LearnedItem> {
   return unwrap(
     await apiClient.PATCH("/api/learned/{item_id}", {
       params: { path: { item_id: itemId } },
@@ -316,7 +330,6 @@ export function routeGpxUrl(routeId: string): string {
 export function jobRoutesZipUrl(jobId: string): string {
   return joinUrl(API_BASE_URL, `/api/jobs/${encodeURIComponent(jobId)}/routes.zip`)
 }
-
 
 export async function fetchRouteReview(jobId: string): Promise<RouteReview | null> {
   return unwrap(

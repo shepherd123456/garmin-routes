@@ -93,8 +93,13 @@ def test_answers_are_checked_against_the_loops_asked_about() -> None:
     review = parse_review(data, by_letter)
     assert review["best_route_id"] == "job1-nature-1"  # unknown best falls back to the top score
     assert review["routes"] == [
-        {"route_id": "job1-nature-1", "score": 10, "verdict": "hezký okruh",
-         "pros": ["p", "p", "p"], "cons": []},
+        {
+            "route_id": "job1-nature-1",
+            "score": 10,
+            "verdict": "hezký okruh",
+            "pros": ["p", "p", "p"],
+            "cons": [],
+        },
     ]
     assert len(review["summary"]) <= 400
     with pytest.raises(ReviewError):
@@ -188,8 +193,15 @@ def test_cons_that_the_checks_do_not_confirm_are_dropped() -> None:
 def test_parse_review_applies_the_filter_per_loop() -> None:
     _, by_letter = build_question(ROUTES, REQUEST)
     data = {
-        "routes": [{"letter": "A", "score": 7, "verdict": "v", "pros": [],
-                    "cons": ["opakování ulic", "málo zeleně"]}],
+        "routes": [
+            {
+                "letter": "A",
+                "score": 7,
+                "verdict": "v",
+                "pros": [],
+                "cons": ["opakování ulic", "málo zeleně"],
+            }
+        ],
         "best": "A",
         "summary": "",
     }
@@ -326,3 +338,34 @@ def test_status_reports_models_and_spending(tmp_path: Path) -> None:
 def test_unreachable_gate_status(tmp_path: Path) -> None:
     status = _client(tmp_path).get("/api/ai/status").json()
     assert status["configured"] is True and status["reachable"] is False
+
+
+def test_the_runners_stars_go_to_the_review_as_numbers_only(tmp_path: Path) -> None:
+    from garmin_routes.ai.history import rated_runs
+    from garmin_routes.learning.store import LearningStore
+
+    store = LearningStore(tmp_path / "learning.sqlite")
+    store.create_run("Ranní běh u Bystřice.fit", None, run_id="run1", state="done")
+    store.create_run("other.fit", None, run_id="run2", state="done")
+    store.set_rating("run1", 5)
+    history = rated_runs(store)
+    assert [h["stars"] for h in history] == [5]  # the unrated run stays out
+    assert set(history[0]) == {
+        "stars",
+        "profile",
+        "planned_km",
+        "ran_km",
+        "min_per_km",
+        "stops",
+        "plan_followed_pct",
+    }
+    assert "Bystřice" not in json.dumps(history, ensure_ascii=False)
+
+    gate, session = fake_gate(batch(answer(GOOD, "gemini/a")), batch(answer(GOOD, "gemini/a")))
+    reviewer = RouteReviewer(gate)
+    reviewer.review(tmp_path, ROUTES, REQUEST)
+    asked = json.loads(session.bodies[0]["items"][0]["user"])
+    assert asked["history"] == []
+    reviewer.review(tmp_path, ROUTES, REQUEST, history=history)  # new stars: asked again
+    asked = json.loads(session.bodies[1]["items"][0]["user"])
+    assert asked["history"][0]["stars"] == 5

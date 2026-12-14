@@ -16,10 +16,13 @@ from garmin_routes.api.storage import read_routes_geojson, read_status
 from garmin_routes.api.worker import execute_job
 from garmin_routes.config import LoopProfile
 from garmin_routes.learning.model import (
+    LIKED_MULTIPLIER,
     MULTIPLIER_MAX,
     MULTIPLIER_MIN,
     OCCASIONAL_WEIGHT,
+    RATING_WEIGHT,
     STOP_SECOND_COST_M,
+    UNPLEASANT_MAX,
     Anchor,
     LearnedEdge,
     LearnedModel,
@@ -429,3 +432,54 @@ def test_an_event_note_is_kept_with_the_event_and_can_be_cleared(tmp_path: Path)
     assert event["label"] == "ignore" and event["confirmed"] is True
     store.update_event("run1", event_id, note="")
     assert "note" not in store.get_run("run1")["events"][0]["extra"]
+
+
+# ---------------------------------------------------------------- stars for a whole run
+
+
+def test_stars_nudge_the_edges_of_a_run_weakly(tmp_path: Path) -> None:
+    store = _store(tmp_path, [([], [_pass(1, 2), _pass(2, 3)])])
+    assert build_learned_model(store, now=_ref(store)).is_empty  # no stars, nothing learned
+
+    store.set_rating("run1", 5)
+    liked = build_learned_model(store, now=_ref(store))
+    best = 1 - (1 - LIKED_MULTIPLIER) * RATING_WEIGHT
+    assert liked.edges[(1, 2)].multiplier == pytest.approx(best)
+    assert liked.edges[(2, 3)].multiplier == liked.edges[(1, 2)].multiplier
+    assert liked.rated_edges == 2 and liked.items == 0  # stars are not learned places
+
+    store.set_rating("run1", 1)
+    disliked = build_learned_model(store, now=_ref(store))
+    worst = 1 + (UNPLEASANT_MAX - 1) * RATING_WEIGHT
+    assert disliked.edges[(1, 2)].multiplier == pytest.approx(worst)
+    assert disliked.edges[(1, 2)].blocked is False  # stars never close an edge
+
+    store.set_rating("run1", 3)
+    assert build_learned_model(store, now=_ref(store)).is_empty  # three stars are neutral
+    store.set_rating("run1", None)
+    assert store.get_run("run1")["rating"] is None
+    with pytest.raises(ValueError, match="hvězdiček"):
+        store.set_rating("run1", 6)
+
+
+def test_stars_of_several_runs_are_averaged_and_fade(tmp_path: Path) -> None:
+    store = _store(tmp_path, [([], [_pass()]), ([], [_pass()])])
+    store.set_rating("run1", 5)
+    store.set_rating("run2", 1)
+    assert (1, 2) not in build_learned_model(store, now=_ref(store)).edges  # they cancel out
+
+    store.set_rating("run2", 5)
+    fresh = build_learned_model(store, now=_ref(store)).edges[(1, 2)].multiplier
+    aged = build_learned_model(store, now=_ref(store) + timedelta(days=90))
+    later = aged.edges[(1, 2)].multiplier
+    assert fresh < later < 1.0
+
+
+def test_a_confirmed_answer_wins_over_stars(tmp_path: Path) -> None:
+    lon, lat = lonlat(0, 1)
+    slow = Event(kind="slow_segment", lat=lat, lon=lon, t_s=10.0, magnitude=50.0, u=1, v=2)
+    store = _store(tmp_path, [([slow], [_pass()])])
+    _label(store, "run1", "unpleasant")
+    before = build_learned_model(store, now=_ref(store)).edges[(1, 2)].multiplier
+    store.set_rating("run1", 5)
+    assert build_learned_model(store, now=_ref(store)).edges[(1, 2)].multiplier == before

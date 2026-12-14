@@ -19,6 +19,8 @@ _AVOID_NAMES = {
     ("unpleasant", None): "úseky s nepříjemným povrchem",
 }
 _PREFER_NAME = "úseky, které se ti líbily"
+_LIKED_RUNS = "úseky běhů, které jsi ohodnotil 4 nebo 5 hvězdičkami (jen mírně)"
+_DISLIKED_RUNS = "úseky běhů, které jsi ohodnotil 1 nebo 2 hvězdičkami (jen mírně)"
 
 
 @dataclass(slots=True)
@@ -38,6 +40,14 @@ def _places(count: int) -> str:
     if 2 <= count <= 4:
         return f"{count} místa"
     return f"{count} míst"
+
+
+def _counted_runs(count: int) -> str:
+    if count == 1:
+        return "1 běh"
+    if 2 <= count <= 4:
+        return f"{count} běhy"
+    return f"{count} běhů"
 
 
 def _runs(count: int) -> str:
@@ -73,6 +83,13 @@ def build_report(store: LearningStore, now: datetime | None = None) -> LearningR
         for key, count in sorted(avoid_counts.items(), key=lambda pair: -pair[1])
     ]
     prefer = [f"{_PREFER_NAME}: {_places(liked)}"] if liked else []
+    stars = store.count_rated_runs()
+    liked_runs = stars.get(4, 0) + stars.get(5, 0)
+    disliked_runs = stars.get(1, 0) + stars.get(2, 0)
+    if liked_runs:
+        prefer.append(f"{_LIKED_RUNS}: {_counted_runs(liked_runs)}")
+    if disliked_runs:
+        avoid.append(f"{_DISLIKED_RUNS}: {_counted_runs(disliked_runs)}")
 
     if runs == 0:
         return LearningReport(
@@ -82,7 +99,7 @@ def build_report(store: LearningStore, now: datetime | None = None) -> LearningR
             switched_off=off,
             next_step="Vyber trasu, proběhni ji a nahraj záznam z hodinek.",
         )
-    if not active:
+    if not active and not (liked_runs or disliked_runs):
         return LearningReport(
             level="early",
             runs=runs,
@@ -91,7 +108,11 @@ def build_report(store: LearningStore, now: datetime | None = None) -> LearningR
             next_step="Odpověz u nahraného běhu na otázky, ať ví, co z toho si zapamatovat.",
         )
     level = "good" if runs >= RUNS_FOR_GOOD else "early"
-    headline = f"Učí se z {_runs(runs)} a drží si {_places(len(active))}."
+    headline = (
+        f"Učí se z {_runs(runs)} a drží si {_places(len(active))}."
+        if active
+        else f"Učí se z {_runs(runs)}, zatím jen z tvých hvězdiček."
+    )
     if level == "early":
         next_step = (
             f"Plánování bude spolehlivější po {RUNS_FOR_GOOD} bězích. "

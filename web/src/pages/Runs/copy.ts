@@ -23,14 +23,16 @@ export const RUN_COPY = {
     occasionally: "Jen tentokrát",
     answered: "Odpověď",
     unanswered: "Bez odpovědi",
-    keptFromEarlier:
-      "Z dřívějšího rozboru: tvoje odpověď o tomhle místě zůstává.",
+    keptFromEarlier: "Z dřívějšího rozboru: tvoje odpověď o tomhle místě zůstává.",
   },
   save: "Uložit poučení",
   saving: "Ukládám…",
   saved: "Poučení uloženo.",
   saveFailed: "Poučení se nepodařilo uložit.",
   nothingToSave: "Žádná změna k uložení.",
+  rating: "Jak se ti běželo?",
+  ratingHint: "Hvězdičky mírně ovlivní, jestli ti úseky tohohle běhu nabídnu znovu.",
+  ratingFailed: "Hodnocení se nepodařilo uložit.",
   reanalyse: "Přepočítat záznam",
   reanalyseHint:
     "Rozebere záznam znovu, třeba po opravě aplikace. Odpovědi u stejných míst zůstanou.",
