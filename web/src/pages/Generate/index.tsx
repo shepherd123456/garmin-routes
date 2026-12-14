@@ -3,6 +3,7 @@ import { useState } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { useNavigate } from "react-router"
 import { toast } from "sonner"
+import { HowItWorksStrip } from "@/components/HowItWorksStrip"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { copy } from "@/lib/copy"
@@ -53,6 +54,9 @@ export function GeneratePage() {
         radius_m: values.radius_m,
         use_learning: values.use_learning,
         terrain: values.terrain,
+        min_path_width_m: values.min_path_width_m,
+        avoid_soft_surfaces: values.avoid_soft_surfaces,
+        straightness: values.straightness,
       })
       void navigate(`/results/${result.job_id}`)
     } catch (err) {
@@ -63,6 +67,7 @@ export function GeneratePage() {
 
   return (
     <Card>
+      <HowItWorksStrip className="mx-4" />
       <CardHeader>
         <CardTitle>{copy.generate.title}</CardTitle>
         <CardDescription>{copy.generate.subtitle}</CardDescription>

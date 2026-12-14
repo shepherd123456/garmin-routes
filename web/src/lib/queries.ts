@@ -188,10 +188,11 @@ export function useJobRoutesQueries(jobIds: string[]) {
   })
 }
 
-export function useRoutesQuery(statuses?: RouteStatus[]) {
+export function useRoutesQuery(statuses?: RouteStatus[], enabled = true) {
   return useQuery({
     queryKey: queryKeys.routes(statuses),
     queryFn: () => fetchRoutes(statuses),
+    enabled,
   })
 }
 
@@ -240,8 +241,8 @@ export function useConfirmRunMutation() {
   })
 }
 
-export function useRunsQuery() {
-  return useQuery({ queryKey: queryKeys.runs, queryFn: fetchRuns })
+export function useRunsQuery(enabled = true) {
+  return useQuery({ queryKey: queryKeys.runs, queryFn: fetchRuns, enabled })
 }
 
 export function useRunQuery(runId: string | undefined, enabled = true) {

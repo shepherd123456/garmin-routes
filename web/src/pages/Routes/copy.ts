@@ -26,6 +26,7 @@ export const ROUTES_COPY = {
     downloadGpx: "GPX",
     noGpx: "GPX soubor už na disku není.",
     landmarksLabel: "Kolem:",
+    ascent: (meters: number) => `Stoupání ${Math.round(meters)} m`,
   },
   empty: {
     title: "Zatím tu nic není",

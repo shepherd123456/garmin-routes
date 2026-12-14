@@ -49,9 +49,21 @@ export const RESULTS_COPY = {
       maxDistKm: "Max. dosah",
       overlapPct: "Překryv",
       ascentM: "Stoupání",
+      narrowestM: "Nejužší úsek",
+      turnsPerKm: "Zatáčky / km",
       hotspots: "Hotspoty",
       actions: "Stáhnout",
     },
+    columnHints: {
+      narrowestM: "Šířka nejužší cesty na trase. Většinou je to odhad podle typu cesty.",
+      turnsPerKm:
+        "Kolik výraznějších změn směru (nad 45°) připadá na kilometr. Méně znamená " +
+        "plynulejší běh. Ostré zatáčky jsou nad 90°.",
+    },
+    widthEstimated: "odhad",
+    widthEstimatedHint:
+      "Většina cest na trase nemá šířku zapsanou v mapě, odhadujeme ji podle typu cesty.",
+    sharpTurns: (perKm: string) => `z toho ostrých ${perKm}`,
     downloadGpx: "GPX",
   },
   downloads: {

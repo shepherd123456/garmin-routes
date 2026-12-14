@@ -54,6 +54,27 @@ export const copy = {
       },
       help: "Vybírá podle stoupání z volných výškových dat. Bez internetu se volba neuplatní.",
     },
+    pathWidth: {
+      label: "Šířka cest",
+      options: (widthM: number) =>
+        widthM === 0 ? "Jakékoliv" : `Aspoň ${String(widthM).replace(".", ",")} m`,
+      help:
+        "Trasa nepovede po užších cestách. Šířku bereme z mapy, většinou ji ale jen " +
+        "odhadujeme podle typu cesty (stezka v parku asi 1 m, chodník 1,5 m, cyklostezka 2,5 m).",
+      strictNote: "Pro přísnou šířku nemusí žádná trasa vzniknout. Pak ji sniž.",
+      avoidSoftLabel: "Vyhnout se trávě a blátivým cestám",
+    },
+    straightness: {
+      label: "Zatáčky",
+      options: {
+        0: "Nevadí",
+        1: "Méně zatáček",
+        2: "Plynulá",
+        3: "Co nejplynulejší",
+      } as Record<number, string>,
+      help: "Plynulejší trasa znamená méně brzdění, někdy ale obchází zkratky přes parky.",
+      slowNote: "Hledání může trvat o něco déle.",
+    },
     profiles: {
       nature: {
         title: "Příroda a parky",
@@ -124,5 +145,97 @@ export const copy = {
     buildStartedToast: (country: string) =>
       `Obnova mapových dat pro ${country.toUpperCase()} byla spuštěna.`,
     buildFailedToast: "Nepodařilo se spustit obnovu mapových dat.",
+  },
+  howItWorks: {
+    title: "Jak to funguje",
+    steps: [
+      {
+        title: "Vygeneruj trasu",
+        body: "Na stránce Generovat zadej, odkud poběžíš a jak daleko. Aplikace navrhne několik okruhů.",
+      },
+      {
+        title: "Pošli ji do hodinek a běž",
+        body:
+          "U vybrané trasy klikni na Poběžím tuto trasu. Stáhne se soubor GPX, to je soubor " +
+          "s trasou, který hodinky umí otevřít. Pošli ho do hodinek a běž.",
+      },
+      {
+        title: "Po doběhu stáhni záznam z Garminu a nahraj ho sem",
+        body: "Záznam běhu stáhneš na stránce Garmin Connect. Návod krok za krokem je níž.",
+      },
+      {
+        title: "Aplikace se učí a příště trasu vylepší",
+        body:
+          "Aplikace porovná plán se skutečností a zeptá se, proč ses kde zastavil. " +
+          "Další trasy pak plánuje lépe.",
+      },
+    ],
+    current: "Teď jsi tady",
+    guideLink: "Celý návod",
+    dismiss: "Rozumím, skrýt",
+  },
+  errors: {
+    requestFailed: "Aplikace na požadavek neodpověděla správně. Zkus to prosím znovu.",
+    invalidInput: "Aplikace nerozuměla odeslaným údajům. Zkontroluj je a zkus to znovu.",
+    retry: "Zkusit znovu",
+    openGuide: "Otevřít návod",
+    whatNow: "Co teď?",
+    network: {
+      title: "Nepodařilo se spojit s aplikací.",
+      action: "Zkontroluj, že okno s aplikací stále běží, a zkus to znovu.",
+    },
+    tooLarge: {
+      title: "Soubor je větší než 20 MB.",
+      action:
+        "Tak velký záznam aplikace nepřijme. V Garmin Connect zkus místo originálu export " +
+        "do GPX, ten bývá menší.",
+    },
+    emptyFile: {
+      title: "Soubor je prázdný.",
+      action: "Stáhni běh z Garmin Connect znovu a nahraj nový soubor.",
+    },
+    badFile: {
+      title: "Soubor se nepodařilo přečíst.",
+      action:
+        "Stáhni běh z Garmin Connect znovu (ozubené kolečko, Exportovat originál) a nahraj " +
+        "ho bez rozbalování. Když to nepomůže, zkus export do GPX.",
+    },
+    badType: {
+      title: "Tenhle typ souboru neumím.",
+      action: "Hledej soubor, který končí na .zip nebo .fit. Přijmu i .gz, .gpx a .tcx.",
+    },
+    notFound: {
+      title: "Hledaný běh nebo trasa tu už není.",
+      action: "Mohl být mezitím smazaný. Otevři Moje trasy a vyber ho znovu.",
+    },
+    publicMode: {
+      title: "Ve veřejném režimu jsou běhy vypnuté.",
+      action: "Nahrávání běhů funguje jen v aplikaci spuštěné na tvém počítači.",
+    },
+    invalid: {
+      title: "Aplikace nerozuměla odeslaným údajům.",
+      action: "Načti stránku znovu (klávesa F5) a zkus to ještě jednou.",
+    },
+    conflict: {
+      title: "Tohle teď udělat nejde.",
+      action: "Načti stránku znovu (klávesa F5), ať vidíš aktuální stav.",
+    },
+    server: {
+      title: "V aplikaci se něco pokazilo.",
+      action: "Zkus to za chvíli znovu. Když to nepomůže, zavři okno s aplikací a spusť ji znovu.",
+    },
+    analysis: {
+      title: "Rozbor záznamu selhal.",
+      action: "Zkus to znovu, nebo pomůže jiný soubor.",
+      hints: [
+        "Stáhni běh z Garmin Connect znovu (ozubené kolečko, Exportovat originál) a nahraj ho bez rozbalování.",
+        "Když to nepomůže, zvol v Garmin Connect místo originálu export do GPX.",
+        "Když aplikace nepoznala tvou trasu, vyber ji při nahrávání ze seznamu, nebo zvol Běžel jsem bez plánu.",
+      ],
+    },
+    unknown: {
+      title: "Něco se nepovedlo.",
+      action: "Zkus to znovu. Když to nepomůže, podívej se do návodu.",
+    },
   },
 } as const

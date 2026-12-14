@@ -1,18 +1,24 @@
-import { ChevronDown, FileUp, Loader2 } from "lucide-react"
+import { FileUp, Loader2 } from "lucide-react"
 import { useRef, useState, type ChangeEvent, type DragEvent } from "react"
+import { FriendlyErrorCard } from "@/components/FriendlyErrorCard"
 import { Card, CardContent } from "@/components/ui/card"
+import type { FriendlyError } from "@/lib/friendlyError"
 import { cn } from "@/lib/utils"
 import { UPLOAD_COPY } from "../copy"
 import { ACCEPTED_EXTENSIONS, hasAcceptedExtension } from "../files"
+import { GuideDialog } from "./GuideDialog"
 
 interface DropZoneProps {
   busy: boolean
-  error: string | null
+  error: FriendlyError | null
   onFile: (file: File) => void
-  onReject: (message: string) => void
+  /** A file of a type the app cannot read; nothing was sent. */
+  onReject: () => void
+  /** "Zkusit znovu": clears the failure before another file is picked. */
+  onRetry: () => void
 }
 
-export function DropZone({ busy, error, onFile, onReject }: DropZoneProps) {
+export function DropZone({ busy, error, onFile, onReject, onRetry }: DropZoneProps) {
   const copy = UPLOAD_COPY.drop
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -20,7 +26,7 @@ export function DropZone({ busy, error, onFile, onReject }: DropZoneProps) {
   const take = (file: File | undefined) => {
     if (!file) return
     if (!hasAcceptedExtension(file.name)) {
-      onReject(copy.badType)
+      onReject()
       return
     }
     onFile(file)
@@ -41,7 +47,9 @@ export function DropZone({ busy, error, onFile, onReject }: DropZoneProps) {
 
   return (
     <Card>
-      <CardContent className="space-y-4 pt-6">
+      <CardContent className="space-y-4 pt-6 text-base">
+        <GuideDialog />
+
         <label
           data-testid="drop-zone"
           onDragOver={(event) => {
@@ -74,22 +82,18 @@ export function DropZone({ busy, error, onFile, onReject }: DropZoneProps) {
           />
         </label>
 
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
+        <p className="text-sm text-muted-foreground">{copy.fileHint}</p>
 
-        <details className="group rounded-lg border p-3 text-sm">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium">
-            <span>{copy.howTitle}</span>
-            <ChevronDown
-              className="size-4 transition-transform group-open:rotate-180"
-              aria-hidden="true"
-            />
-          </summary>
-          <p className="mt-2 text-muted-foreground">{copy.howBody}</p>
-        </details>
+        {error ? (
+          <FriendlyErrorCard
+            error={error}
+            busy={busy}
+            onRetry={() => {
+              onRetry()
+              inputRef.current?.click()
+            }}
+          />
+        ) : null}
       </CardContent>
     </Card>
   )

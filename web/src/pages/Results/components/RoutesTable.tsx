@@ -29,6 +29,10 @@ interface RouteRow {
   overlap_pct: number
   hotspots_used: number
   ascent_m?: number | null
+  narrowest_m?: number | null
+  width_estimated_pct?: number | null
+  turns_per_km?: number | null
+  sharp_turns_per_km?: number | null
   ai_score?: number
 }
 
@@ -60,7 +64,17 @@ type SortableColumn =
   | "overlap_pct"
   | "hotspots_used"
   | "ascent_m"
+  | "narrowest_m"
+  | "turns_per_km"
   | "ai_score"
+
+/** Columns that older jobs or unreviewed loops may lack. */
+const OPTIONAL_COLUMNS = new Set<SortableColumn>([
+  "ai_score",
+  "ascent_m",
+  "narrowest_m",
+  "turns_per_km",
+])
 
 export function RoutesTable({
   routes,
@@ -72,6 +86,8 @@ export function RoutesTable({
   const showAi = Boolean(aiVerdicts && aiVerdicts.size > 0)
   // Older jobs have no elevation: the column shows only when some loop has it.
   const showAscent = routes.some((route) => route.properties.ascent_m != null)
+  const showNarrowest = routes.some((route) => route.properties.narrowest_m != null)
+  const showTurns = routes.some((route) => route.properties.turns_per_km != null)
   const [sortKey, setSortKey] = useState<SortableColumn>("length_km")
   const [sortDesc, setSortDesc] = useState<boolean>(false)
 
@@ -93,11 +109,10 @@ export function RoutesTable({
       }))
 
     return [...filtered].sort((a, b) => {
-      // Loops the model did not score (or without elevation) go last.
-      const valA =
-        sortKey === "ai_score" || sortKey === "ascent_m" ? (a[sortKey] ?? -1) : a[sortKey]
-      const valB =
-        sortKey === "ai_score" || sortKey === "ascent_m" ? (b[sortKey] ?? -1) : b[sortKey]
+      // Loops without the value (unscored, or from older jobs) go last when sorting down.
+      const optional = OPTIONAL_COLUMNS.has(sortKey)
+      const valA = optional ? (a[sortKey] ?? -1) : a[sortKey]
+      const valB = optional ? (b[sortKey] ?? -1) : b[sortKey]
 
       let cmp = 0
       if (typeof valA === "string" && typeof valB === "string") {
@@ -130,7 +145,7 @@ export function RoutesTable({
     }
   }
 
-  const renderSortHeader = (column: SortableColumn, label: string) => {
+  const renderSortHeader = (column: SortableColumn, label: string, hint?: string) => {
     const isSorted = sortKey === column
     const direction: false | "asc" | "desc" = isSorted ? (sortDesc ? "desc" : "asc") : false
 
@@ -138,6 +153,7 @@ export function RoutesTable({
       <TableHead>
         <button
           type="button"
+          title={hint}
           onClick={() => handleSort(column)}
           className="inline-flex items-center gap-1 font-medium hover:text-foreground"
         >
@@ -170,6 +186,20 @@ export function RoutesTable({
                 {renderSortHeader("overlap_pct", RESULTS_COPY.table.columns.overlapPct)}
                 {showAscent
                   ? renderSortHeader("ascent_m", RESULTS_COPY.table.columns.ascentM)
+                  : null}
+                {showNarrowest
+                  ? renderSortHeader(
+                      "narrowest_m",
+                      RESULTS_COPY.table.columns.narrowestM,
+                      RESULTS_COPY.table.columnHints.narrowestM,
+                    )
+                  : null}
+                {showTurns
+                  ? renderSortHeader(
+                      "turns_per_km",
+                      RESULTS_COPY.table.columns.turnsPerKm,
+                      RESULTS_COPY.table.columnHints.turnsPerKm,
+                    )
                   : null}
                 {renderSortHeader("hotspots_used", RESULTS_COPY.table.columns.hotspots)}
                 {showAi ? renderSortHeader("ai_score", AI_REVIEW_COPY.tableColumn) : null}
@@ -229,6 +259,35 @@ export function RoutesTable({
                       <TableCell>
                         <span className="tabular-nums">
                           {row.ascent_m != null ? `${Math.round(row.ascent_m)} m` : "–"}
+                        </span>
+                      </TableCell>
+                    ) : null}
+                    {showNarrowest ? (
+                      <TableCell>
+                        <span className="tabular-nums">
+                          {row.narrowest_m != null ? `${row.narrowest_m.toFixed(1)} m` : "–"}
+                        </span>
+                        {(row.width_estimated_pct ?? 0) > 50 ? (
+                          <span
+                            className="ml-1 text-xs text-muted-foreground"
+                            title={RESULTS_COPY.table.widthEstimatedHint}
+                          >
+                            ({RESULTS_COPY.table.widthEstimated})
+                          </span>
+                        ) : null}
+                      </TableCell>
+                    ) : null}
+                    {showTurns ? (
+                      <TableCell>
+                        <span
+                          className="tabular-nums"
+                          title={
+                            row.sharp_turns_per_km != null
+                              ? RESULTS_COPY.table.sharpTurns(row.sharp_turns_per_km.toFixed(1))
+                              : undefined
+                          }
+                        >
+                          {row.turns_per_km != null ? row.turns_per_km.toFixed(1) : "–"}
                         </span>
                       </TableCell>
                     ) : null}

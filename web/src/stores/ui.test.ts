@@ -34,6 +34,7 @@ describe("useUiStore", () => {
       theme: "dark",
       basemap: "opentopomap",
       useLearning: false,
+      howItWorksDismissed: false,
     })
   })
 

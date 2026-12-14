@@ -1,6 +1,11 @@
 import { z } from "zod"
 import { copy } from "@/lib/copy"
 
+/** Minimum path widths the form offers, in metres; 0 means any path. */
+export const PATH_WIDTHS = [0, 1.5, 2, 3] as const
+/** How strongly the planner avoids turns: 0 ignores them, 3 prefers the smoothest loop. */
+export const STRAIGHTNESS_LEVELS = [0, 1, 2, 3] as const
+
 export const startPointSchema = z.object({
   lat: z.number().min(-90).max(90),
   lon: z.number().min(-180).max(180),
@@ -42,6 +47,9 @@ export const generateFormSchema = z
       .nullable(),
     use_learning: z.boolean(),
     terrain: z.enum(["any", "flat", "hilly"]),
+    min_path_width_m: z.number().min(0).max(6),
+    avoid_soft_surfaces: z.boolean(),
+    straightness: z.number().int().min(0).max(3),
   })
   .refine((data) => data.max_km >= data.min_km, {
     message: copy.generate.validation.maxGteMin,
@@ -63,4 +71,7 @@ export const DEFAULT_GENERATE_VALUES: GenerateFormValues = {
   radius_m: null,
   use_learning: true,
   terrain: "any",
+  min_path_width_m: 0,
+  avoid_soft_surfaces: false,
+  straightness: 1,
 }

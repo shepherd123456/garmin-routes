@@ -1,5 +1,6 @@
 import createClient from "openapi-fetch"
 import type { components, paths } from "./api-types"
+import { copy } from "./copy"
 
 export type GeocodeRequest = components["schemas"]["GeocodeRequest"]
 export type GeocodeCandidate = components["schemas"]["GeocodeCandidate"]
@@ -84,14 +85,10 @@ function extractErrorMessage(error: unknown, fallback: string): string {
     if (typeof detail === "string") {
       return detail
     }
-    if (Array.isArray(detail) && detail.length > 0) {
-      return detail
-        .map((item) =>
-          typeof item === "object" && item !== null && "msg" in item
-            ? String((item as { msg: unknown }).msg)
-            : JSON.stringify(item),
-        )
-        .join("; ")
+    if (Array.isArray(detail)) {
+      // A validation error (422): the server's wording is English and technical, so the
+      // message says it plainly; the raw list stays in ApiError.detail.
+      return copy.errors.invalidInput
     }
   }
   return fallback
@@ -99,10 +96,7 @@ function extractErrorMessage(error: unknown, fallback: string): string {
 
 function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): T {
   if (result.error !== undefined || result.data === undefined) {
-    const message = extractErrorMessage(
-      result.error,
-      `Request failed with status ${result.response.status}`,
-    )
+    const message = extractErrorMessage(result.error, copy.errors.requestFailed)
     throw new ApiError(result.response.status, message, result.error)
   }
   return result.data
@@ -186,7 +180,7 @@ export async function uploadRun(file: File): Promise<RunCreatedResponse> {
   if (!response.ok) {
     throw new ApiError(
       response.status,
-      extractErrorMessage(payload, `Request failed with status ${response.status}`),
+      extractErrorMessage(payload, copy.errors.requestFailed),
       payload,
     )
   }

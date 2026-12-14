@@ -4,7 +4,7 @@ import { MapView, PROFILE_COLORS, PROFILE_LABELS } from "@/components/map"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { routeGpxUrl, type RouteSummary, type RoutesGeoJson } from "@/lib/api"
+import { routeGpxUrl, type RouteFeature, type RouteSummary, type RoutesGeoJson } from "@/lib/api"
 import type { RouteProfile } from "@/stores/ui"
 import { ROUTES_COPY, formatRouteDate } from "../copy"
 
@@ -20,11 +20,20 @@ const STATUS_VARIANTS: Record<RouteSummary["status"], "default" | "secondary" | 
   learned: "secondary",
 }
 
+function routeAscent(geoJson: RoutesGeoJson | null | undefined, routeId: string): number | null {
+  const feature = geoJson?.features.find(
+    (item): item is RouteFeature => "id" in item.properties && item.properties.id === routeId,
+  )
+  return feature?.properties.ascent_m ?? null
+}
+
 export function RouteCard({ route, routeGeoJson }: RouteCardProps) {
   const copy = ROUTES_COPY.card
   const profile = route.profile as RouteProfile
   const color = PROFILE_COLORS[profile] ?? PROFILE_COLORS.mixed
   const date = formatRouteDate(route.created_at)
+  // The registry summary has no elevation; the job's GeoJSON does (older jobs have none).
+  const ascentM = routeAscent(routeGeoJson, route.route_id)
 
   return (
     <Card className="overflow-hidden" data-testid={`route-card-${route.route_id}`}>
@@ -67,11 +76,10 @@ export function RouteCard({ route, routeGeoJson }: RouteCardProps) {
           <span className="font-mono text-sm font-bold tabular-nums">
             {route.length_km.toFixed(1)} km
           </span>
-          <Badge
-            variant="outline"
-            style={{ borderColor: color, color }}
-            className="font-normal"
-          >
+          {ascentM != null ? (
+            <span className="tabular-nums text-muted-foreground">{copy.ascent(ascentM)}</span>
+          ) : null}
+          <Badge variant="outline" style={{ borderColor: color, color }} className="font-normal">
             {PROFILE_LABELS[profile] ?? route.profile}
           </Badge>
           {date ? <span className="text-muted-foreground">{date}</span> : null}

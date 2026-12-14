@@ -17,11 +17,31 @@ interface SelectedRouteBarProps {
   aiVerdict?: RouteVerdict
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({
+  label,
+  value,
+  note,
+  noteTitle,
+}: {
+  label: string
+  value: string
+  note?: string
+  noteTitle?: string
+}) {
   return (
     <div className="flex gap-1">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-medium tabular-nums">{value}</dd>
+      <dd className="font-medium tabular-nums">
+        {value}
+        {note ? (
+          <>
+            {" "}
+            <span className="font-normal text-muted-foreground" title={noteTitle}>
+              ({note})
+            </span>
+          </>
+        ) : null}
+      </dd>
     </div>
   )
 }
@@ -157,6 +177,27 @@ export function SelectedRouteBar({ route, registryRoute, aiVerdict }: SelectedRo
         <Stat label={columns.overlapPct} value={`${Math.round(props.overlap_pct)} %`} />
         {props.ascent_m != null ? (
           <Stat label={columns.ascentM} value={`${Math.round(props.ascent_m)} m`} />
+        ) : null}
+        {props.narrowest_m != null ? (
+          <Stat
+            label={columns.narrowestM}
+            value={`${props.narrowest_m.toFixed(1)} m`}
+            note={
+              (props.width_estimated_pct ?? 0) > 50 ? RESULTS_COPY.table.widthEstimated : undefined
+            }
+            noteTitle={RESULTS_COPY.table.widthEstimatedHint}
+          />
+        ) : null}
+        {props.turns_per_km != null ? (
+          <Stat
+            label={columns.turnsPerKm}
+            value={props.turns_per_km.toFixed(1)}
+            note={
+              props.sharp_turns_per_km != null
+                ? RESULTS_COPY.table.sharpTurns(props.sharp_turns_per_km.toFixed(1))
+                : undefined
+            }
+          />
         ) : null}
       </dl>
 

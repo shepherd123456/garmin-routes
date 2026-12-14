@@ -2,11 +2,13 @@ import { ArrowLeft } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { Link, useParams } from "react-router"
 import { toast } from "sonner"
+import { FriendlyErrorCard } from "@/components/FriendlyErrorCard"
 import { RunMap } from "@/components/RunMap"
 import { StarRating } from "@/components/StarRating"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { ApiError, type MarkLabel, type RunDetail } from "@/lib/api"
+import type { MarkLabel, RunDetail } from "@/lib/api"
+import { friendlyAnalysisError, friendlyError } from "@/lib/friendlyError"
 import {
   queryKeys,
   useAiReviewEnabled,
@@ -126,20 +128,11 @@ export function RunPage() {
   }
 
   if (runQuery.error || !run) {
-    const missing = runQuery.error instanceof ApiError && runQuery.error.status === 404
+    const failure = friendlyError(runQuery.error, { notFound: RUN_COPY.notFound })
     return (
       <div className="space-y-4">
         {backLink}
-        <Card>
-          <CardContent className="space-y-3 pt-6 text-sm">
-            <p role="alert">{missing ? RUN_COPY.notFound : RUN_COPY.loadFailed}</p>
-            {!missing ? (
-              <Button type="button" variant="outline" onClick={() => void runQuery.refetch()}>
-                Zkusit znovu
-              </Button>
-            ) : null}
-          </CardContent>
-        </Card>
+        <FriendlyErrorCard error={failure} onRetry={() => void runQuery.refetch()} />
       </div>
     )
   }
@@ -185,14 +178,15 @@ export function RunPage() {
       </div>
 
       {run.state === "error" ? (
-        <Card>
-          <CardContent className="pt-6">
-            <p role="alert" className="text-sm text-destructive">
-              {run.error ?? RUN_COPY.analysisFailed}
-            </p>
-            <div className="mt-4">{reanalyseButton}</div>
-          </CardContent>
-        </Card>
+        <FriendlyErrorCard
+          error={friendlyAnalysisError(run.error)}
+          busy={reanalyse.isPending}
+          onRetry={() =>
+            reanalyse.mutate(run.id, {
+              onError: () => toast.error(RUN_COPY.reanalyseFailed),
+            })
+          }
+        />
       ) : analysing ? (
         <Card>
           <CardContent className="pt-6 text-sm" aria-live="polite">
@@ -271,10 +265,13 @@ export function RunPage() {
                             setMarking(null)
                             toast.success(RUN_COPY.marks.added)
                           },
-                          onError: (err) =>
+                          onError: (err) => {
+                            const failure = friendlyError(err)
                             toast.error(
-                              err instanceof ApiError ? err.message : RUN_COPY.marks.failed,
-                            ),
+                              failure.kind === "conflict" ? failure.title : RUN_COPY.marks.failed,
+                              { description: failure.action },
+                            )
+                          },
                         },
                       )
                   : undefined

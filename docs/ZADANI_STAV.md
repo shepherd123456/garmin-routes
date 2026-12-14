@@ -74,22 +74,34 @@ Pozor na číslování: čísla etap v commitech nesedí s čísly souborů v `p
 
 ## Chybí nebo je jen zčásti
 
-1. **Šířka cest ve webovém formuláři a výsledcích.** Slib: blok „Jak široké cesty ti nevadí?“ (Jakékoliv / 1,5 / 2 / 3 m), zaškrtávátko „Vyhnout se trávě a blátivým cestám“, nápověda, varování; ve výsledcích „Nejužší úsek: X m“, poznámka „odhad podle typu cesty“, štítek „Min. šířka cest“; testy. Zdroj: `prompts/02-width-frontend.md`, body 1–4. Dnes: backend, API a CLI to umí, ale `web/src` (kromě vygenerovaného `api-types.ts`) nezná `min_path_width_m`, `avoid_soft_surfaces`, `narrowest_m` ani `width_estimated_pct`. V historii není commit „Stage 02“. Ve webu se volba nedá zadat a AI kontrola šířky dostane vždy výchozí 0. Velikost: **střední**.
-2. **Plynulost ve webovém formuláři a výsledcích.** Slib: „Jak plynulá má trasa být?“ (4 úrovně, nápověda, poznámka o delším hledání), „Zatáček na km“ a „z toho ostrých“ na liště, sloupec „Zatáčky / km“ s nápovědou, testy. Zdroj: `prompts/04-smooth-frontend.md`, body 1–4. Dnes: nic z toho ve `web/src` není, web posílá vždy výchozí `straightness` 1. Velikost: **malé**.
-3. **Návod pro netechnického uživatele.** Slib: stránka `/guide` „Jak to celé funguje“ (`pages/Guide/index.tsx`, `guideCopy.ts`, `GuideSteps.tsx`), oddíly A–E, tlačítko „Otevřít Garmin Connect“, odkaz „Jak to funguje“ v navigaci a kulaté „?“ v hlavičce. Zdroj: `prompts/10b-beginner-guide.md`, bod 1; `PLAN-uzivatelsky-postup.md`, kroky 3–4 a oddíl 3.1. Dnes: nic z toho neexistuje. Jen na stránce nahrání je sbalený odstavec „Jak ho získám?“ ze zadání 10 a ve výsledcích karta `GarminGuide.tsx`. Velikost: **střední**.
-4. **Nahrání: návod v dialogu a uklidňující texty.** Slib: výrazné tlačítko „Jak ho získám? Návod krok za krokem“ s dialogem, nápověda „Hledej soubor, který končí na .zip nebo .fit…“, po výběru název a velikost souboru a „Soubor zůstane jen v tvém počítači.“ Zdroj: `prompts/10b-beginner-guide.md`, bod 2. Dnes: chybí. Velikost: **malé**.
-5. **Přívětivé chyby.** Slib: `web/src/lib/friendlyError.ts`, karta „co se stalo, co dělat“ s tlačítky „Zkusit znovu“ a „Otevřít návod“ pro 413, 400, 404, 403, 422, výpadek spojení a selhání analýzy; nikdy JSON ani kódy stavu. Zdroj: `prompts/10b-beginner-guide.md`, bod 3. Dnes: soubor neexistuje. `lib/api.ts::extractErrorMessage` ukáže `detail` ze serveru (většinou česky), ale záložní text je anglický s kódem („Request failed with status N“), chyby validace 422 jdou v podobě z Pydanticu a výpadek spojení jako text prohlížeče. Velikost: **střední**.
-6. **Proužek „4 kroky“.** Slib: `components/HowItWorksStrip.tsx`, zvýrazněný krok podle dat, na Generovat, na prázdných „Moje trasy“ a na nahrání, skrytí „Rozumím, skrýt“ uložené ve store; testy. Zdroj: `prompts/10b-beginner-guide.md`, body 4 a 6. Dnes: chybí, store nemá příslušné pole. Velikost: **malé**.
-7. **Instalace a spuštění dvojklikem pro laika.** Slib: `Instalovat.bat`, `Spustit.bat`, `scripts/install.ps1` (kontrola uv a Node, nabídka instalace přes winget, kroky „Krok N z 4“, „Pošli mi tento text“), `scripts/start.ps1` (vysvětlení obsazeného portu), `scripts/make-shortcut.ps1` (ikona na ploše), `pause`, aby se okno nezavřelo; česká sekce README „Pro koho nejsou příkazy“; testy skriptů. Zdroj: `prompts/13-launcher.md`, body 1–7; `PLAN-uzivatelsky-postup.md`, krok 0. Dnes: zčásti nahrazeno `start.cmd` / `start.ps1` (etapa 26). uv a Node jen zkontroluje a poradí, nic nenabídne nainstalovat. Chybí zástupce na ploše, vysvětlení obsazeného portu, české kroky v README a testy skriptů. `start.cmd` nemá `pause`: když server nenaběhne, okno se zavře i se zprávou „podrobnosti jsou výše“. Velikost: **střední**.
-8. **Hvězdičky u míst.** Slib: hodnocení 0–5 u každého místa i trasy a hvězdičky u naučeného místa. Zdroj: `prompts/21-star-ratings.md`, body 1 a 3. Dnes: hvězdičky 1–5 jen u běhu (`runs.rating`, stránka běhu). U míst je jen dvojí značka z etapy 29 (líbilo / nepříjemné), na stránce „Co se naučilo“ hvězdičky nejsou. Jestli značky stačí jako náhrada, z commitů nevyplývá. Velikost: **střední**.
-9. **Stoupání na kartě v „Moje trasy“.** Slib: „Show ascent next to length on the route card and in results“. Zdroj: `prompts/18-elevation.md`, bod 2. Dnes: ve výsledcích (tabulka, lišta) ano, karta v `pages/Routes/components/RouteCard.tsx` stoupání nemá a registr tras ho neukládá. Zadání může „route card“ myslet i lištu ve výsledcích, takže výklad je nejistý. Velikost: **malé**.
-10. **Plán trasy po 7 dnech.** Slib: registr uchová u trasy „GeoJSON path“, aby šlo pozdější běh přiřadit a porovnat s plánem. Zdroj: `prompts/07-registry-naming.md`, bod 4; `prompts/08-upload-matching.md`, bod 2. Dnes: registr ukládá jen cestu k souboru `routes.geojson` ve složce úlohy a `cleanup_old_jobs` maže úlohy po 7 dnech (SPEC A3), vybrané trasy nevyjímaje. Trasu vybranou a odběhnutou až po týdnu proto návrh nenajde (`test_a_route_without_geometry_on_disk_is_skipped`) a analýza nemá plán. Uložený plán u běhu pomůže jen při přepočtu. Plyne to z kódu, naostro **neověřeno**. Velikost: **střední**.
-11. **Tabulka přes TanStack Table** (SPEC C11) a **Google Maps** (SPEC D14, volitelné). Tabulka je vlastní, viz „Už neplatí“. Google Maps (`@vis.gl/react-google-maps`, `VITE_GOOGLE_MAPS_API_KEY`) nejsou. Zadání je označilo jako volitelné a vyžadují klíč a účet s platbami. Velikost: **střední**.
-12. **Mimo zadání, nalezeno při ověřování.**
-    - `uv run garmin-tools --help` s výstupem do roury na konzoli cp1252 spadne na `UnicodeEncodeError`. Etapa 29 tohle opravila jen pro průběhová hlášení (`diagnostics.say`). Velikost: **malé**.
-    - Folium při testech CLI mapy hlásí, že podklad CartoDB Positron (`map_export.py`) nově vyžaduje klíč. Jestli ta vrstva v `garmin-loops-show` ještě funguje: **neověřeno**.
+### Doděláno 14. 12. 2026 (podle tohoto porovnání)
+
+1. **Šířka cest, měkké povrchy a plynulost ve webu** (`prompts/02`, `prompts/04`): volby ve formuláři
+   (krok 3), nejužší úsek s poznámkou o odhadu a zatáčky na km na liště a v tabulce. AC-43, AC-44.
+2. **Návod pro netechnického uživatele** (`prompts/10b`, body 1–6): stránka `/guide`, „?“ v hlavičce,
+   návod v okně u nahrání, přívětivé chyby (`lib/friendlyError.ts`), pruh „4 kroky“. AC-45 až AC-48.
+3. **Spuštění dvojklikem** (`prompts/13`): `start.cmd` se při chybě nezavře, `start.ps1` nabídne
+   instalaci uv a Node.js přes winget, vysvětlí obsazený port, `shortcut.cmd` dá ikonu na plochu,
+   kroky v README.cs. Místo `Instalovat.bat` a `Spustit.bat` jeden `start.cmd`, který obojí umí. AC-50.
+4. **Stoupání na kartě v „Moje trasy“** (`prompts/18`, bod 2).
+5. **Plán vybrané trasy po 7 dnech** (`prompts/07` bod 4, `prompts/08` bod 2): úklid vynechá úlohy,
+   ze kterých byla trasa vybrána, odběhnuta nebo naučena; nečitelný registr nesmaže nic. AC-49.
+   Úlohy smazané před touto opravou vrátit nejde.
+6. **`garmin-tools --help` do roury na Windows**: všechny příkazy píšou UTF-8.
+
+### Zbývá
+
+1. **Štítek „Min. šířka cest: N m“ u nadpisu výsledků** (`prompts/02`, bod 3): stav úlohy z API
+   neobsahuje původní zadání, takže to chce malou změnu backendu. Velikost: **malé**.
+2. **Podklad CartoDB v mapě z `garmin-loops-show`**: folium hlásí, že nově vyžaduje klíč.
+   **Neověřeno**, jestli vrstva ještě funguje. Velikost: **malé**.
 
 ## Už neplatí
+
+- **Hvězdičky u každého místa** (`prompts/21`, body 1 a 3): nahradily je značky míst z etapy 29
+  (líbilo / nepříjemné), které plánovač přímo používá. Hvězdičky zůstávají u celého běhu.
+- **Google Maps** (SPEC D14, volitelné): potřebují klíč a účet s platbami; mapa běží zdarma na
+  OpenFreeMap, OpenTopoMap a Esri. Jen na přání uživatele.
 
 - **Port 8000 → 8004** (SPEC A1, B8 `gen:api`; `prompts/13-launcher.md`, bod 3). Port 8000 patří AI bráně (commit 7ca5d82, komentář v `api/settings.py`, `CLAUDE.md`).
 - **Aider a Gemini jako nástroj pro psaní kódu.** Týká se `prompts/run-stage.ps1`, `prompts/README.txt`, limitu Hydrogenu a rady „spouštěj fázi 10 po částech“ v `PLAN-uzivatelsky-postup.md`, oddíl 4. Pozdější etapy psal Claude Code (README, „How it was built“). Zadání v `prompts/` zůstávají jako historie.
@@ -109,6 +121,11 @@ Pozor na číslování: čísla etap v commitech nesedí s čísly souborů v `p
 - **Aider artefakty v `garmin-tools clean`** (`prompts/05-tools.md`, bod 1). Pořád se mažou, s přechodem na Claude Code ale ztratily význam. Neškodí.
 
 ## Protiřečí si
+
+Stav 14. 12. 2026 večer: rozpory 1, 2, 4 a 6 jsou vyřešené (odstavec v `AI_GATE_REQUESTS.md` opraven,
+volby jsou ve webu, kritéria AC-43 až AC-50 pokrývají zadání 02, 04, 10b a 13, vybrané trasy úklid
+nemaže). Bod 3 platí jen pro `Instalovat.bat`, které nahradil `start.cmd` se `shortcut.cmd`; bod 5
+je historický.
 
 1. **`docs/AI_GATE_REQUESTS.md` sám se sebou.** Tabulka „Co dnes volá“ a oddíl „Stav“ říkají, že „Důkladnější názor“ posílá `quality: "best"`, a totéž tvrdí `CLAUDE.md`, `docs/REFERENCE.md` i kód (`ai/review.py`). Poslední odstavec bodu 1 ale tvrdí „garmin-routes dnes `quality: "best"` nepoužívá“ a „uživatel uvidí ‚Hodnocení se nepodařilo‘ místo ‚zkus to za N s‘“. Ten odstavec je z doby před etapou 23b a bod 1 je podle oddílu „Stav“ v bráně hotový.
 2. **README × webová aplikace.** `README.md` i `README.cs.md` („What it does“ / „Co umí“) uvádějí jako volby minimální šířku cesty, vyhnutí se měkkým povrchům a plynulejší trasy. Ve webovém formuláři nejsou (body 1–2 výše), jen v CLI a API. `docs/REFERENCE.md` je správně uvádí jen u `garmin-loops`.

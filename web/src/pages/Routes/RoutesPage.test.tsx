@@ -119,6 +119,45 @@ describe("RoutesPage", () => {
     expect(screen.getByTestId("route-card-job1-mixed-2")).toBeInTheDocument()
   })
 
+  it("shows the ascent on a card only when the job's loop has it", async () => {
+    const line = (id: string, ascent?: number): api.RouteFeature => ({
+      type: "Feature",
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [17.25, 49.59],
+          [17.26, 49.6],
+        ],
+      },
+      properties: {
+        id,
+        profile: "nature",
+        length_km: 10.2,
+        green_pct: 50,
+        unpaved_pct: 20,
+        max_dist_km: 3,
+        overlap_pct: 2,
+        hotspots_used: 0,
+        landmarks: [],
+        ...(ascent === undefined ? {} : { ascent_m: ascent }),
+      },
+    })
+    vi.spyOn(api, "fetchJobRoutes").mockResolvedValue({
+      type: "FeatureCollection",
+      features: [line("job1-nature-1", 123.4), line("job1-mixed-2")],
+    })
+    vi.spyOn(api, "fetchRoutes").mockResolvedValue([
+      route({ route_id: "job1-nature-1" }),
+      route({ route_id: "job1-mixed-2", display_title: "Podél řeky 12 km", profile: "mixed" }),
+    ])
+
+    renderRoutesPage()
+
+    expect(await screen.findByText("Stoupání 123 m")).toBeInTheDocument()
+    expect(screen.getByTestId("route-card-job1-nature-1")).toHaveTextContent("Stoupání 123 m")
+    expect(screen.getByTestId("route-card-job1-mixed-2")).not.toHaveTextContent("Stoupání")
+  })
+
   it("shows no banner and an empty state without any routes", async () => {
     vi.spyOn(api, "fetchRoutes").mockResolvedValue([])
     renderRoutesPage()

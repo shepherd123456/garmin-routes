@@ -33,12 +33,12 @@ const ROUTE: api.RouteFeature = {
   },
 }
 
-function renderBar(registryRoute?: api.RouteSummary) {
+function renderBar(registryRoute?: api.RouteSummary, route: api.RouteFeature = ROUTE) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <SelectedRouteBar route={ROUTE} registryRoute={registryRoute} />
+        <SelectedRouteBar route={route} registryRoute={registryRoute} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -59,6 +59,30 @@ describe("SelectedRouteBar", () => {
     expect(screen.getByText("OL-NAT-10A")).toBeInTheDocument()
     expect(screen.getByText("Odhad zdržení na křižovatkách: 42 s")).toBeInTheDocument()
     expect(screen.getByText("Zohledněny 3 poznatky z dřívějších běhů")).toBeInTheDocument()
+  })
+
+  it("leaves out the narrowest section and the turns when the loop has none", () => {
+    renderBar()
+    expect(screen.queryByText("Nejužší úsek")).not.toBeInTheDocument()
+    expect(screen.queryByText("Zatáčky / km")).not.toBeInTheDocument()
+  })
+
+  it("shows the narrowest section, whether it is estimated, and the turns", () => {
+    renderBar(undefined, {
+      ...ROUTE,
+      properties: {
+        ...ROUTE.properties,
+        narrowest_m: 1.5,
+        width_estimated_pct: 80,
+        turns_per_km: 2.34,
+        sharp_turns_per_km: 0.4,
+      },
+    })
+    expect(screen.getByText("Nejužší úsek").nextElementSibling).toHaveTextContent("1.5 m (odhad)")
+    expect(screen.getByText("(odhad)")).toHaveAttribute("title")
+    expect(screen.getByText("Zatáčky / km").nextElementSibling).toHaveTextContent(
+      "2.3 (z toho ostrých 0.4)",
+    )
   })
 
   it("hides the run button in public mode", async () => {

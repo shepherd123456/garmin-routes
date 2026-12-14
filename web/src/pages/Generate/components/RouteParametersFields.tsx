@@ -1,18 +1,22 @@
 import { Compass, Navigation, Trees } from "lucide-react"
-import type {
-  Control,
-  FieldErrors,
-  UseFormRegister,
-  UseFormSetValue,
-  UseFormWatch,
+import {
+  Controller,
+  type Control,
+  type FieldErrors,
+  type UseFormRegister,
+  type UseFormSetValue,
+  type UseFormWatch,
 } from "react-hook-form"
 import { PROFILE_COLORS } from "@/components/map"
 import { Button } from "@/components/ui/button"
+import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import { copy } from "@/lib/copy"
 import { cn } from "@/lib/utils"
 import { ALL_PROFILES, type RouteProfile } from "@/stores/ui"
-import type { GenerateFormValues } from "../schema"
+import { PATH_WIDTHS, STRAIGHTNESS_LEVELS, type GenerateFormValues } from "../schema"
 import { AdvancedOptionsSection } from "./AdvancedOptionsSection"
+import { ChoiceGroup } from "./ChoiceGroup"
 
 const QUICK_DISTANCES = [5, 8, 10, 12, 15, 20] as const
 const TERRAINS = ["any", "flat", "hilly"] as const
@@ -46,6 +50,8 @@ export function RouteParametersFields({
   const maxKm = watch("max_km")
   const selectedProfiles = watch("profiles")
   const terrain = watch("terrain")
+  const minPathWidth = watch("min_path_width_m")
+  const straightness = watch("straightness")
 
   const applyQuickDistance = (targetKm: number) => {
     const lo = Math.round(targetKm * 0.9 * 10) / 10
@@ -143,26 +149,60 @@ export function RouteParametersFields({
         )}
 
         <div className="space-y-2">
-          <div
-            className="flex flex-wrap items-center gap-2"
-            role="group"
-            aria-label={copy.generate.terrain.label}
-          >
-            <span className="mr-1 text-sm font-medium">{copy.generate.terrain.label}</span>
-            {TERRAINS.map((value) => (
-              <Button
-                key={value}
-                type="button"
-                size="sm"
-                variant={terrain === value ? "default" : "outline"}
-                aria-pressed={terrain === value}
-                onClick={() => setValue("terrain", value)}
-              >
-                {copy.generate.terrain.options[value]}
-              </Button>
-            ))}
-          </div>
+          <ChoiceGroup
+            label={copy.generate.terrain.label}
+            options={TERRAINS}
+            value={terrain}
+            optionLabel={(value) => copy.generate.terrain.options[value]}
+            onChange={(value) => setValue("terrain", value)}
+          />
           <p className="text-xs text-muted-foreground">{copy.generate.terrain.help}</p>
+        </div>
+
+        <div className="space-y-2">
+          <ChoiceGroup
+            label={copy.generate.pathWidth.label}
+            options={PATH_WIDTHS}
+            value={minPathWidth}
+            optionLabel={copy.generate.pathWidth.options}
+            onChange={(value) => setValue("min_path_width_m", value)}
+          />
+          <p className="text-xs text-muted-foreground">{copy.generate.pathWidth.help}</p>
+          {minPathWidth > 0 ? (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              {copy.generate.pathWidth.strictNote}
+            </p>
+          ) : null}
+          <div className="flex items-center gap-2">
+            <Controller
+              control={control}
+              name="avoid_soft_surfaces"
+              render={({ field }) => (
+                <Switch
+                  id="avoid-soft-switch"
+                  checked={field.value}
+                  onCheckedChange={(checked) => field.onChange(checked)}
+                />
+              )}
+            />
+            <Label htmlFor="avoid-soft-switch" className="text-sm font-normal">
+              {copy.generate.pathWidth.avoidSoftLabel}
+            </Label>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <ChoiceGroup
+            label={copy.generate.straightness.label}
+            options={STRAIGHTNESS_LEVELS}
+            value={straightness}
+            optionLabel={(value) => copy.generate.straightness.options[value]}
+            onChange={(value) => setValue("straightness", value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            {copy.generate.straightness.help}
+            {straightness >= 2 ? ` ${copy.generate.straightness.slowNote}` : ""}
+          </p>
         </div>
       </section>
 

@@ -1,10 +1,8 @@
 export const RUN_COPY = {
   back: "Moje trasy",
   untitled: "Běh bez plánu",
-  loadFailed: "Běh se nepodařilo načíst.",
   notFound: "Tenhle běh neexistuje. Možná už byl smazaný.",
   pending: "Záznam se ještě rozebírá…",
-  analysisFailed: "Rozbor záznamu selhal.",
   noPlan: "Běh bez plánu",
   cards: {
     length: "Délka",

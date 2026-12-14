@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import { Plus, Upload } from "lucide-react"
 import { Link } from "react-router"
+import { HowItWorksStrip } from "@/components/HowItWorksStrip"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import type { RouteStatus, RoutesGeoJson } from "@/lib/api"
@@ -108,6 +109,7 @@ export function RoutesPage() {
 
   return (
     <div className="space-y-6">
+      {routesQuery.data?.length === 0 ? <HowItWorksStrip /> : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">{ROUTES_COPY.pageTitle}</h1>

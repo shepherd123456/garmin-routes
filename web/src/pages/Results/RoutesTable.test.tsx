@@ -115,3 +115,47 @@ describe("RoutesTable with elevation", () => {
     expect(within(rows[2]).getByText("120 m")).toBeInTheDocument()
   })
 })
+
+describe("RoutesTable with path width and turns", () => {
+  afterEach(() => cleanup())
+
+  it("shows the narrowest section and turns only when the loops have them", async () => {
+    const { rerender } = render(
+      <RoutesTable
+        routes={ROUTES}
+        visibleProfiles={["nature"]}
+        selectedRouteId={null}
+        onSelectRoute={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole("button", { name: "Nejužší úsek" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Zatáčky / km" })).not.toBeInTheDocument()
+
+    const measured = ROUTES.map((item, index) => ({
+      ...item,
+      properties: {
+        ...item.properties,
+        narrowest_m: [2, 1.5, 3][index],
+        width_estimated_pct: [20, 90, 10][index],
+        turns_per_km: [3.1, 1.2, 2.04][index],
+        sharp_turns_per_km: [0.5, 0.1, 0.3][index],
+      },
+    }))
+    rerender(
+      <RoutesTable
+        routes={measured}
+        visibleProfiles={["nature"]}
+        selectedRouteId={null}
+        onSelectRoute={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole("button", { name: "Nejužší úsek" })).toHaveAttribute("title")
+    expect(screen.getAllByText("(odhad)")).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole("button", { name: "Zatáčky / km" }))
+    const rows = screen.getAllByRole("row").slice(1)
+    expect(within(rows[0]).getByText("1.2")).toBeInTheDocument()
+    expect(within(rows[0]).getByText("1.5 m")).toBeInTheDocument()
+    expect(within(rows[2]).getByText("3.1")).toBeInTheDocument()
+  })
+})

@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from "react-router"
 import DataPage from "@/pages/Data"
 import GeneratePage from "@/pages/Generate"
+import GuidePage from "@/pages/Guide"
 import Layout from "@/pages/Layout"
 import LearnedPage from "@/pages/Learned"
 import ResultsPage from "@/pages/Results"
@@ -19,6 +20,7 @@ export function App() {
         <Route path="runs/:runId" element={<RunPage />} />
         <Route path="learned" element={<LearnedPage />} />
         <Route path="data" element={<DataPage />} />
+        <Route path="guide" element={<GuidePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

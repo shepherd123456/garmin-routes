@@ -49,6 +49,14 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-40 | Značku daleko od trasy nebo u běhu bez uložených úseků aplikace odmítne a řekne proč. | tests/test_marks.py::test_a_mark_far_from_the_run_or_on_an_old_analysis_is_refused |
 | AC-41 | Přepočet záznamu značky zachová jako vlastní značky běžce. | tests/test_marks.py::test_a_reanalysis_keeps_the_marks_as_the_runners_own |
 | AC-42 | Na stránce běhu jde místo označit kliknutím do mapy a značku zase smazat. | web/src/pages/Runs/RunPage.test.tsx::marks a place on the map and deletes the mark again |
+| AC-43 | Formulář nabízí šířku cest, vyhnutí se měkkým povrchům a plynulost; nedotčený posílá výchozí hodnoty plánovače. | web/src/pages/Generate/GeneratePage.test.tsx::sends the planner's defaults for width, surface and turns when left untouched |
+| AC-44 | Vybraná trasa ukáže nejužší úsek (i že je odhadnutý) a zatáčky na km, jen když je trasa má. | web/src/pages/Results/SelectedRouteBar.test.tsx::shows the narrowest section, whether it is estimated, and the turns |
+| AC-45 | Stránka „Jak to funguje“ provede pěti kroky od hodinek do aplikace a Garmin Connect otevře bezpečně v novém okně. | web/src/pages/Guide/GuidePage.test.tsx::opens Garmin Connect in a new window, safely |
+| AC-46 | Nahrávání běhu má návod krok za krokem v okně. | web/src/pages/Upload/UploadPage.test.tsx::opens the step-by-step guide in a dialog |
+| AC-47 | Chyba nahrávání se vysvětlí česky, s tlačítky „Zkusit znovu“ a „Otevřít návod“, bez JSON a kódů. | web/src/pages/Upload/UploadPage.test.tsx::explains a refused upload in plain words with a retry and the guide |
+| AC-48 | Pruh „4 kroky“ zvýrazní krok podle stavu dat a po skrytí zůstane skrytý. | web/src/components/HowItWorksStrip.test.tsx::stays hidden after dismissal, also after a re-render |
+| AC-49 | Úklid starých úloh nesmaže plán trasy, kterou si běžec vybral. | tests/test_api_runner.py::test_old_jobs_with_a_chosen_route_are_kept |
+| AC-50 | Spouštěč pro Windows zůstane otevřený při chybě a zná port, na kterém server běží. | tests/test_launcher.py::test_start_ps1_keeps_czech_text_and_the_server_port_setting |
 
 ## Ručně před předáním (nejde automatizovat)
 

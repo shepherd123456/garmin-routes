@@ -156,12 +156,59 @@ describe("UploadPage", () => {
     expect(
       screen.getByText("Co jsi dostal z Garminu? Přetáhni sem soubor, ZIP rozbalovat nemusíš."),
     ).toBeInTheDocument()
-    expect(screen.getByText("Jak ho získám?")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Jak ho získám? Návod krok za krokem" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText("Hledej soubor, který končí na .zip nebo .fit, třeba 12345678901.zip"),
+    ).toBeInTheDocument()
 
     await pick(new File(["x"], "notes.txt", { type: "text/plain" }))
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Tenhle typ souboru neumím")
     expect(uploadSpy).not.toHaveBeenCalled()
+  })
+
+  it("opens the step-by-step guide in a dialog", async () => {
+    const user = userEvent.setup()
+    renderUpload()
+
+    await user.click(screen.getByRole("button", { name: "Jak ho získám? Návod krok za krokem" }))
+
+    const dialog = await screen.findByRole("dialog")
+    expect(dialog).toHaveTextContent("Jak dostanu běh z hodinek do aplikace")
+    expect(screen.getAllByTestId("guide-step")).toHaveLength(5)
+    expect(screen.getByRole("link", { name: "Otevřít Garmin Connect" })).toHaveAttribute(
+      "target",
+      "_blank",
+    )
+    expect(screen.getByRole("link", { name: "Celý návod" })).toHaveAttribute("href", "/guide")
+  })
+
+  it("explains a refused upload in plain words with a retry and the guide", async () => {
+    vi.spyOn(api, "uploadRun").mockRejectedValue(
+      new api.ApiError(413, "Soubor je větší než 20 MB.", { detail: "Soubor je větší než 20 MB." }),
+    )
+    renderUpload()
+
+    await pick(FIT())
+
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("Soubor je větší než 20 MB.")
+    expect(alert).toHaveTextContent("export do GPX")
+    expect(alert).not.toHaveTextContent("413")
+    expect(screen.getByRole("button", { name: "Zkusit znovu" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Otevřít návod" })).toHaveAttribute("href", "/guide")
+  })
+
+  it("says when the app cannot be reached", async () => {
+    vi.spyOn(api, "uploadRun").mockRejectedValue(new TypeError("Failed to fetch"))
+    renderUpload()
+
+    await pick(FIT())
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nepodařilo se spojit s aplikací.")
+    expect(screen.queryByText(/Failed to fetch/)).not.toBeInTheDocument()
   })
 
   it("shows what it recognised and sends the confirmed route", async () => {
@@ -180,6 +227,9 @@ describe("UploadPage", () => {
         "Poznal jsem tuto trasu: Kolem Bystrice 10 km · 10,2 km · OL-NAT-10A (shoda 91 %)",
       ),
     ).toBeInTheDocument()
+    expect(screen.getByTestId("picked-file")).toHaveTextContent(
+      "Soubor: export.zip (1 kB) Soubor zůstane jen v tvém počítači.",
+    )
     expect(screen.getByRole("button", { name: "Ne, vybrat jinou" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Běžel jsem bez plánu" })).toBeInTheDocument()
 
@@ -389,8 +439,10 @@ describe("UploadPage", () => {
     renderUpload("/upload?route=job1-nature-1")
     await pick(FIT())
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Záznam je poškozený.")
-    await user.click(screen.getByRole("button", { name: "Zkusit jiný soubor" }))
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("Záznam je poškozený.")
+    expect(alert).toHaveTextContent("Co teď?")
+    await user.click(screen.getByRole("button", { name: "Zkusit znovu" }))
     expect(screen.getByLabelText("Soubor se záznamem běhu")).toBeInTheDocument()
   })
 })

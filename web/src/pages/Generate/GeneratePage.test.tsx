@@ -122,6 +122,18 @@ describe("GeneratePage", () => {
       "true",
     )
 
+    expect(screen.queryByText(/pro přísnou šířku/i)).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Aspoň 2 m" }))
+    expect(screen.getByRole("button", { name: "Aspoň 2 m" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    expect(screen.getByText(/pro přísnou šířku/i)).toBeInTheDocument()
+    await user.click(screen.getByRole("switch", { name: /vyhnout se trávě/i }))
+    expect(screen.queryByText(/hledání může trvat/i)).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Plynulá" }))
+    expect(screen.getByText(/hledání může trvat/i)).toBeInTheDocument()
+
     const submitButton = screen.getByRole("button", { name: /najít trasy/i })
     expect(submitButton).toBeEnabled()
     await user.click(submitButton)
@@ -141,10 +153,45 @@ describe("GeneratePage", () => {
           variants: 2,
           profiles: ["nature", "far"],
           terrain: "hilly",
+          min_path_width_m: 2,
+          avoid_soft_surfaces: true,
+          straightness: 2,
         }),
       )
     })
     expect(await screen.findByText("Results Route")).toBeInTheDocument()
+  })
+
+  it("sends the planner's defaults for width, surface and turns when left untouched", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "fetchDataStatus").mockResolvedValue({ countries: [] })
+    const createJobSpy = vi.spyOn(api, "createJob").mockResolvedValue({ job_id: "job-def" })
+
+    renderGeneratePage()
+
+    expect(screen.getByRole("button", { name: "Jakékoliv" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    expect(screen.getByRole("button", { name: "Méně zatáček" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    expect(screen.getByRole("switch", { name: /vyhnout se trávě/i })).not.toBeChecked()
+
+    await user.click(screen.getByRole("button", { name: /pick map point/i }))
+    await user.click(screen.getByRole("button", { name: /najít trasy/i }))
+
+    await waitFor(() => {
+      expect(createJobSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          terrain: "any",
+          min_path_width_m: 0,
+          avoid_soft_surfaces: false,
+          straightness: 1,
+        }),
+      )
+    })
   })
 
   it("shows missing-data notice when selected country cache is missing", async () => {

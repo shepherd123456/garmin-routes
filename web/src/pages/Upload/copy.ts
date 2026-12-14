@@ -6,16 +6,10 @@ export const UPLOAD_COPY = {
     title: "Co jsi dostal z Garminu? Přetáhni sem soubor, ZIP rozbalovat nemusíš.",
     hint: "Vybrat soubor (.zip, .fit, .gz, .gpx, .tcx)",
     inputLabel: "Soubor se záznamem běhu",
-    badType: "Tenhle typ souboru neumím. Pošli .zip, .fit, .gz, .gpx nebo .tcx.",
     uploading: "Nahrávám a hledám, kterou trasu jsi běžel…",
-    uploadFailed: "Soubor se nepodařilo nahrát.",
-    howTitle: "Jak ho získám?",
-    howBody:
-      "Aplikace Garmin Connect v telefonu soubor neexportuje. Otevři connect.garmin.com " +
-      "(v telefonu zapni počítačovou verzi webu), Aktivity, Všechny aktivity, klikni na běh, " +
-      "vpravo nahoře ozubené kolečko, Exportovat originál (dostaneš ZIP). Nebo připoj hodinky " +
-      "přes USB a zkopíruj soubor ze složky GARMIN/ACTIVITY. U velmi dlouhých běhů volba GPX " +
-      "nemusí fungovat, použij originál.",
+    fileHint: "Hledej soubor, který končí na .zip nebo .fit, třeba 12345678901.zip",
+    picked: (name: string, size: string) => `Soubor: ${name} (${size})`,
+    privacy: "Soubor zůstane jen v tvém počítači.",
   },
   proposal: {
     title: "Která trasa to byla?",
@@ -29,14 +23,11 @@ export const UPLOAD_COPY = {
     pickItem: (title: string, code: string, percent: number) =>
       `${title} · ${code} (shoda ${percent} %)`,
     noCandidates: "Zatím nemáš žádné uložené trasy, kterým by se záznam dal přiřadit.",
-    confirmFailed: "Trasu se nepodařilo potvrdit.",
     preselected: "Trasu jsem vzal z odkazu, rovnou záznam rozebírám.",
   },
   progress: {
     title: "Rozebírám záznam",
     waiting: "Čekám na začátek rozboru…",
-    failed: "Rozbor záznamu selhal.",
-    retry: "Zkusit jiný soubor",
   },
   events: {
     title: "Pár otázek k běhu",
@@ -75,8 +66,7 @@ export const UPLOAD_COPY = {
     suggestOccasional: "jen tentokrát",
     suggestYes: "Ano, zapamatovat",
     suggestNo: "Ne, nechat jen poznámku",
-    suggestLowTrust:
-      "Navrhl to jazykový model a může se mýlit. Poznámka se uloží tak jako tak.",
+    suggestLowTrust: "Navrhl to jazykový model a může se mýlit. Poznámka se uloží tak jako tak.",
     otherBack: "Zpět",
   },
   summary: {

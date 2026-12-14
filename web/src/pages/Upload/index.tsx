@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
+import { HowItWorksStrip } from "@/components/HowItWorksStrip"
 import { suggestEventAnswer, type RouteCandidate } from "@/lib/api"
+import { fileTypeError, friendlyError, type FriendlyError } from "@/lib/friendlyError"
 import {
   useConfirmRunMutation,
   useLearnRunMutation,
@@ -19,12 +21,9 @@ import { ProgressStep } from "./components/ProgressStep"
 import { ProposalStep } from "./components/ProposalStep"
 import { SummaryStep } from "./components/SummaryStep"
 import { UPLOAD_COPY } from "./copy"
+import { formatFileSize } from "./files"
 
 type Step = 1 | 2 | 3 | 4 | 5
-
-function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback
-}
 
 export function UploadPage() {
   const navigate = useNavigate()
@@ -35,12 +34,14 @@ export function UploadPage() {
   const [runId, setRunId] = useState<string | null>(null)
   const [candidates, setCandidates] = useState<RouteCandidate[]>([])
   const [actual, setActual] = useState<unknown>(null)
-  const [dropError, setDropError] = useState<string | null>(null)
-  const [confirmError, setConfirmError] = useState<string | null>(null)
+  const [dropError, setDropError] = useState<FriendlyError | null>(null)
+  const [confirmError, setConfirmError] = useState<FriendlyError | null>(null)
+  const [picked, setPicked] = useState<{ name: string; size: number } | null>(null)
   const [questionIds, setQuestionIds] = useState<number[]>([])
   const [totalFound, setTotalFound] = useState(0)
   const [result, setResult] = useState<EventsResult>({ answered: 0, skipped: 0 })
   const learnedFor = useRef<string | null>(null)
+  const lastChoice = useRef<string | null>(null)
 
   const routesQuery = useRoutesQuery()
   const upload = useUploadRunMutation()
@@ -56,12 +57,13 @@ export function UploadPage() {
 
   const confirmRoute = async (id: string, routeId: string | null): Promise<boolean> => {
     setConfirmError(null)
+    lastChoice.current = routeId
     try {
       await confirm.mutateAsync({ runId: id, routeId })
       setStep(3)
       return true
     } catch (error) {
-      setConfirmError(errorMessage(error, UPLOAD_COPY.proposal.confirmFailed))
+      setConfirmError(friendlyError(error))
       setStep(2)
       return false
     }
@@ -69,6 +71,8 @@ export function UploadPage() {
 
   const handleFile = async (file: File) => {
     setDropError(null)
+    setConfirmError(null)
+    setPicked({ name: file.name, size: file.size })
     try {
       const created = await upload.mutateAsync(file)
       setRunId(created.run_id)
@@ -81,7 +85,8 @@ export function UploadPage() {
         setStep(2)
       }
     } catch (error) {
-      setDropError(errorMessage(error, UPLOAD_COPY.drop.uploadFailed))
+      setPicked(null)
+      setDropError(friendlyError(error))
     }
   }
 
@@ -114,6 +119,7 @@ export function UploadPage() {
     setActual(null)
     setDropError(null)
     setConfirmError(null)
+    setPicked(null)
     setQuestionIds([])
     setResult({ answered: 0, skipped: 0 })
     upload.reset()
@@ -124,6 +130,8 @@ export function UploadPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
+      <HowItWorksStrip />
+
       <div>
         <h1 className="text-2xl font-bold tracking-tight">{UPLOAD_COPY.pageTitle}</h1>
         <p className="text-sm text-muted-foreground">{UPLOAD_COPY.subtitle}</p>
@@ -151,12 +159,26 @@ export function UploadPage() {
         })}
       </ol>
 
+      {picked && !dropError ? (
+        <p className="text-sm text-muted-foreground" data-testid="picked-file">
+          {UPLOAD_COPY.drop.picked(picked.name, formatFileSize(picked.size))}{" "}
+          {UPLOAD_COPY.drop.privacy}
+        </p>
+      ) : null}
+
       {step === 1 ? (
         <DropZone
           busy={upload.isPending || confirm.isPending}
           error={dropError ?? confirmError}
           onFile={(file) => void handleFile(file)}
-          onReject={setDropError}
+          onReject={() => {
+            setConfirmError(null)
+            setDropError(fileTypeError())
+          }}
+          onRetry={() => {
+            setDropError(null)
+            setConfirmError(null)
+          }}
         />
       ) : null}
 
@@ -168,13 +190,14 @@ export function UploadPage() {
           busy={confirm.isPending}
           error={confirmError}
           onConfirm={(routeId) => void confirmRoute(runId, routeId)}
+          onRetry={() => void confirmRoute(runId, lastChoice.current)}
         />
       ) : null}
 
       {step === 3 ? (
         <ProgressStep
           status={statusQuery.data}
-          loadFailed={statusQuery.isError || runQuery.isError}
+          loadError={statusQuery.error ?? runQuery.error}
           onRetry={reset}
         />
       ) : null}
@@ -184,9 +207,7 @@ export function UploadPage() {
           run={run}
           questionIds={questionIds}
           totalFound={totalFound}
-          onAnswer={(eventId, body) =>
-            updateEvent.mutateAsync({ runId: run.id, eventId, body })
-          }
+          onAnswer={(eventId, body) => updateEvent.mutateAsync({ runId: run.id, eventId, body })}
           onSuggest={
             llmEnabled ? (eventId, note) => suggestEventAnswer(run.id, eventId, note) : undefined
           }

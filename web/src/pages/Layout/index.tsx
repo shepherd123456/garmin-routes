@@ -1,11 +1,4 @@
-import {
-  Compass,
-  Map as MapIcon,
-  Moon,
-  Route as RouteIcon,
-  Sun,
-  Upload,
-} from "lucide-react"
+import { Compass, Map as MapIcon, Moon, Route as RouteIcon, Sun, Upload } from "lucide-react"
 import { NavLink, Outlet } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
@@ -62,24 +55,39 @@ export function Layout() {
             </nav>
           </div>
 
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={toggleTheme}
-            aria-label={
-              resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"
-            }
-            title={
-              resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"
-            }
-          >
-            {resolvedTheme === "dark" ? (
-              <Sun className="size-4" aria-hidden="true" />
-            ) : (
-              <Moon className="size-4" aria-hidden="true" />
+          <div className="flex items-center gap-1">
+            {isPublic ? null : (
+              <NavLink
+                to="/guide"
+                aria-label="Jak to funguje"
+                title="Jak to funguje"
+                className={({ isActive }) =>
+                  cn(
+                    "inline-flex size-9 items-center justify-center rounded-full border text-base font-bold transition-colors",
+                    isActive
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                  )
+                }
+              >
+                <span aria-hidden="true">?</span>
+              </NavLink>
             )}
-          </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={toggleTheme}
+              aria-label={resolvedTheme === "dark" ? "Přepnout na světlý režim" : "Přepnout na tmavý režim"}
+              title={resolvedTheme === "dark" ? "Přepnout na světlý režim" : "Přepnout na tmavý režim"}
+            >
+              {resolvedTheme === "dark" ? (
+                <Sun className="size-4" aria-hidden="true" />
+              ) : (
+                <Moon className="size-4" aria-hidden="true" />
+              )}
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -97,6 +105,14 @@ export function Layout() {
         <NavLink to="/data" className="hover:text-foreground hover:underline">
           Mapová data
         </NavLink>
+        {isPublic ? null : (
+          <>
+            <span aria-hidden="true"> · </span>
+            <NavLink to="/guide" className="hover:text-foreground hover:underline">
+              Jak to funguje
+            </NavLink>
+          </>
+        )}
       </footer>
 
       <Toaster position="bottom-right" richColors theme={resolvedTheme} />
