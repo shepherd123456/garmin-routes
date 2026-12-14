@@ -228,6 +228,8 @@ class LoopResult:
     node_ids: tuple[int, ...] = ()
     expected_stop_s: float = 0.0
     learned_items_used: int = 0
+    # The planner's own score (profile wishes, turns, terrain, learning); higher is better.
+    score: float | None = None
 
 
 def _end_bearings(
@@ -1713,6 +1715,7 @@ class LoopPlanner:
                             node_ids=cand.node_ids,
                             expected_stop_s=cand.expected_stop_s,
                             learned_items_used=cand.learned_items_used,
+                            score=cand.score,
                         )
                     )
 

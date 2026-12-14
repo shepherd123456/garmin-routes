@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { RouteFeature } from "@/lib/api"
 import type { RouteProfile } from "@/stores/ui"
-import { pickSelectedRouteId } from "./utils"
+import { pickRecommendedRoutes, pickSelectedRouteId } from "./utils"
 
 function makeRoute(id: string, profile: RouteProfile): RouteFeature {
   return {
@@ -42,13 +42,31 @@ describe("pickSelectedRouteId", () => {
   })
 
   it("falls back to the next visible route when the selected profile is hidden", () => {
-    expect(pickSelectedRouteId(all, ["mixed", "far"], [nature, mixed, far], "n1")).toBe(
-      "m1",
-    )
+    expect(pickSelectedRouteId(all, ["mixed", "far"], [nature, mixed, far], "n1")).toBe("m1")
   })
 
   it("returns null when there are no routes or no visible profiles", () => {
     expect(pickSelectedRouteId([], profiles, [], "n1")).toBeNull()
     expect(pickSelectedRouteId(all, [], [nature], null)).toBeNull()
+  })
+})
+
+describe("pickRecommendedRoutes", () => {
+  const withFlag = (route: RouteFeature, recommended: boolean): RouteFeature => ({
+    ...route,
+    properties: { ...route.properties, recommended },
+  })
+
+  it("takes the planner's choice even when the web score would pick another loop", () => {
+    const greener = { ...makeRoute("n2", "nature") }
+    greener.properties = { ...greener.properties, green_pct: 90 }
+    const picked = pickRecommendedRoutes([withFlag(nature, true), withFlag(greener, false)])
+    expect(picked.map((r) => r.properties.id)).toEqual(["n1"])
+  })
+
+  it("scores older jobs itself", () => {
+    const greener = { ...makeRoute("n2", "nature") }
+    greener.properties = { ...greener.properties, green_pct: 90 }
+    expect(pickRecommendedRoutes([nature, greener]).map((r) => r.properties.id)).toEqual(["n2"])
   })
 })

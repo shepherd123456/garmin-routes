@@ -10,9 +10,8 @@ Ve frontě API pracanta v ai_gate jsou body 1 až 4 a plánovač jako úkoly 11 
 
 1. ~~Seznam tras čte při každém dotazu všechny úlohy znovu.~~ Hotovo: známé úlohy se přeskočí a úlohy
    z veřejného režimu (soubor `public` ve složce úlohy) se do registru nedostanou. Úkol 11 zrušen.
-2. **„Doporučená“ trasa ve výsledcích se počítá vlastním vzorcem webu.** `web/src/pages/Results/utils.ts`
-   nebere v úvahu požadovaný rozsah délky a může se rozcházet s plánovačem i s AI hodnocením.
-   Návrh: pořadí posílat ze serveru.
+2. ~~„Doporučená“ trasa se počítá vlastním vzorcem webu.~~ Hotovo: plánovač u každého profilu
+   označí svůj nejlépe hodnocený okruh (`recommended`), web vzorec použije jen u starších úloh. Úkol 13 zrušen.
 3. ~~Zámek sestavení mapových dat nic nehlídá.~~ Nebyla to chyba: zámek zjišťuje, jestli dlaždice
    právě nestaví nebo nečte jiný proces. Vysvětleno komentářem v kódu, úkol 12 ve frontě zrušen.
 4. ~~Složka `prompts/`~~ Hotovo: přesunuta do `docs/history/prompts/` s README. Úkol 14 zrušen.

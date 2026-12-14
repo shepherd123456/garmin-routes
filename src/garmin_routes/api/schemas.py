@@ -113,6 +113,8 @@ class RouteFeatureProperties(BaseModel):
     width_estimated_pct: float | None = None
     turns_per_km: float | None = None
     sharp_turns_per_km: float | None = None
+    # The planner's best loop of its profile (None in jobs made before the planner said so).
+    recommended: bool | None = None
     code: str | None = None
     title: str | None = None
     landmarks: list[str] = []

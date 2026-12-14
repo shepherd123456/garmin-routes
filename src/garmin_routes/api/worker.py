@@ -144,6 +144,20 @@ def _ascent_of(source: ElevationSource | None) -> Callable[[Sequence[Coordinate]
     return ascent
 
 
+def _best_per_profile(results: list[LoopResult]) -> set[int]:
+    """Indexes of the planner's best-scored loop of each profile (empty without scores)."""
+    best: dict[str, int] = {}
+    for idx, res in enumerate(results):
+        if res.score is None:
+            return set()
+        key = res.profile.value
+        current = best.get(key)
+        score = results[current].score if current is not None else None
+        if current is None or (score is not None and res.score > score):
+            best[key] = idx
+    return set(best.values())
+
+
 def _build_routes_geojson(
     job_id: str,
     request: JobCreateRequest,
@@ -156,6 +170,7 @@ def _build_routes_geojson(
         properties=StartFeatureProperties(label=request.start.label),
     )
     features: list[RouteFeature | StartFeature] = [start_feature]
+    best = _best_per_profile(results)
     for idx, res in enumerate(results, start=1):
         route_id = f"{job_id}-{res.profile.value}-{idx}"
         naming = namings.get(route_id) if namings else None
@@ -192,6 +207,7 @@ def _build_routes_geojson(
                     ),
                     expected_stop_s=round(res.expected_stop_s, 1),
                     learned_items_used=res.learned_items_used,
+                    recommended=(idx - 1 in best) if best else None,
                     ascent_m=round(climb[0]) if climb else None,
                     descent_m=round(climb[1]) if climb else None,
                     code=naming.code if naming else None,

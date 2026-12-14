@@ -626,3 +626,28 @@ def test_the_routes_say_which_minimum_width_the_job_asked_for() -> None:
     wide = _build_routes_geojson("job", _job_request(min_path_width_m=2.0), results)
     assert wide.min_path_width_m == 2.0
     assert _build_routes_geojson("job", _job_request(), results).min_path_width_m is None
+
+
+def test_the_planners_best_loop_of_each_profile_is_recommended() -> None:
+    from dataclasses import replace
+
+    from garmin_routes.api.schemas import RouteFeature
+    from garmin_routes.api.worker import _build_routes_geojson
+
+    start = Coordinate(lat=49.5938, lon=17.2509)
+    nature = _one_result(start, LoopProfile.NATURE)[0]
+    far = _one_result(start, LoopProfile.FAR)[0]
+    results = [
+        replace(nature, score=0.4),
+        replace(nature, score=0.7),
+        replace(far, score=-0.2),
+    ]
+    geojson = _build_routes_geojson("job", _job_request(), results)
+    flags = [f.properties.recommended for f in geojson.features if isinstance(f, RouteFeature)]
+    assert flags == [False, True, True]
+
+    # Results without the planner's score (older code paths) leave the choice to the web app.
+    plain = _build_routes_geojson("job", _job_request(), [nature])
+    assert [f.properties.recommended for f in plain.features if isinstance(f, RouteFeature)] == [
+        None
+    ]

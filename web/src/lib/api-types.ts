@@ -1031,6 +1031,8 @@ export interface components {
             turns_per_km?: number | null;
             /** Sharp Turns Per Km */
             sharp_turns_per_km?: number | null;
+            /** Recommended */
+            recommended?: boolean | null;
             /** Code */
             code?: string | null;
             /** Title */

@@ -1,15 +1,8 @@
-import {
-  ApiError,
-  type JobStatus,
-  type RouteFeature,
-  type RoutesGeoJson,
-} from "@/lib/api"
+import { ApiError, type JobStatus, type RouteFeature, type RoutesGeoJson } from "@/lib/api"
 import { ALL_PROFILES, type RouteProfile } from "@/stores/ui"
 import { RESULTS_COPY } from "./copy"
 
-export function extractRouteFeatures(
-  data: RoutesGeoJson | undefined,
-): RouteFeature[] {
+export function extractRouteFeatures(data: RoutesGeoJson | undefined): RouteFeature[] {
   if (!data) return []
   return data.features.filter(
     (feature): feature is RouteFeature => feature.geometry.type === "LineString",
@@ -31,12 +24,21 @@ function scoreRouteForProfile(route: RouteFeature, profile: RouteProfile): numbe
   return p.green_pct + p.hotspots_used * 5 - p.overlap_pct * 2
 }
 
+/**
+ * One recommended route per profile. The planner marks its best-scored loop (`recommended`);
+ * jobs made before it did so fall back to a simple score here.
+ */
 export function pickRecommendedRoutes(routes: RouteFeature[]): RouteFeature[] {
   const picked: RouteFeature[] = []
+  const plannerSays = routes.some((r) => typeof r.properties.recommended === "boolean")
   for (const profile of ALL_PROFILES) {
     const candidates = routes.filter((r) => r.properties.profile === profile)
     const first = candidates[0]
     if (!first) continue
+    if (plannerSays) {
+      picked.push(candidates.find((r) => r.properties.recommended === true) ?? first)
+      continue
+    }
     let best = first
     let bestScore = scoreRouteForProfile(best, profile)
     for (const candidate of candidates.slice(1)) {
@@ -57,15 +59,12 @@ export function pickSelectedRouteId(
   recommended: RouteFeature[],
   currentId: string | null,
 ): string | null {
-  const visible = routes.filter((route) =>
-    visibleProfiles.includes(route.properties.profile),
-  )
+  const visible = routes.filter((route) => visibleProfiles.includes(route.properties.profile))
   if (currentId && visible.some((route) => route.properties.id === currentId)) {
     return currentId
   }
   const fallback =
-    recommended.find((route) => visibleProfiles.includes(route.properties.profile)) ??
-    visible[0]
+    recommended.find((route) => visibleProfiles.includes(route.properties.profile)) ?? visible[0]
   return fallback ? fallback.properties.id : null
 }
 
