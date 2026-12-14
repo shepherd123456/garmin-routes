@@ -29,6 +29,13 @@ def answer(data: dict[str, Any], model: str = "gemini/gemini-x") -> FakeResponse
     )
 
 
+def batch(*answers: FakeResponse, failed: list[dict[str, Any]] | None = None) -> FakeResponse:
+    """The gate's batch answer for one question with the given opinions."""
+    return FakeResponse(
+        {"results": [{"id": "q", "answers": [a.json() for a in answers], "failed": failed or []}]}
+    )
+
+
 class FakeGateSession:
     """Answers POSTs from a queue (a response or an exception) and GETs from a path map."""
 

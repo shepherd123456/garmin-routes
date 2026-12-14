@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from gate_support import FakeResponse, answer, fake_gate
+from gate_support import FakeResponse, answer, batch, fake_gate
 
 from garmin_routes.ai.gate import GateUnavailable
 from garmin_routes.ai.review import (
@@ -101,41 +101,97 @@ def test_answers_are_checked_against_the_loops_asked_about() -> None:
         parse_review({"routes": []}, by_letter)
 
 
+OTHER = {
+    "routes": [
+        {"letter": "A", "score": 8, "verdict": "Zeleň.", "pros": [], "cons": []},
+        {"letter": "B", "score": 6, "verdict": "Daleko.", "pros": [], "cons": []},
+    ],
+    "best": "A",
+    "summary": "Běž A.",
+}
+
+
+def test_two_providers_answer_at_once_and_their_scores_are_averaged(tmp_path: Path) -> None:
+    gate, session = fake_gate(batch(answer(GOOD, "gemini/a"), answer(OTHER, "groq/b")))
+    review = RouteReviewer(gate).review(tmp_path, ROUTES, REQUEST)
+    body = session.bodies[0]
+    assert session.calls[0][1].endswith("/api/ai/complete-json/batch")
+    assert body["opinions"] == 2 and body["background"] is False
+    assert body["client"] == "garmin-routes" and "allow_paid" not in body
+    assert len(body["items"]) == 1 and body["items"][0]["schema"]["required"]
+    by_id = {r["route_id"]: r for r in review["routes"]}
+    assert by_id["job1-far-1"]["score"] == 7.5 and by_id["job1-far-1"]["scores"] == [9, 6]
+    assert by_id["job1-nature-1"]["score"] == 7.5
+    # A tie: the first opinion's pick wins; its words are shown.
+    assert review["best_route_id"] == "job1-far-1" and review["summary"] == "Běž B."
+    assert review["agree"] is False
+    assert [o["model"] for o in review["opinions"]] == ["gemini/a", "groq/b"]
+
+
 def test_the_review_is_kept_and_not_asked_twice(tmp_path: Path) -> None:
-    gate, session = fake_gate(answer(GOOD, "gemini/a"), answer(GOOD, "groq/b"))
+    gate, session = fake_gate(
+        batch(answer(GOOD, "gemini/a")), batch(answer(GOOD, "groq/b"), answer(GOOD, "cerebras/c"))
+    )
     reviewer = RouteReviewer(gate)
     first = reviewer.review(tmp_path, ROUTES, REQUEST)
     assert first["cached"] is False and first["best_route_id"] == "job1-far-1"
     assert [r["route_id"] for r in first["routes"]] == ["job1-far-1", "job1-nature-1"]
-    assert (tmp_path / REVIEW_FILE).is_file()
+    assert first["agree"] is True and (tmp_path / REVIEW_FILE).is_file()
 
     again = reviewer.review(tmp_path, ROUTES, REQUEST)
     assert again["cached"] is True and len(session.bodies) == 1
 
-    # Asking again on purpose prefers another model for a second opinion.
+    # Asking again on purpose avoids the models that answered before.
     fresh = reviewer.review(tmp_path, ROUTES, REQUEST, fresh=True)
     assert fresh["model"] == "groq/b"
     assert session.bodies[1]["avoid_models"] == ["gemini/a"]
-    assert session.bodies[1]["prefer_other_provider"] is True
 
 
-def test_the_strongest_models_first_then_any_model(tmp_path: Path) -> None:
-    busy = FakeResponse({"detail": {"kind": "unavailable", "reason": "paused"}}, 503)
-    gate, session = fake_gate(busy, answer(GOOD))
-    RouteReviewer(gate).review(tmp_path, ROUTES, REQUEST)
-    assert [body.get("quality", "any") for body in session.bodies] == ["best", "any"]
+def test_one_opinion_is_enough_and_none_raises_the_gates_reason(tmp_path: Path) -> None:
+    busy = {"kind": "unavailable", "reason": "rate_limit", "retry_after_s": 40}
+    gate, _ = fake_gate(batch(answer(GOOD), failed=[busy]))
+    assert RouteReviewer(gate).review(tmp_path, ROUTES, REQUEST)["opinions"][0]["model"]
+
+    gate, _ = fake_gate(batch(failed=[{"kind": "failed"}, busy]))
+    with pytest.raises(GateUnavailable) as caught:
+        RouteReviewer(gate).review(tmp_path / "x", ROUTES, REQUEST)
+    assert caught.value.retry_after_s == 40
 
 
-def test_overloaded_strong_models_fall_back_but_a_dead_gate_does_not(tmp_path: Path) -> None:
+def test_a_dead_gate_is_said_plainly(tmp_path: Path) -> None:
     import requests
 
-    overloaded = FakeResponse({"detail": {"kind": "failed"}}, 502)
-    gate, session = fake_gate(overloaded, answer(GOOD))
-    assert RouteReviewer(gate).review(tmp_path, ROUTES, REQUEST)["best_route_id"] == "job1-far-1"
     gate, session = fake_gate(requests.ConnectionError("down"))
-    with pytest.raises(GateUnavailable):
-        RouteReviewer(gate).review(tmp_path / "other", ROUTES, REQUEST)
-    assert len(session.bodies) == 1
+    with pytest.raises(GateUnavailable) as caught:
+        RouteReviewer(gate).review(tmp_path, ROUTES, REQUEST)
+    assert "ai-gate serve" in caught.value.message and len(session.bodies) == 1
+
+
+def test_cons_that_the_checks_do_not_confirm_are_dropped() -> None:
+    from garmin_routes.ai.review import keep_supported
+
+    pros, cons = keep_supported(
+        ["správná délka", "hodně zeleně"],
+        ["opakování ulic", "málo zeleně", "blátivé cesty", "hodně zatáček", "mírně nad limitem"],
+        set(),
+    )
+    assert pros == ["správná délka", "hodně zeleně"] and cons == ["málo zeleně"]
+    pros, cons = keep_supported(
+        ["ideální délka"], ["krátký úsek dvakrát", "pod minimální délkou"], {"length", "overlap"}
+    )
+    assert pros == [] and cons == ["krátký úsek dvakrát", "pod minimální délkou"]
+
+
+def test_parse_review_applies_the_filter_per_loop() -> None:
+    _, by_letter = build_question(ROUTES, REQUEST)
+    data = {
+        "routes": [{"letter": "A", "score": 7, "verdict": "v", "pros": [],
+                    "cons": ["opakování ulic", "málo zeleně"]}],
+        "best": "A",
+        "summary": "",
+    }
+    review = parse_review(data, by_letter, {"job1-nature-1": set()})
+    assert review["routes"][0]["cons"] == ["málo zeleně"]
 
 
 def test_checks_compare_with_the_wishes_exactly() -> None:
@@ -204,7 +260,7 @@ def _client(tmp_path: Path, *posts: Any, **settings: Any) -> TestClient:
 
 def test_review_endpoint_asks_once_and_then_serves_the_stored_review(tmp_path: Path) -> None:
     _job(tmp_path)
-    client = _client(tmp_path, answer(GOOD))
+    client = _client(tmp_path, batch(answer(GOOD)))
     assert client.get("/api/jobs/job1/review").json() is None
     resp = client.post("/api/jobs/job1/review", json={})
     assert resp.status_code == 200
@@ -217,8 +273,8 @@ def test_review_endpoint_asks_once_and_then_serves_the_stored_review(tmp_path: P
 
 def test_busy_gate_gives_503_with_retry_after(tmp_path: Path) -> None:
     _job(tmp_path)
-    busy = FakeResponse({"detail": {"kind": "unavailable", "retry_after_s": 30}}, 503)
-    client = _client(tmp_path, busy, busy)
+    busy = {"kind": "unavailable", "retry_after_s": 30}
+    client = _client(tmp_path, batch(failed=[busy, busy]))
     resp = client.post("/api/jobs/job1/review", json={})
     assert resp.status_code == 503
     assert resp.headers["Retry-After"] == "30" and resp.json()["retry_after_s"] == 30
@@ -226,7 +282,7 @@ def test_busy_gate_gives_503_with_retry_after(tmp_path: Path) -> None:
 
 def test_a_useless_answer_gives_502(tmp_path: Path) -> None:
     _job(tmp_path)
-    client = _client(tmp_path, answer({"routes": [], "best": "A", "summary": ""}))
+    client = _client(tmp_path, batch(answer({"routes": [], "best": "A", "summary": ""})))
     resp = client.post("/api/jobs/job1/review", json={})
     assert resp.status_code == 502 and "Hodnocení se nepodařilo" in resp.json()["detail"]
 

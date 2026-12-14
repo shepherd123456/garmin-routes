@@ -21,8 +21,11 @@ base-ui, Tailwind 4) ve `web/`.
   `tests/test_no_own_ai.py`). Pravidla pro klienty: `..\ai_gate\docs\AI_ECONOMY.md`.
 - `allow_paid` jen s `GARMIN_ROUTES_AI_ALLOW_PAID`; nikdy výchozí.
 - Modelu nikdy neposílej souřadnice, adresu startu, názvy míst ani souborů. Co model smí vidět:
-  `ai/review.py` (`route_facts`, `route_checks`, `runner_wishes`), `learning/advisor.py`.
-- Čísla porovnává kód (`route_checks`), model jen váží a píše česky. Odpovědi se ověřují a ukládají.
+  `ai/review.py` (`route_facts`, `route_checks`, `runner_wishes`), `ai/run_review.py`
+  (`run_facts`), `learning/advisor.py`.
+- Čísla porovnává kód (`route_checks`), model jen váží a píše česky. Minus, který kontrola
+  nepotvrdí, zahodí `keep_supported`. Odpovědi se ověřují a ukládají (`ai_review.json` u úlohy i běhu).
+- Hodnocení tras: dva názory přes `Gate.opinions` (dávka brány), skóre se průměruje.
 - Ve veřejném režimu (`GARMIN_PUBLIC=1`) je AI vypnutá.
 
 ## Pravidla

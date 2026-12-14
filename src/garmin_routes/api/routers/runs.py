@@ -17,8 +17,15 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import JSONResponse
 
-from garmin_routes.ai.gate import GateError
+from garmin_routes.ai.gate import GateError, GateFailed, GateUnavailable
+from garmin_routes.ai.run_review import (
+    RunNotReadyError,
+    RunReviewer,
+    RunReviewError,
+    load_run_review,
+)
 from garmin_routes.api.routers.jobs import get_settings
 from garmin_routes.api.run_schemas import (
     ConfirmRunRequest,
@@ -26,6 +33,8 @@ from garmin_routes.api.run_schemas import (
     RouteCandidateOut,
     RunCreatedResponse,
     RunDetail,
+    RunReviewOut,
+    RunReviewRequest,
     RunSummary,
     SuggestionOut,
     SuggestRequest,
@@ -351,3 +360,72 @@ def delete_run(
         raise _not_found() from exc
     shutil.rmtree(settings.runs_dir / run_id, ignore_errors=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _run_reviewer(request: Request) -> RunReviewer:
+    reviewer = getattr(request.app.state, "run_reviewer", None)
+    if reviewer is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI shrnutí je vypnuté (chybí adresa AI brány).",
+        )
+    return reviewer
+
+
+@router.get(
+    "/{run_id}/review", response_model=RunReviewOut | None, operation_id="get_run_review"
+)
+def get_run_review(
+    run_id: str, settings: Annotated[Settings, Depends(get_settings)]
+) -> RunReviewOut | None:
+    """The stored AI debrief of a run, or null when there is none yet."""
+    run_id = _run_id(run_id)
+    review = load_run_review(settings.runs_dir / run_id)
+    return RunReviewOut(run_id=run_id, **{**review, "cached": True}) if review else None
+
+
+@router.post("/{run_id}/review", response_model=RunReviewOut, operation_id="review_run")
+def review_run(
+    run_id: str,
+    body: RunReviewRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    store: Annotated[LearningStore, Depends(get_store)],
+    reviewer: Annotated[RunReviewer, Depends(_run_reviewer)],
+) -> RunReviewOut | JSONResponse:
+    """Ask a language model (through the AI gate) to debrief the run against its plan."""
+    run_id = _run_id(run_id)
+    try:
+        run = store.get_run(run_id)
+    except RunNotFoundError as exc:
+        raise _not_found() from exc
+    plan = None
+    if run.get("route_id"):
+        try:
+            route = RouteRegistry(store).get_route(run["route_id"])
+            plan = {"profile": route.profile, "length_km": route.length_km}
+        except RouteNotFoundError:
+            plan = None
+    try:
+        review = reviewer.review(settings.runs_dir / run_id, run, plan, fresh=body.fresh)
+    except RunNotReadyError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except RunReviewError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Shrnutí se nepodařilo. {exc}"
+        ) from exc
+    except GateUnavailable as exc:
+        headers = (
+            {"Retry-After": str(round(exc.retry_after_s))}
+            if exc.retry_after_s is not None
+            else None
+        )
+        return JSONResponse(
+            {"detail": exc.message, "retry_after_s": exc.retry_after_s},
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            headers=headers,
+        )
+    except GateFailed as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Shrnutí se nepodařilo. {exc}"
+        ) from exc
+    return RunReviewOut(run_id=run_id, **review)

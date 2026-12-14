@@ -62,6 +62,11 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("GARMIN_ROUTES_AI_GATE_TOKEN", "GARMIN_AI_GATE_TOKEN"),
     )
+    # Notes about places stay on this computer: only the gate's local model (Ollama) reads them.
+    ai_notes_local: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("GARMIN_ROUTES_AI_NOTES_LOCAL", "GARMIN_AI_NOTES_LOCAL"),
+    )
     # Paid models only when the user says so; the gate's cap on paid AI still applies.
     ai_allow_paid: bool = Field(
         default=False,

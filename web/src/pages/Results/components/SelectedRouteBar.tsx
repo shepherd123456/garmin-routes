@@ -4,14 +4,22 @@ import { toast } from "sonner"
 import { PROFILE_COLORS } from "@/components/map"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { routeGpxUrl, type RouteFeature, type RouteSummary } from "@/lib/api"
+import {
+  routeGpxUrl,
+  type RouteFeature,
+  type RouteSummary,
+  type RouteVerdict,
+} from "@/lib/api"
 import { useChooseRouteMutation, usePublicMode, useRenameRouteMutation } from "@/lib/queries"
+import { AI_REVIEW_COPY } from "../aiReviewCopy"
+import { formatScore } from "../aiScore"
 import { RESULTS_COPY } from "../copy"
 import { RunRouteDialog } from "./RunRouteDialog"
 
 interface SelectedRouteBarProps {
   route: RouteFeature | null
   registryRoute?: RouteSummary
+  aiVerdict?: RouteVerdict
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -33,7 +41,7 @@ function downloadGpx(routeId: string) {
   link.remove()
 }
 
-export function SelectedRouteBar({ route, registryRoute }: SelectedRouteBarProps) {
+export function SelectedRouteBar({ route, registryRoute, aiVerdict }: SelectedRouteBarProps) {
   const copy = RESULTS_COPY.selected
   const [isRenaming, setIsRenaming] = useState(false)
   const [draftTitle, setDraftTitle] = useState("")
@@ -158,6 +166,11 @@ export function SelectedRouteBar({ route, registryRoute }: SelectedRouteBarProps
         <p>Smyčka: cíl je stejný jako start. Čísla na trase jsou kilometry.</p>
         {props.expected_stop_s ? <p>{copy.expectedStop(props.expected_stop_s)}</p> : null}
         {props.learned_items_used ? <p>{copy.learnedItems(props.learned_items_used)}</p> : null}
+        {aiVerdict ? (
+          <p className="text-foreground">
+            {AI_REVIEW_COPY.selectedLine(formatScore(aiVerdict.score), aiVerdict.verdict)}
+          </p>
+        ) : null}
       </div>
 
       <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">

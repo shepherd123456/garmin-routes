@@ -103,3 +103,20 @@ class EventUpdate(BaseModel):
         ):
             raise ValueError("Zadej štítek, trvalost nebo potvrzení.")
         return self
+
+
+class RunReviewRequest(BaseModel):
+    # Ask again (another model) even when nothing about the run changed.
+    fresh: bool = False
+
+
+class RunReviewOut(BaseModel):
+    run_id: str
+    summary: str
+    went_well: list[str] = []
+    next_time: list[str] = []
+    plan_fit: str = ""
+    model: str
+    provider: str
+    created_at: str
+    cached: bool = False

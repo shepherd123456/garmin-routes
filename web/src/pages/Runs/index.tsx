@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { ApiError, type RunDetail } from "@/lib/api"
 import {
   queryKeys,
+  useAiReviewEnabled,
   useLearnRunMutation,
   useRoutesQuery,
   useRunQuery,
@@ -17,6 +18,7 @@ import {
 import { answerOf, answerToUpdate } from "@/lib/runs"
 import { useQueryClient } from "@tanstack/react-query"
 import { RUN_COPY } from "./copy"
+import { RunAiReviewCard } from "./components/RunAiReviewCard"
 import { RunEventList, type EventChoice } from "./components/RunEventList"
 import { RunSummaryCards } from "./components/RunSummaryCards"
 
@@ -35,6 +37,7 @@ export function RunPage() {
   const { runId } = useParams<{ runId: string }>()
   const queryClient = useQueryClient()
   const runQuery = useRunQuery(runId)
+  const aiEnabled = useAiReviewEnabled()
   const run = runQuery.data
   const routesQuery = useRoutesQuery()
   const updateEvent = useUpdateRunEventMutation()
@@ -163,6 +166,8 @@ export function RunPage() {
       ) : (
         <>
           <RunSummaryCards run={run} plannedKm={route?.length_km ?? null} />
+
+          {aiEnabled && run.state === "done" ? <RunAiReviewCard runId={run.id} /> : null}
 
           <section className="space-y-2">
             <h2 className="text-lg font-semibold">{RUN_COPY.map}</h2>

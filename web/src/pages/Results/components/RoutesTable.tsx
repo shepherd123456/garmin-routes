@@ -12,9 +12,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { routeGpxUrl, type RouteFeature } from "@/lib/api"
+import { routeGpxUrl, type RouteFeature, type RouteVerdict } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { RouteProfile } from "@/stores/ui"
+import { AI_REVIEW_COPY } from "../aiReviewCopy"
+import { formatScore, scoreClass } from "../aiScore"
 import { RESULTS_COPY } from "../copy"
 
 interface RouteRow {
@@ -26,6 +28,7 @@ interface RouteRow {
   max_dist_km: number
   overlap_pct: number
   hotspots_used: number
+  ai_score?: number
 }
 
 interface RoutesTableProps {
@@ -33,6 +36,8 @@ interface RoutesTableProps {
   visibleProfiles: RouteProfile[]
   selectedRouteId: string | null
   onSelectRoute: (routeId: string | null) => void
+  /** The AI review's verdicts by route id; the AI column shows only when there are some. */
+  aiVerdicts?: Map<string, RouteVerdict>
 }
 
 function SortIcon({ direction }: { direction: false | "asc" | "desc" }) {
@@ -53,13 +58,16 @@ type SortableColumn =
   | "max_dist_km"
   | "overlap_pct"
   | "hotspots_used"
+  | "ai_score"
 
 export function RoutesTable({
   routes,
   visibleProfiles,
   selectedRouteId,
   onSelectRoute,
+  aiVerdicts,
 }: RoutesTableProps) {
+  const showAi = Boolean(aiVerdicts && aiVerdicts.size > 0)
   const [sortKey, setSortKey] = useState<SortableColumn>("length_km")
   const [sortDesc, setSortDesc] = useState<boolean>(false)
 
@@ -75,11 +83,15 @@ export function RoutesTable({
   const sortedRoutes = useMemo<RouteRow[]>(() => {
     const filtered = routes
       .filter((route) => visibleProfiles.includes(route.properties.profile))
-      .map((route) => route.properties as RouteRow)
+      .map((route) => ({
+        ...(route.properties as RouteRow),
+        ai_score: aiVerdicts?.get(route.properties.id)?.score,
+      }))
 
     return [...filtered].sort((a, b) => {
-      const valA = a[sortKey]
-      const valB = b[sortKey]
+      // Loops the model did not score go last.
+      const valA = sortKey === "ai_score" ? (a.ai_score ?? -1) : a[sortKey]
+      const valB = sortKey === "ai_score" ? (b.ai_score ?? -1) : b[sortKey]
 
       let cmp = 0
       if (typeof valA === "string" && typeof valB === "string") {
@@ -89,7 +101,7 @@ export function RoutesTable({
       }
       return sortDesc ? -cmp : cmp
     })
-  }, [routes, visibleProfiles, sortKey, sortDesc])
+  }, [routes, visibleProfiles, sortKey, sortDesc, aiVerdicts])
 
   const handleRowKeyDown = (
     event: KeyboardEvent<HTMLTableRowElement>,
@@ -155,6 +167,7 @@ export function RoutesTable({
                 {renderSortHeader("max_dist_km", RESULTS_COPY.table.columns.maxDistKm)}
                 {renderSortHeader("overlap_pct", RESULTS_COPY.table.columns.overlapPct)}
                 {renderSortHeader("hotspots_used", RESULTS_COPY.table.columns.hotspots)}
+                {showAi ? renderSortHeader("ai_score", AI_REVIEW_COPY.tableColumn) : null}
                 <TableHead>{RESULTS_COPY.table.columns.actions}</TableHead>
               </TableRow>
             </TableHeader>
@@ -218,6 +231,23 @@ export function RoutesTable({
                     <TableCell>
                       <span className="tabular-nums">{row.hotspots_used}</span>
                     </TableCell>
+                    {showAi ? (
+                      <TableCell>
+                        {row.ai_score !== undefined ? (
+                          <span
+                            className={cn(
+                              "inline-flex min-w-9 justify-center rounded px-1.5 py-0.5 font-mono text-xs font-bold",
+                              scoreClass(row.ai_score),
+                            )}
+                            title={AI_REVIEW_COPY.tableColumnHint}
+                          >
+                            {formatScore(row.ai_score)}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">–</span>
+                        )}
+                      </TableCell>
+                    ) : null}
                     <TableCell>
                       <a
                         href={routeGpxUrl(row.id)}

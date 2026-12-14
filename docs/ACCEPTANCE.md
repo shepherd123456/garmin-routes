@@ -28,6 +28,11 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-19 | Stejné trasy se modelu nepošlou dvakrát; „Druhý názor" se ptá jiného modelu. | tests/test_route_review.py::test_the_review_is_kept_and_not_asked_twice |
 | AC-20 | Veškerá AI jde přes AI bránu: projekt nemá vlastní klíče ani SDK poskytovatelů. | tests/test_no_own_ai.py::test_the_project_has_no_ai_provider_of_its_own |
 | AC-21 | Výsledky tras ukazují AI hodnocení, doporučenou trasu a útratu AI. | web/src/pages/Results/AiReviewCard.test.tsx::asks for a review and shows the scores, the pick and the spending |
+| AC-22 | Trasy hodnotí dva modely různých poskytovatelů najednou; skóre se průměruje a neshoda v doporučení se ukáže. | tests/test_route_review.py::test_two_providers_answer_at_once_and_their_scores_are_averaged |
+| AC-23 | Minus, který přesné porovnání se zadáním nepotvrdí (délka, překryv, zatáčky, šířka, povrch, čekání), se zahodí. | tests/test_route_review.py::test_cons_that_the_checks_do_not_confirm_are_dropped |
+| AC-24 | AI shrnutí běhu posílá jen čísla a druhy událostí, nikdy polohu, soubor ani poznámky. | tests/test_run_review.py::test_the_facts_carry_numbers_and_kinds_but_nothing_that_locates_the_run |
+| AC-25 | S `GARMIN_ROUTES_AI_NOTES_LOCAL=1` čte poznámky jen model na tomto počítači. | tests/test_advisor.py::test_notes_can_stay_on_this_computer |
+| AC-26 | Tabulka tras ukazuje skóre AI a řadí podle něj. | web/src/pages/Results/RoutesTable.test.tsx::shows the scores and sorts by them, unscored loops last |
 
 ## Ručně před předáním (nejde automatizovat)
 

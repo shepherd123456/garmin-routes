@@ -226,3 +226,24 @@ def test_a_gate_error_message_reaches_the_runner(tmp_path: Path) -> None:
     resp = client.post(f"/api/runs/run1/events/{event_id}/suggest", json={"note": "x"})
     assert resp.status_code == 502
     assert "AI brána neběží" in resp.json()["detail"]
+
+
+def test_notes_can_stay_on_this_computer(tmp_path: Path) -> None:
+    gate, session = fake_gate(answer(GOOD, model="local/qwen"))
+    GateAdvisor(gate, local_only=True).suggest("Stál vlak", PlaceFacts("stop", 240.0))
+    body = session.bodies[0]
+    assert body["only_providers"] == ["local"] and body["deadline_s"] == 300
+    app = create_app(
+        settings=Settings(data_dir=tmp_path, ai_notes_local=True),
+        job_runner=NoopRunner(),  # type: ignore[arg-type]
+        ai_gate=fake_gate()[0],
+    )
+    assert app.state.note_advisor.local_only is True
+
+
+def test_a_gate_without_a_local_model_says_so() -> None:
+    unknown = FakeResponse({"detail": {"kind": "bad_request", "reason": "unknown_provider"}}, 422)
+    gate, _ = fake_gate(unknown)
+    with pytest.raises(AdvisorError) as caught:
+        GateAdvisor(gate, local_only=True).suggest("x", PlaceFacts("stop"))
+    assert "nezná" in str(caught.value)

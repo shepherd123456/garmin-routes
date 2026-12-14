@@ -16,6 +16,9 @@ from garmin_routes.ai.gate import Gate, GateError
 from garmin_routes.learning.models import PERMANENCE, RELABELS
 
 DEADLINE_S = 30.0
+# The model on this computer (Ollama) writes about 5 tokens a second: give it minutes.
+LOCAL_DEADLINE_S = 300.0
+LOCAL_PROVIDER = "local"
 MAX_SUMMARY_CHARS = 140
 
 SYSTEM_PROMPT = """You help a running-route app understand a runner's short note about one \
@@ -100,8 +103,10 @@ SUGGESTION_SCHEMA: dict[str, Any] = {
 class GateAdvisor:
     """Asks the AI gate; the runner is waiting, so it is not background work."""
 
-    def __init__(self, gate: Gate) -> None:
+    def __init__(self, gate: Gate, *, local_only: bool = False) -> None:
         self._gate = gate
+        # With local_only the note never leaves this computer: only the gate's own model answers.
+        self.local_only = local_only
 
     def suggest(self, note: str, facts: PlaceFacts) -> Suggestion:
         user = json.dumps(
@@ -118,9 +123,10 @@ class GateAdvisor:
                 SYSTEM_PROMPT,
                 user,
                 SUGGESTION_SCHEMA,
-                deadline_s=DEADLINE_S,
+                deadline_s=LOCAL_DEADLINE_S if self.local_only else DEADLINE_S,
                 max_output_tokens=300,
                 temperature=0.1,
+                only_providers=[LOCAL_PROVIDER] if self.local_only else None,
             )
         except GateError as exc:
             raise AdvisorError(exc.message) from exc

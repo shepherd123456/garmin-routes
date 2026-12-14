@@ -30,6 +30,7 @@ export type AnswerSuggestion = components["schemas"]["SuggestionOut"]
 export type RouteReview = components["schemas"]["RouteReviewOut"]
 export type RouteVerdict = components["schemas"]["RouteVerdictOut"]
 export type AiStatus = components["schemas"]["AiStatusOut"]
+export type RunReview = components["schemas"]["RunReviewOut"]
 
 /** The server fills in every job field but the start, so a caller may send just a part. */
 export type JobCreateInput = Omit<Partial<JobCreateRequest>, "start"> & {
@@ -330,4 +331,21 @@ export async function requestRouteReview(jobId: string, fresh = false): Promise<
 
 export async function fetchAiStatus(): Promise<AiStatus> {
   return unwrap(await apiClient.GET("/api/ai/status"))
+}
+
+export async function fetchRunReview(runId: string): Promise<RunReview | null> {
+  return unwrap(
+    await apiClient.GET("/api/runs/{run_id}/review", {
+      params: { path: { run_id: runId } },
+    }),
+  )
+}
+
+export async function requestRunReview(runId: string, fresh = false): Promise<RunReview> {
+  return unwrap(
+    await apiClient.POST("/api/runs/{run_id}/review", {
+      params: { path: { run_id: runId } },
+      body: { fresh },
+    }),
+  )
 }

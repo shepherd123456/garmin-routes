@@ -3,14 +3,21 @@
 The planner already ranks loops by its cost function; the review adds what a numbers table does
 not say on its own: how the measures trade off against what the runner asked for, in a sentence
 the runner understands. The model only sees measures and the wishes from the job request, never
-coordinates, the start address, landmark names or file names. Its answer is checked (known route,
-score 1..10, short texts) and kept in the job directory, so the same loops are never asked twice.
+coordinates, the start address, landmark names or file names.
+
+Two models of different providers answer at once (the gate's batch with ``opinions``); their
+scores are averaged and a disagreement about the best loop is shown. The comparisons with the
+runner's wishes are computed here (``route_checks``) and a con that names a flaw the checks do not
+confirm is dropped. The review is kept in the job directory, so the same loops are never asked
+twice.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
+import statistics
 import threading
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -18,14 +25,14 @@ from pathlib import Path
 from string import ascii_uppercase
 from typing import Any
 
-from garmin_routes.ai.gate import Gate, GateAnswer, GateError
+from garmin_routes.ai.gate import Gate, GateAnswer, GateError, GateUnavailable
 
 REVIEW_FILE = "ai_review.json"
-REVIEW_VERSION = 2
-# The strongest models get a shorter turn: when they are overloaded the fallback must still
-# answer while the runner looks at the page (worst case about two minutes in all).
-BEST_DEADLINE_S = 60.0
+REVIEW_VERSION = 3
+# Each opinion has this long; an opinion that failed is asked once more elsewhere, so the worst
+# case is about two minutes while the runner looks at the page.
 DEADLINE_S = 60.0
+OPINIONS = 2
 MAX_ROUTES = 45
 MAX_SUMMARY_CHARS = 400
 MAX_VERDICT_CHARS = 200
@@ -130,39 +137,88 @@ def route_facts(props: dict[str, Any]) -> dict[str, Any]:
     return facts
 
 
-def route_checks(props: dict[str, Any], request: dict[str, Any]) -> list[str]:
-    """Exact comparisons with the runner's wishes, so the model does not have to do arithmetic."""
-    checks: list[str] = []
+def _checks(
+    props: dict[str, Any], request: dict[str, Any], typical_turns: float | None = None
+) -> list[tuple[str, str]]:
+    """(category, text) of every exact comparison with the runner's wishes."""
+    checks: list[tuple[str, str]] = []
     length = _round(props.get("length_km"))
     low, high = request.get("min_km"), request.get("max_km")
     if length is not None and low is not None and high is not None:
         if length < float(low):
-            checks.append(f"length {float(low) - length:.1f} km SHORTER than the asked minimum")
+            text = f"length {float(low) - length:.1f} km SHORTER than the asked minimum"
+            checks.append(("length", text))
         elif length > float(high):
-            checks.append(f"length {length - float(high):.1f} km LONGER than the asked maximum")
+            text = f"length {length - float(high):.1f} km LONGER than the asked maximum"
+            checks.append(("length", text))
         else:
-            checks.append(f"length within the asked {low:g}-{high:g} km")
+            checks.append(("length_ok", f"length within the asked {low:g}-{high:g} km"))
     overlap = _round(props.get("overlap_pct"), 0) or 0
     if overlap >= 25:
-        checks.append(f"out-and-back: {overlap:.0f} % runs the same street twice")
+        checks.append(("overlap", f"out-and-back: {overlap:.0f} % runs the same street twice"))
     elif overlap >= 10:
-        checks.append(f"{overlap:.0f} % runs the same street twice")
+        checks.append(("overlap", f"{overlap:.0f} % runs the same street twice"))
     sharp = _round(props.get("sharp_turns_per_km"))
+    turns = _round(props.get("turns_per_km"))
     if sharp is not None and sharp > 2:
-        checks.append("many sharp turns")
+        checks.append(("turns", "many sharp turns"))
+    elif (
+        turns is not None
+        and typical_turns
+        and turns >= max(1.3 * typical_turns, typical_turns + 1)
+    ):
+        checks.append(("turns", "clearly more turns than most of these loops"))
     narrowest = _round(props.get("narrowest_m"))
     wanted_width = float(request.get("min_path_width_m") or 0)
     if narrowest is not None and wanted_width and narrowest < wanted_width:
-        checks.append("a path narrower than the runner asked for")
+        checks.append(("width", "a path narrower than the runner asked for"))
     elif narrowest is not None and narrowest < 1:
-        checks.append("a single-track path somewhere")
+        checks.append(("width", "a single-track path somewhere"))
     unpaved = _round(props.get("unpaved_pct"), 0) or 0
     if request.get("avoid_soft_surfaces") and unpaved >= 20:
-        checks.append(f"{unpaved:.0f} % unpaved although the runner wants to avoid soft surfaces")
+        text = f"{unpaved:.0f} % unpaved although the runner wants to avoid soft surfaces"
+        checks.append(("surface", text))
     stops = _round(props.get("expected_stop_s"), 0) or 0
     if stops >= 60:
-        checks.append(f"about {stops:.0f} s of waiting at known lights and crossings")
+        checks.append(("waits", f"about {stops:.0f} s of waiting at known lights and crossings"))
     return checks
+
+
+def route_checks(
+    props: dict[str, Any], request: dict[str, Any], typical_turns: float | None = None
+) -> list[str]:
+    """Exact comparisons with the runner's wishes, so the model does not have to do arithmetic."""
+    return [text for _, text in _checks(props, request, typical_turns)]
+
+
+# A con that names one of these flaws stays only when the checks found that flaw.
+_FLAW_WORDS = {
+    "length": re.compile(r"délk|delší|kratší|příliš krátk|příliš dlouh|limit", re.IGNORECASE),
+    "overlap": re.compile(
+        r"opak|dvakrát|stejn\w* ulic|stejn\w* cest|tam a zpět|překryv", re.IGNORECASE
+    ),
+    "turns": re.compile(r"zatáč|kličk|odboč|nepřehledn", re.IGNORECASE),
+    "width": re.compile(r"úzk|šířk|stezičk", re.IGNORECASE),
+    "surface": re.compile(r"blát|měkk", re.IGNORECASE),
+    "waits": re.compile(r"semafor|čekání|čeká|přechod|stání", re.IGNORECASE),
+}
+# A pro that praises the length is wrong when the checks say the length is off.
+_LENGTH_PRAISE = re.compile(
+    r"(správn|ideáln|vhodn|přesn|dobr)\w* délk|splňuje délk|délka sedí", re.IGNORECASE
+)
+
+
+def keep_supported(
+    pros: list[str], cons: list[str], flagged: set[str]
+) -> tuple[list[str], list[str]]:
+    """Drop the cons that claim a flaw the checks did not find, and wrong praise of the length."""
+    kept_cons = [
+        con
+        for con in cons
+        if all(cat in flagged for cat, words in _FLAW_WORDS.items() if words.search(con))
+    ]
+    kept_pros = [pro for pro in pros if not ("length" in flagged and _LENGTH_PRAISE.search(pro))]
+    return kept_pros, kept_cons
 
 
 def runner_wishes(request: dict[str, Any]) -> dict[str, Any]:
@@ -185,17 +241,36 @@ def _letters(count: int) -> list[str]:
     return (singles + doubles)[:count]
 
 
+def _typical_turns(routes: list[dict[str, Any]]) -> float | None:
+    values = [v for props in routes if (v := _round(props.get("turns_per_km"))) is not None]
+    return statistics.median(values) if values else None
+
+
+def flagged_by_route(routes: list[dict[str, Any]], request: dict[str, Any]) -> dict[str, set[str]]:
+    """Route id -> the categories of flaws the checks found."""
+    routes = routes[:MAX_ROUTES]
+    typical = _typical_turns(routes)
+    return {
+        str(props["id"]): {cat for cat, _ in _checks(props, request, typical)} for props in routes
+    }
+
+
 def build_question(
     routes: list[dict[str, Any]], request: dict[str, Any]
 ) -> tuple[str, dict[str, str]]:
     """The user message and the letter -> route id map. Routes are GeoJSON route properties."""
     routes = routes[:MAX_ROUTES]
     letters = _letters(len(routes))
+    typical = _typical_turns(routes)
     by_letter = {letter: str(props["id"]) for letter, props in zip(letters, routes, strict=True)}
     question = {
         "runner": runner_wishes(request),
         "loops": [
-            {"letter": letter, **route_facts(props), "checks": route_checks(props, request)}
+            {
+                "letter": letter,
+                **route_facts(props),
+                "checks": route_checks(props, request, typical),
+            }
             for letter, props in zip(letters, routes, strict=True)
         ],
     }
@@ -231,8 +306,12 @@ class ReviewError(Exception):
     """The answer of the model cannot be used."""
 
 
-def parse_review(data: dict[str, Any], by_letter: dict[str, str]) -> dict[str, Any]:
-    """The model's answer checked against the loops it was asked about."""
+def parse_review(
+    data: dict[str, Any],
+    by_letter: dict[str, str],
+    flagged: dict[str, set[str]] | None = None,
+) -> dict[str, Any]:
+    """One model's answer checked against the loops it was asked about."""
     verdicts: dict[str, dict[str, Any]] = {}
     for item in data.get("routes") or []:
         if not isinstance(item, dict):
@@ -241,12 +320,16 @@ def parse_review(data: dict[str, Any], by_letter: dict[str, str]) -> dict[str, A
         score = _score(item.get("score"))
         if letter not in by_letter or letter in verdicts or score is None:
             continue
+        route_id = by_letter[letter]
+        pros, cons = _points(item.get("pros")), _points(item.get("cons"))
+        if flagged is not None:
+            pros, cons = keep_supported(pros, cons, flagged.get(route_id, set()))
         verdicts[letter] = {
-            "route_id": by_letter[letter],
+            "route_id": route_id,
             "score": score,
             "verdict": _text(item.get("verdict"), MAX_VERDICT_CHARS),
-            "pros": _points(item.get("pros")),
-            "cons": _points(item.get("cons")),
+            "pros": pros,
+            "cons": cons,
         }
     if not verdicts:
         raise ReviewError("Model neohodnotil žádnou trasu.")
@@ -258,6 +341,42 @@ def parse_review(data: dict[str, Any], by_letter: dict[str, str]) -> dict[str, A
         "summary": _text(data.get("summary"), MAX_SUMMARY_CHARS),
         "best_route_id": best,
         "routes": ranked,
+    }
+
+
+def merge_opinions(opinions: list[tuple[GateAnswer, dict[str, Any]]]) -> dict[str, Any]:
+    """Several checked answers as one review: averaged scores, the first opinion's words."""
+    if not opinions:
+        raise ReviewError("Model neohodnotil žádnou trasu.")
+    merged: dict[str, dict[str, Any]] = {}
+    for _, review in opinions:
+        for verdict in review["routes"]:
+            entry = merged.setdefault(verdict["route_id"], {**verdict, "scores": []})
+            entry["scores"].append(verdict["score"])
+    for entry in merged.values():
+        entry["score"] = round(statistics.fmean(entry["scores"]), 1)
+    ranked = sorted(merged.values(), key=lambda verdict: -verdict["score"])
+
+    first = opinions[0][1]
+    top = ranked[0]["score"]
+    tied = [verdict["route_id"] for verdict in ranked if verdict["score"] == top]
+    best = first["best_route_id"] if first["best_route_id"] in tied else tied[0]
+    picks = [
+        {
+            "model": answer.model,
+            "provider": answer.provider,
+            "best_route_id": review["best_route_id"],
+        }
+        for answer, review in opinions
+    ]
+    return {
+        "summary": first["summary"],
+        "best_route_id": best,
+        "routes": ranked,
+        "model": opinions[0][0].model,
+        "provider": opinions[0][0].provider,
+        "opinions": picks,
+        "agree": len({pick["best_route_id"] for pick in picks}) == 1,
     }
 
 
@@ -300,51 +419,51 @@ class RouteReviewer:
         fresh: bool = False,
     ) -> dict[str, Any]:
         """The stored review when the loops are unchanged, otherwise a new one from the gate."""
-        user, by_letter = build_question(list(routes), request)
+        routes = list(routes)
+        user, by_letter = build_question(routes, request)
+        flagged = flagged_by_route(routes, request)
         key = fingerprint(user)
         # Two clicks at once must not ask the gate twice.
         with self._lock(str(job_dir)):
             cached = load_review(job_dir)
             if cached is not None and cached.get("fingerprint") == key and not fresh:
                 return {**cached, "cached": True}
-            answer = self._ask(user, by_letter, previous=cached if fresh else None)
+            # Asking again means the runner wants a second opinion: other models this time.
+            earlier = (cached or {}).get("opinions") or [] if fresh else []
+            avoid = sorted({pick["model"] for pick in earlier if pick.get("model")}) or None
+            answers, failed = self._gate.opinions(
+                SYSTEM_PROMPT,
+                user,
+                _review_schema(list(by_letter)),
+                count=OPINIONS,
+                deadline_s=DEADLINE_S,
+                max_output_tokens=min(8192, 600 + 220 * len(by_letter)),
+                temperature=0.2,
+                background=False,
+                avoid_models=avoid,
+            )
+            opinions = []
+            for answer in answers:
+                try:
+                    opinions.append((answer, parse_review(answer.data, by_letter, flagged)))
+                except ReviewError:
+                    continue
+            if not opinions:
+                raise _first_error(failed) if failed else ReviewError(
+                    "Model neohodnotil žádnou trasu."
+                )
             review = {
                 "version": REVIEW_VERSION,
                 "fingerprint": key,
                 "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-                "model": answer.model,
-                "provider": answer.provider,
-                **parse_review(answer.data, by_letter),
+                **merge_opinions(opinions),
             }
             _save_review(job_dir, review)
             return {**review, "cached": False}
 
-    def _ask(
-        self, user: str, by_letter: dict[str, str], previous: dict[str, Any] | None
-    ) -> GateAnswer:
-        # Asking again means the runner wants a second opinion: prefer another model.
-        avoid = [previous["model"]] if previous and previous.get("model") else None
 
-        def ask(quality: str) -> GateAnswer:
-            return self._gate.ask(
-                SYSTEM_PROMPT,
-                user,
-                _review_schema(list(by_letter)),
-                deadline_s=BEST_DEADLINE_S if quality == "best" else DEADLINE_S,
-                max_output_tokens=min(8192, 600 + 220 * len(by_letter)),
-                temperature=0.2,
-                quality=quality,
-                background=False,
-                avoid_models=avoid,
-                prefer_other_provider=bool(avoid),
-            )
-
-        # Weighing many loops is where the strongest models earn their place; when all of them
-        # are paused or overloaded (the gate then says 503, or 502 "failed"), any model of the
-        # chain is still better than no review.
-        try:
-            return ask("best")
-        except GateError as exc:
-            if exc.kind in ("down", "too_large", "forbidden", "not_found"):
-                raise
-            return ask("any")
+def _first_error(errors: list[GateError]) -> GateError:
+    """The error to show: a temporary one with a time to try again, if there is one."""
+    timed = [e for e in errors if isinstance(e, GateUnavailable) and e.retry_after_s is not None]
+    temporary = [e for e in errors if isinstance(e, GateUnavailable)]
+    return (timed or temporary or errors)[0]

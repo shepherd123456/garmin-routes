@@ -15,12 +15,14 @@ import {
   fetchRouteReview,
   fetchRoutes,
   fetchRun,
+  fetchRunReview,
   fetchRunStatus,
   fetchRuns,
   geocodeAddress,
   learnRun,
   renameRoute,
   requestRouteReview,
+  requestRunReview,
   setLearnedEnabled,
   triggerDataBuild,
   updateRunEvent,
@@ -45,6 +47,7 @@ export const queryKeys = {
   learningReport: ["learned", "report"] as const,
   routeReview: (jobId: string) => ["jobs", jobId, "review"] as const,
   aiStatus: ["ai", "status"] as const,
+  runReview: (runId: string) => ["runs", runId, "review"] as const,
 }
 
 export function useHealthQuery() {
@@ -82,6 +85,27 @@ export function useRequestRouteReviewMutation(jobId: string | undefined) {
     mutationFn: (fresh: boolean) => requestRouteReview(jobId!, fresh),
     onSuccess: (review) => {
       queryClient.setQueryData(queryKeys.routeReview(jobId ?? ""), review)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aiStatus })
+    },
+  })
+}
+
+/** The stored AI debrief of a run (null until one was asked for). */
+export function useRunReviewQuery(runId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.runReview(runId ?? ""),
+    queryFn: () => fetchRunReview(runId!),
+    enabled: Boolean(runId) && enabled,
+  })
+}
+
+/** Ask the AI gate to debrief a run; the answer replaces the stored one in the cache. */
+export function useRequestRunReviewMutation(runId: string | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (fresh: boolean) => requestRunReview(runId!, fresh),
+    onSuccess: (review) => {
+      queryClient.setQueryData(queryKeys.runReview(runId ?? ""), review)
       void queryClient.invalidateQueries({ queryKey: queryKeys.aiStatus })
     },
   })

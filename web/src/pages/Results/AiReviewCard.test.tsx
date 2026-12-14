@@ -47,7 +47,8 @@ const REVIEW: api.RouteReview = {
   routes: [
     {
       route_id: "r-far",
-      score: 9,
+      score: 8.5,
+      scores: [9, 8],
       verdict: "Dlouhé klidné kolo.",
       pros: ["daleko"],
       cons: [],
@@ -55,6 +56,7 @@ const REVIEW: api.RouteReview = {
     {
       route_id: "r-nature",
       score: 6,
+      scores: [6, 6],
       verdict: "Hodně zeleně.",
       pros: [],
       cons: ["blátivé"],
@@ -62,6 +64,11 @@ const REVIEW: api.RouteReview = {
   ],
   model: "gemini/gemini-x",
   provider: "gemini",
+  opinions: [
+    { model: "gemini/gemini-x", provider: "gemini", best_route_id: "r-far" },
+    { model: "groq/gpt-oss", provider: "groq", best_route_id: "r-far" },
+  ],
+  agree: true,
   created_at: "2026-12-14T10:00:00+00:00",
   cached: false,
 }
@@ -116,7 +123,11 @@ describe("AiReviewCard", () => {
     expect(request).toHaveBeenCalledWith("job1", false)
 
     expect(await screen.findByText(REVIEW.summary)).toBeInTheDocument()
-    expect(screen.getByLabelText("Hodnocení 9 z 10")).toBeInTheDocument()
+    expect(screen.getByLabelText("Hodnocení 8,5 z 10")).toBeInTheDocument()
+    expect(
+      screen.getByText(/Hodnotily 2 modely: gemini\/gemini-x, groq\/gpt-oss/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/neshodly/)).not.toBeInTheDocument()
     expect(screen.getByText("Doporučeno")).toBeInTheDocument()
     expect(screen.getByText("− blátivé")).toBeInTheDocument()
     expect(
@@ -165,6 +176,28 @@ describe("AiReviewCard", () => {
     )
     expect(
       screen.getByRole("button", { name: /Zkusit znovu/ }),
+    ).toBeInTheDocument()
+  })
+
+  it("shows when the models picked different loops", async () => {
+    vi.spyOn(api, "fetchRouteReview").mockResolvedValue({
+      ...REVIEW,
+      agree: false,
+      opinions: [
+        {
+          model: "gemini/gemini-x",
+          provider: "gemini",
+          best_route_id: "r-far",
+        },
+        { model: "groq/gpt-oss", provider: "groq", best_route_id: "r-nature" },
+      ],
+    })
+    vi.spyOn(api, "fetchAiStatus").mockResolvedValue(STATUS)
+    renderCard()
+
+    expect(await screen.findByText(/Modely se neshodly/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/groq\/gpt-oss doporučuje Kolem řeky · 10.2 km/),
     ).toBeInTheDocument()
   })
 })

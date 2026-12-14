@@ -68,6 +68,26 @@ class GateAnswer:
     notes: list[str] = field(default_factory=list)
 
 
+_STATUS_OF_KIND = {
+    "unavailable": 503,
+    "no_other_model": 503,
+    "timeout": 502,
+    "failed": 502,
+    "too_large": 413,
+    "bad_request": 422,
+}
+
+
+def _answer(payload: Any) -> GateAnswer | None:
+    """A gate answer ``{data, model, provider, notes}``, or None when it is not one."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+        return None
+    model = str(payload.get("model") or "")
+    provider = str(payload.get("provider") or model.split("/", 1)[0])
+    notes = [str(note) for note in payload.get("notes") or []]
+    return GateAnswer(data=payload["data"], model=model, provider=provider, notes=notes)
+
+
 def _is_loopback(url: str) -> bool:
     host = urlsplit(url).hostname or ""
     if host == "localhost":
@@ -124,27 +144,19 @@ class Gate:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._token}"} if self._token else {}
 
-    def ask(
+    def _options(
         self,
-        system: str,
-        user: str,
-        schema: dict[str, Any],
         *,
-        deadline_s: float = 60.0,
-        max_output_tokens: int | None = None,
-        temperature: float | None = None,
-        quality: str = "any",
-        background: bool = False,
-        wait_s: float = 0.0,
-        avoid_models: list[str] | None = None,
-        prefer_other_provider: bool = False,
-    ) -> GateAnswer:
-        """Ask one question and return the JSON answer, or raise GateUnavailable / GateFailed."""
-        wait_s = min(max(0.0, wait_s), MAX_WAIT_S)
+        deadline_s: float,
+        max_output_tokens: int | None,
+        temperature: float | None,
+        quality: str,
+        background: bool,
+        wait_s: float,
+        avoid_models: list[str] | None,
+        only_providers: list[str] | None,
+    ) -> dict[str, Any]:
         body: dict[str, Any] = {
-            "system": system,
-            "user": user,
-            "schema": schema,
             "client": CLIENT,
             "deadline_s": deadline_s,
             "background": background,
@@ -159,34 +171,120 @@ class Gate:
             body["wait_s"] = wait_s
         if avoid_models:
             body["avoid_models"] = avoid_models
-        if prefer_other_provider:
-            body["prefer_other_provider"] = True
+        if only_providers:
+            body["only_providers"] = only_providers
         if self.allow_paid:
             # Only when the user switched it on (GARMIN_ROUTES_AI_ALLOW_PAID); never a default.
             body["allow_paid"] = True
+        return body
 
+    def _post(self, path: str, body: dict[str, Any], read_s: float) -> tuple[int, Any, Any]:
         try:
             response = self._session.post(
-                f"{self.url}/api/ai/complete-json",
+                f"{self.url}{path}",
                 json=body,
                 headers=self._headers(),
-                timeout=(5.0, deadline_s + wait_s + HTTP_SLACK_S),
+                timeout=(5.0, read_s),
             )
         except requests.RequestException as exc:
             logger.warning("AI gate request failed: %s", type(exc).__name__)
             raise GateUnavailable(GATE_DOWN_MESSAGE, kind="down") from exc
-
-        status = response.status_code
         try:
             payload = response.json()
         except ValueError:
             payload = {}
-        if status == 200 and isinstance(payload, dict) and isinstance(payload.get("data"), dict):
-            model = str(payload.get("model") or "")
-            provider = str(payload.get("provider") or model.split("/", 1)[0])
-            notes = [str(note) for note in payload.get("notes") or []]
-            return GateAnswer(data=payload["data"], model=model, provider=provider, notes=notes)
+        return response.status_code, payload, response
+
+    def ask(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        *,
+        deadline_s: float = 60.0,
+        max_output_tokens: int | None = None,
+        temperature: float | None = None,
+        quality: str = "any",
+        background: bool = False,
+        wait_s: float = 0.0,
+        avoid_models: list[str] | None = None,
+        only_providers: list[str] | None = None,
+        prefer_other_provider: bool = False,
+    ) -> GateAnswer:
+        """Ask one question and return the JSON answer, or raise GateUnavailable / GateFailed."""
+        wait_s = min(max(0.0, wait_s), MAX_WAIT_S)
+        body = {
+            "system": system,
+            "user": user,
+            "schema": schema,
+            **self._options(
+                deadline_s=deadline_s,
+                max_output_tokens=max_output_tokens,
+                temperature=temperature,
+                quality=quality,
+                background=background,
+                wait_s=wait_s,
+                avoid_models=avoid_models,
+                only_providers=only_providers,
+            ),
+        }
+        if prefer_other_provider:
+            body["prefer_other_provider"] = True
+        status, payload, response = self._post(
+            "/api/ai/complete-json", body, deadline_s + wait_s + HTTP_SLACK_S
+        )
+        answer = _answer(payload) if status == 200 else None
+        if answer is not None:
+            return answer
         raise self._error(status, payload, response)
+
+    def opinions(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        *,
+        count: int = 2,
+        deadline_s: float = 60.0,
+        max_output_tokens: int | None = None,
+        temperature: float | None = None,
+        background: bool = False,
+        avoid_models: list[str] | None = None,
+    ) -> tuple[list[GateAnswer], list[GateError]]:
+        """One question answered ``count`` times, each by another provider, all at once.
+
+        Uses ``POST /api/ai/complete-json/batch`` with ``opinions``. Returns the answers that came
+        and, for each opinion that did not, the error the gate gave for it.
+        """
+        body = {
+            "items": [{"id": "q", "system": system, "user": user, "schema": schema}],
+            "opinions": max(1, min(5, count)),
+            **self._options(
+                deadline_s=deadline_s,
+                max_output_tokens=max_output_tokens,
+                temperature=temperature,
+                quality="any",
+                background=background,
+                wait_s=0.0,
+                avoid_models=avoid_models,
+                only_providers=None,
+            ),
+        }
+        # An opinion that failed at its first provider is asked again elsewhere: two rounds.
+        status, payload, response = self._post(
+            "/api/ai/complete-json/batch", body, 2 * deadline_s + HTTP_SLACK_S
+        )
+        results = payload.get("results") if status == 200 and isinstance(payload, dict) else None
+        if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+            raise self._error(status, payload, response)
+        result = results[0]
+        answers = [a for item in result.get("answers") or [] if (a := _answer(item))]
+        failed = [
+            self._error(_STATUS_OF_KIND.get(str(why.get("kind")), 502), {"detail": why}, None)
+            for why in result.get("failed") or []
+            if isinstance(why, dict)
+        ]
+        return answers, failed
 
     @staticmethod
     def _error(status: int, payload: Any, response: Any) -> GateError:
@@ -213,6 +311,12 @@ class Gate:
             return GateFailed("AI brána dotaz odmítla (token?).", kind=kind or "forbidden")
         if status == 404:
             return GateFailed("Na této adrese AI brána není.", kind=kind or "not_found")
+        if status == 422 and reason == "unknown_provider":
+            return GateFailed(
+                "AI brána nezná požadovaného poskytovatele (je v ní model na tomto počítači?).",
+                kind=kind or "bad_request",
+                reason=reason,
+            )
         return GateFailed("Modely nedaly použitelnou odpověď.", kind=kind or "failed")
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:

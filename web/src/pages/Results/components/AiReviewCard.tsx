@@ -12,18 +12,13 @@ import {
 import { cn } from "@/lib/utils"
 import { RESULTS_COPY } from "../copy"
 import { AI_REVIEW_COPY } from "../aiReviewCopy"
+import { formatScore, scoreClass } from "../aiScore"
 
 interface AiReviewCardProps {
   jobId: string
   routes: RouteFeature[]
   selectedRouteId: string | null
   onShowOnMap: (route: RouteFeature) => void
-}
-
-function scoreClass(score: number): string {
-  if (score >= 8) return "bg-emerald-600 text-white"
-  if (score >= 5) return "bg-amber-500 text-white"
-  return "bg-rose-600 text-white"
 }
 
 function routeLabel(route: RouteFeature | undefined, fallback: string): string {
@@ -59,10 +54,15 @@ function VerdictRow({
             "inline-flex h-8 min-w-10 shrink-0 items-center justify-center rounded-md px-2 font-mono text-sm font-bold",
             scoreClass(verdict.score),
           )}
-          aria-label={AI_REVIEW_COPY.scoreLabel(verdict.score)}
-          title={AI_REVIEW_COPY.scoreLabel(verdict.score)}
+          aria-label={AI_REVIEW_COPY.scoreLabel10(formatScore(verdict.score))}
+          title={[
+            AI_REVIEW_COPY.scoreLabel10(formatScore(verdict.score)),
+            AI_REVIEW_COPY.scoresDetail(verdict.scores),
+          ]
+            .filter(Boolean)
+            .join(", ")}
         >
-          {verdict.score}/10
+          {formatScore(verdict.score)}/10
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -124,6 +124,24 @@ function ReviewBody({
   return (
     <div className="space-y-3">
       {review.summary ? <p className="text-sm">{review.summary}</p> : null}
+      {!review.agree && review.opinions.length > 1 ? (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
+          <p className="font-medium">{AI_REVIEW_COPY.disagree}</p>
+          <ul>
+            {review.opinions.map((opinion) => (
+              <li key={opinion.model}>
+                {AI_REVIEW_COPY.pickBy(
+                  opinion.model,
+                  routeLabel(
+                    routesById.get(opinion.best_route_id),
+                    opinion.best_route_id,
+                  ),
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <ol className="space-y-2">
         {review.routes.map((verdict) => (
           <VerdictRow
@@ -209,7 +227,11 @@ export function AiReviewCard({
           <div className="text-xs text-muted-foreground">
             {review ? (
               <span>
-                {AI_REVIEW_COPY.ratedBy(review.model)}
+                {AI_REVIEW_COPY.opinionsBy(
+                  review.opinions.length > 0
+                    ? review.opinions.map((opinion) => opinion.model)
+                    : [review.model],
+                )}
                 {review.cached ? ` · ${AI_REVIEW_COPY.stored}` : ""}
               </span>
             ) : null}

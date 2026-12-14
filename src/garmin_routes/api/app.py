@@ -15,6 +15,7 @@ from starlette.types import Scope
 
 from garmin_routes.ai.gate import Gate, NotLocalError
 from garmin_routes.ai.review import RouteReviewer
+from garmin_routes.ai.run_review import RunReviewer
 from garmin_routes.api.public import GEOCODE_PER_MINUTE, MSG_GENERIC_ERROR, SlidingWindowLimiter
 from garmin_routes.api.routers import ai, data, geocode, jobs, learned, routes, runs
 from garmin_routes.api.routers.geocode import GeocodeService, geocode_user_agent
@@ -140,9 +141,14 @@ def create_app(
     app.state.note_advisor = (
         note_advisor
         if note_advisor is not None
-        else (GateAdvisor(gate) if gate is not None else None)
+        else (
+            GateAdvisor(gate, local_only=resolved_settings.ai_notes_local)
+            if gate is not None
+            else None
+        )
     )
     app.state.route_reviewer = RouteReviewer(gate) if gate is not None else None
+    app.state.run_reviewer = RunReviewer(gate) if gate is not None else None
     app.state.geocode_service = GeocodeService(
         geocoder=geocoder,
         min_interval_s=resolved_settings.geocode_min_interval_s,

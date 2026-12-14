@@ -44,10 +44,18 @@ class ReviewRequest(BaseModel):
 
 class RouteVerdictOut(BaseModel):
     route_id: str
-    score: int = Field(..., ge=1, le=10)
+    # The average of the opinions (one decimal); each opinion's own score is in `scores`.
+    score: float = Field(..., ge=1, le=10)
+    scores: list[int] = []
     verdict: str
     pros: list[str] = []
     cons: list[str] = []
+
+
+class OpinionOut(BaseModel):
+    model: str
+    provider: str
+    best_route_id: str
 
 
 class RouteReviewOut(BaseModel):
@@ -55,7 +63,11 @@ class RouteReviewOut(BaseModel):
     summary: str
     best_route_id: str
     routes: list[RouteVerdictOut]
+    # The model whose words are shown (the first opinion).
     model: str
     provider: str
+    opinions: list[OpinionOut] = []
+    # All opinions picked the same best loop.
+    agree: bool = True
     created_at: str
     cached: bool = False

@@ -132,3 +132,29 @@ describe("SelectedRouteBar", () => {
     })
   })
 })
+
+describe("SelectedRouteBar with an AI verdict", () => {
+  afterEach(() => cleanup())
+
+  it("shows the score and the verdict of the selected loop", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <SelectedRouteBar
+            route={ROUTE}
+            aiVerdict={{
+              route_id: ROUTE.properties.id,
+              score: 7.5,
+              scores: [8, 7],
+              verdict: "Zelený okruh kolem řeky.",
+              pros: [],
+              cons: [],
+            }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText("AI 7,5/10: Zelený okruh kolem řeky.")).toBeInTheDocument()
+  })
+})

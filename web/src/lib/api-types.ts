@@ -446,6 +446,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Review
+         * @description The stored AI debrief of a run, or null when there is none yet.
+         */
+        get: operations["get_run_review"];
+        put?: never;
+        /**
+         * Review Run
+         * @description Ask a language model (through the AI gate) to debrief the run against its plan.
+         */
+        post: operations["review_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/status": {
         parameters: {
             query?: never;
@@ -819,6 +843,15 @@ export interface components {
             /** Coordinates */
             coordinates: number[][];
         };
+        /** OpinionOut */
+        OpinionOut: {
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+            /** Best Route Id */
+            best_route_id: string;
+        };
         /** PointGeometry */
         PointGeometry: {
             /**
@@ -921,6 +954,16 @@ export interface components {
             model: string;
             /** Provider */
             provider: string;
+            /**
+             * Opinions
+             * @default []
+             */
+            opinions: components["schemas"]["OpinionOut"][];
+            /**
+             * Agree
+             * @default true
+             */
+            agree: boolean;
             /** Created At */
             created_at: string;
             /**
@@ -988,6 +1031,11 @@ export interface components {
             route_id: string;
             /** Score */
             score: number;
+            /**
+             * Scores
+             * @default []
+             */
+            scores: number[];
             /** Verdict */
             verdict: string;
             /**
@@ -1072,6 +1120,47 @@ export interface components {
             matched?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** RunReviewOut */
+        RunReviewOut: {
+            /** Run Id */
+            run_id: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Went Well
+             * @default []
+             */
+            went_well: string[];
+            /**
+             * Next Time
+             * @default []
+             */
+            next_time: string[];
+            /**
+             * Plan Fit
+             * @default
+             */
+            plan_fit: string;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+            /** Created At */
+            created_at: string;
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+        };
+        /** RunReviewRequest */
+        RunReviewRequest: {
+            /**
+             * Fresh
+             * @default false
+             */
+            fresh: boolean;
         };
         /** RunSummary */
         RunSummary: {
@@ -1981,6 +2070,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuggestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunReviewOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunReviewOut"];
                 };
             };
             /** @description Validation Error */

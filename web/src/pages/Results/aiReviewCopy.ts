@@ -10,8 +10,6 @@ export const AI_REVIEW_COPY = {
   secondOpinion: "Druhý názor",
   best: "Doporučeno",
   showOnMap: "Na mapě",
-  scoreLabel: (score: number) => `Hodnocení ${score} z 10`,
-  ratedBy: (model: string) => `Hodnotil ${model}`,
   stored: "uložené hodnocení",
   gateDown:
     "AI brána teď neodpovídá. Spusť ji ve vedlejším okně: cd ..\\ai_gate; uv run ai-gate serve",
@@ -20,4 +18,17 @@ export const AI_REVIEW_COPY = {
     `Útrata AI této aplikace: dnes ${calls} ${calls === 1 ? "dotaz" : calls >= 2 && calls <= 4 ? "dotazy" : "dotazů"}` +
     ` (${costUsd.toFixed(2)} USD), za 7 dní ${weekCalls}.`,
   paidOn: "Placené modely jsou povolené (strop hlídá AI brána).",
+  scoreLabel10: (score: string) => `Hodnocení ${score} z 10`,
+  opinionsBy: (models: string[]) =>
+    models.length > 1
+      ? `Hodnotily ${models.length} modely: ${models.join(", ")}`
+      : `Hodnotil ${models[0]}`,
+  scoresDetail: (scores: number[]) =>
+    scores.length > 1 ? `jednotlivě ${scores.join(" a ")}` : "",
+  disagree: "Modely se neshodly, kterou trasu běžet:",
+  pickBy: (model: string, route: string) => `${model} doporučuje ${route}`,
+  tableColumn: "AI",
+  tableColumnHint: "Hodnocení jazykovým modelem (1–10)",
+  selectedLine: (score: string, verdict: string) =>
+    `AI ${score}/10: ${verdict}`,
 } as const

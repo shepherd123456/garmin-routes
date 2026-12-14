@@ -159,23 +159,31 @@ cd ..\garmin_routes; uv run garmin-routes-web   # port 8004
 
 Co AI dělá:
 
-- **Hodnocení tras**: na stránce výsledků tlačítko „Ohodnotit trasy“. Model porovná nalezené
-  okruhy podle tvého zadání, dá každému skóre 1–10, jednu větu, plusy a minusy a doporučí, kterou
-  běžet. Porovnání s přáním (délka v rozsahu, překryv, zatáčky, šířka, povrch) spočítá aplikace
-  přesně a model ho jen převezme. Nejdřív se ptá nejsilnějších modelů brány, když nemůžou,
-  kteréhokoli. Hodnocení se uloží k úloze (`ai_review.json`) a stejné trasy se znovu neposílají;
-  „Druhý názor“ se zeptá jiného modelu.
+- **Hodnocení tras**: na stránce výsledků tlačítko „Ohodnotit trasy“. Dva modely různých
+  poskytovatelů (dávka brány s `opinions: 2`) najednou porovnají nalezené okruhy podle tvého zadání.
+  Každý okruh dostane skóre 1–10 (průměr obou názorů), jednu větu, plusy a minusy a jeden je
+  doporučený. Když se modely neshodnou, karta to ukáže. Porovnání s přáním (délka v rozsahu,
+  překryv, zatáčky, šířka, povrch, čekání) spočítá aplikace přesně. Minus, který tohle porovnání
+  nepotvrdí, se zahodí. Skóre je i ve sloupci „AI“ tabulky tras a na liště vybrané trasy.
+  Hodnocení se uloží k úloze (`ai_review.json`) a stejné trasy se znovu neposílají; „Druhý názor“
+  se zeptá jiných modelů.
+- **Shrnutí běhu**: na stránce běhu tlačítko „Shrnout běh“. Model porovná běh s plánem (kolik
+  plánu jsi dodržel, co stálo čas) a navrhne, co zkusit příště. Uloží se k běhu a znovu se ptá,
+  až když odpovíš na otázky k místům.
 - **Návrh k vlastní poznámce** po běhu (semafor, přejezd, …). Nic se neuloží, dokud to nepotvrdíš.
 
-Co odchází: u hodnocení jen čísla o trasách a přání ze zadání, u poznámky jen její text, druh
-události, délka zastavení a okolí z mapy. Nikdy souřadnice, adresa startu, názvy míst ani souborů.
-Ve veřejném režimu je AI vždy vypnutá.
+Co odchází: u hodnocení jen čísla o trasách a přání ze zadání; u shrnutí běhu čísla, druhy
+událostí, minuta běhu a druh místa z mapy; u poznámky její text, druh události, délka zastavení a
+okolí z mapy. Nikdy souřadnice, adresa startu, názvy míst ani souborů (a do shrnutí běhu ani
+poznámky). Ve veřejném režimu je AI vždy vypnutá.
 
 Nastavení (proměnné prostředí nebo `.env`, vzor je v `.env.example`):
 
 - `GARMIN_ROUTES_AI_GATE_URL`: adresa brány (výchozí `http://127.0.0.1:8000`, prázdná = AI vypnutá).
   Mimo tento počítač jen s `GARMIN_ROUTES_AI_GATE_TOKEN`.
 - `GARMIN_ROUTES_AI_ALLOW_PAID=1`: povolí placené modely (výchozí jen bezplatné; strop hlídá brána).
+- `GARMIN_ROUTES_AI_NOTES_LOCAL=1`: poznámky k místům čte jen model na tomto počítači (Ollama v
+  bráně, `only_providers: ["local"]`). Text neodejde, ale návrh trvá i několik minut.
 
 Útrata: řádek pod hodnocením tras, nebo `uv run garmin-tools ai`.
 

@@ -5,7 +5,12 @@ import { useShallow } from "zustand/react/shallow"
 import { buttonVariants } from "@/components/ui/button"
 import { jobRoutesZipUrl, type RouteFeature } from "@/lib/api"
 import { formatRoutesCountHeadline, mapErrorToPlainCzech, RESULTS_COPY } from "./copy"
-import { useAiReviewEnabled, useJobRoutesQuery, useRoutesQuery } from "@/lib/queries"
+import {
+  useAiReviewEnabled,
+  useJobRoutesQuery,
+  useRouteReviewQuery,
+  useRoutesQuery,
+} from "@/lib/queries"
 import { ALL_PROFILES, useUiStore } from "@/stores/ui"
 import { AiReviewCard } from "./components/AiReviewCard"
 import { GarminGuide } from "./components/GarminGuide"
@@ -66,6 +71,11 @@ export function ResultsPage() {
   // The registry knows the names the user gave the routes and their status.
   const registryQuery = useRoutesQuery()
   const aiReviewEnabled = useAiReviewEnabled()
+  const reviewQuery = useRouteReviewQuery(jobId, aiReviewEnabled && isDone)
+  const aiVerdicts = useMemo(
+    () => new Map((reviewQuery.data?.routes ?? []).map((verdict) => [verdict.route_id, verdict])),
+    [reviewQuery.data],
+  )
 
   const routeFeatures = useMemo(
     () => extractRouteFeatures(routesQuery.data),
@@ -198,6 +208,7 @@ export function ResultsPage() {
               visibleProfiles={visibleProfiles}
               selectedRouteId={selectedRouteId}
               onSelectRoute={setSelectedRouteId}
+              aiVerdicts={aiVerdicts}
             />
           </div>
 
@@ -208,6 +219,7 @@ export function ResultsPage() {
             <SelectedRouteBar
               route={selectedRoute}
               registryRoute={selectedRegistryRoute}
+              aiVerdict={selectedRouteId ? aiVerdicts.get(selectedRouteId) : undefined}
             />
             {routesQuery.data ? (
               <ResultsMapSection
