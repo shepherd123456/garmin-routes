@@ -68,6 +68,16 @@ uv run garmin-routes-web          # http://127.0.0.1:8004
 
 Na Windows stačí dvojklik na `start.cmd`. Udělá všechno výše a otevře prohlížeč.
 
+**Bez příkazové řádky (Windows):**
+1. Rozbal projekt do složky, třeba do Dokumentů.
+2. Dvakrát klikni na `start.cmd`. Když chybí uv nebo Node.js, okno nabídne jejich instalaci
+   (napiš A a Enter). Pak okno zavři a klikni na `start.cmd` znovu. První spuštění trvá pár minut.
+3. Aplikace se otevře v prohlížeči. Okno s textem nech otevřené, dokud aplikaci používáš;
+   ukončíš ji klávesami Ctrl a C.
+4. Jednou dvakrát klikni na `shortcut.cmd`: na ploše přibude ikona **Garmin trasy**.
+
+Když píše, že port používá jiný program, zavři ho, nebo nastav jiný port (návod vypíše okno).
+
 Při prvním okruhu v nové zemi aplikace stáhne její výřez OpenStreetMap z Geofabriku a jednou ho
 rozdělí do dlaždic. Pro Česko je to asi 950 MB a zhruba 20 minut. Další okruhy v téže zemi trvají
 od několika sekund do jedné až dvou minut.

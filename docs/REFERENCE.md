@@ -74,7 +74,10 @@ uv run garmin-routes-web     # 127.0.0.1:8004, serves web/dist when it exists
 
 On Windows, `start.cmd` prepares the environment and builds the web app on its first run. It
 starts the AI gateway from `..\ai_gate` if that is present and not running, then starts the
-server and opens the browser. `start.ps1` accepts `-NoAi` and `-NoBrowser`.
+server and opens the browser. `start.ps1` accepts `-NoAi`, `-NoBrowser` and `-Shortcut` (only
+creates the desktop shortcut "Garmin trasy"; `shortcut.cmd` runs that). A missing uv or Node.js
+is offered for installation with winget; a port used by another program stops the start with an
+explanation of `GARMIN_ROUTES_PORT`.
 
 The server binds to `127.0.0.1` and has no authentication. It is a single-user local app; see
 "Public mode" below for sharing.

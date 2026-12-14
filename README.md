@@ -65,7 +65,9 @@ cd web && npm ci && npm run build && cd ..
 uv run garmin-routes-web          # http://127.0.0.1:8004
 ```
 
-On Windows, `start.cmd` does all of that in one double-click and opens the browser.
+On Windows, `start.cmd` does all of that in one double-click and opens the browser. It offers
+to install a missing uv or Node.js with winget, explains a busy port, and keeps its window open
+on an error. `shortcut.cmd` puts a "Garmin trasy" icon on the desktop.
 
 On the first loop in a new country, the app downloads that country's OpenStreetMap extract from
 Geofabrik and tiles it once. For the Czech Republic this is about 950 MB and roughly 20 minutes.
