@@ -12,6 +12,7 @@ from typing import Any
 
 import networkx as nx
 import numpy as np
+import osmnx as ox
 import scipy.sparse
 import scipy.sparse.csgraph
 import scipy.spatial
@@ -50,6 +51,12 @@ logger = logging.getLogger(__name__)
 _EARTH_RADIUS_M = 6_371_000.0
 _BEARINGS_DEG: tuple[int, ...] = tuple(range(0, 360, 30))
 _REUSE_PENALTY = 5.0
+_MISSING: Any = object()
+# A leg search first stops at this many times the straight distance plus slack, priced at the
+# typical cost per metre of the profile; a target beyond that gets a full search.
+_LEG_LIMIT_DETOUR = 1.5
+_LEG_LIMIT_SLACK_M = 800.0
+_LEG_LIMIT_COST_PERCENTILE = 75.0
 _MAX_SHARED_EDGE_RATIO = 0.60
 _GREEN_SCORE_RADIUS_M = 400.0
 _START_SNAP_MAX_M = 300.0
@@ -141,6 +148,16 @@ def learning_used_hint(items: int) -> str:
     return f"Trasy berou v potaz {items} poznatků z dřívějších běhů."
 
 
+def _typical_cost_per_m(cost: np.ndarray, length: np.ndarray) -> float:
+    """Cost per metre most edges stay under (infinite, i.e. no leg limit, when unknown)."""
+    usable = length > 1.0
+    if not usable.any():
+        return float("inf")
+    ratio = cost[usable] / length[usable]
+    ratio = ratio[np.isfinite(ratio)]
+    return float(np.percentile(ratio, _LEG_LIMIT_COST_PERCENTILE)) if ratio.size else float("inf")
+
+
 @dataclass(slots=True)
 class _ProfileGraph:
     """Precomputed sparse CSR representation and metadata for one LoopProfile."""
@@ -162,6 +179,7 @@ class _ProfileGraph:
     edge_items: np.ndarray  # learned items behind each edge
     node_items: np.ndarray  # learned items behind each node
     learned: bool = False
+    cost_per_m: float = np.inf
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +302,8 @@ class LoopPlanner:
         self._turn_penalties: tuple[float, float, float, float] = TURN_PENALTIES_M
         self._edge_graph: EdgeGraph | None = None
         self._edge_start: EdgeSearch | None = None
+        self._leg_retries = 0
+        self._oriented_geometry: dict[tuple[int, int], list[Coordinate] | None] = {}
         self._node_xy: np.ndarray = np.empty((0, 2), dtype=np.float64)
         self._kdtree: scipy.spatial.cKDTree | None = None
         self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
@@ -382,6 +402,7 @@ class LoopPlanner:
         if "crs" not in self._graph.graph:
             self._graph.graph["crs"] = "epsg:4326"
 
+        self._oriented_geometry = {}
         self._node_ids = list(self._graph.nodes())
         self._node_to_idx = {nid: idx for idx, nid in enumerate(self._node_ids)}
         self._node_coords = [
@@ -508,15 +529,28 @@ class LoopPlanner:
         return self._node_ids[self._nearest_node_idx(coord)]
 
     def _orient_geometry(self, u_idx: int, data: dict[str, Any]) -> list[Coordinate] | None:
+        """Edge geometry running from node u_idx; shared by every profile of this area."""
         geom = data.get("geometry")
-        if geom is not None and hasattr(geom, "coords"):
-            pts = [Coordinate(lat=float(lat), lon=float(lon)) for lon, lat in geom.coords]
-            if len(pts) >= 2:
-                u_coord = self._node_coords[u_idx]
-                if haversine(u_coord, pts[-1]) < haversine(u_coord, pts[0]):
-                    pts.reverse()
-                return pts
-        return None
+        if geom is None:
+            return None
+        key = (u_idx, id(geom))
+        cached = self._oriented_geometry.get(key, _MISSING)
+        if cached is not _MISSING:
+            return cached
+        if not hasattr(geom, "coords"):
+            return None
+        coords = np.asarray(geom.coords, dtype=np.float64)
+        pts: list[Coordinate] | None = None
+        if len(coords) >= 2:
+            u = self._node_coords[u_idx]
+            # Nearer end by a planar comparison: only the order matters, not the distance.
+            ends = (coords[[0, -1], 0] - u.lon) * self._kx, (coords[[0, -1], 1] - u.lat) * self._ky
+            first_sq, last_sq = ends[0] ** 2 + ends[1] ** 2
+            if last_sq < first_sq:
+                coords = coords[::-1]
+            pts = [Coordinate(lat=float(lat), lon=float(lon)) for lon, lat in coords.tolist()]
+        self._oriented_geometry[key] = pts
+        return pts
 
     def _learned_coordinate_matches(
         self, learned: LearnedModel
@@ -708,6 +742,7 @@ class LoopPlanner:
             edge_items=edge_items,
             node_items=node_items,
             learned=learned is not None,
+            cost_per_m=_typical_cost_per_m(edge_cost_arc, edge_length),
         )
 
     def _edge_bearings(self, pg: _ProfileGraph) -> tuple[np.ndarray, np.ndarray]:
@@ -779,6 +814,32 @@ class LoopPlanner:
             pg.edge_cost_arc,
             node_cost=pg.node_stop_cost if pg.learned else None,
         )
+
+    def _edge_leg(
+        self,
+        a: int,
+        b: int,
+        edge_cost: np.ndarray,
+        node_cost: np.ndarray | None,
+        cost_per_m: float,
+    ) -> list[int] | None:
+        """Node path a -> b; first searched only as far as a sensible leg reaches.
+
+        The limited search is exact whenever it finds b, so the result never differs from a full
+        search, which runs only when b lies beyond the limit (or cannot be reached at all).
+        """
+        assert self._edge_graph is not None
+        straight_m = float(np.hypot(*(self._node_xy[a] - self._node_xy[b])))
+        limit = (_LEG_LIMIT_DETOUR * straight_m + _LEG_LIMIT_SLACK_M) * cost_per_m
+        search = self._edge_graph.search(a, edge_cost, node_cost=node_cost, limit=limit)
+        if search is None:
+            return None
+        path = self._edge_graph.path_to(search, b)
+        if path is None:
+            self._leg_retries += 1
+            full = self._edge_graph.search(a, edge_cost, node_cost=node_cost)
+            path = None if full is None else self._edge_graph.path_to(full, b)
+        return path
 
     @staticmethod
     def _reject_sharp_turn_candidates(candidates: list[LoopCandidate]) -> list[LoopCandidate]:
@@ -853,12 +914,13 @@ class LoopPlanner:
                 continue
 
             if self._edge_graph is not None:
-                search = (
-                    self._edge_start
-                    if leg_idx == 0 and not traversed_edges
-                    else self._edge_graph.search(a, work_arc, node_cost=arc_node_cost)
-                )
-                node_path = None if search is None else self._edge_graph.path_to(search, b)
+                if leg_idx == 0 and not traversed_edges:
+                    search = self._edge_start
+                    node_path = None if search is None else self._edge_graph.path_to(search, b)
+                else:
+                    node_path = self._edge_leg(
+                        a, b, work_arc, arc_node_cost, profile_graph.cost_per_m
+                    )
             else:
                 if leg_idx == 0 and not traversed_edges:
                     preds = start_predecessors
@@ -950,7 +1012,16 @@ class LoopPlanner:
                 repeated_m += seg_len
         overlap_frac = repeated_m / length_m
 
-        max_dist_m = max(haversine(start_coord, pt) for pt in track)
+        max_dist_m = float(
+            np.max(
+                ox.distance.great_circle(
+                    start_coord.lat,
+                    start_coord.lon,
+                    np.fromiter((pt.lat for pt in track), dtype=np.float64, count=len(track)),
+                    np.fromiter((pt.lon for pt in track), dtype=np.float64, count=len(track)),
+                )
+            )
+        )
         turn_metrics = compute_turn_metrics(track, length_m)
 
         tol = 1.0

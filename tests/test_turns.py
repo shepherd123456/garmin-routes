@@ -490,3 +490,30 @@ def test_cli_straightness_option(tmp_path: Path) -> None:
         loops_main, ["--start", "49.59,17.25", "--straightness", "4", "--out-dir", str(tmp_path)]
     )
     assert bad.exit_code != 0
+
+
+def test_a_limited_leg_search_finds_the_same_way_as_a_full_one() -> None:
+    graph, start = _park_graph()
+    planner = LoopPlanner(graph)
+    planner._prepare_for_area(start, None)
+    pg = planner._prepare_profile_graph(LoopProfile.MIXED)
+    planner._straightness = 2
+    planner._activate_edge_routing(pg, LoopProfile.MIXED, 0, 0.0, False, None)
+    eg = planner._edge_graph
+    assert eg is not None and np.isfinite(pg.cost_per_m)
+    cost = pg.edge_cost_arc.copy()
+    start_idx = planner._nearest_node_idx(start)
+    targets = range(0, len(planner._node_ids), max(1, len(planner._node_ids) // 25))
+    full = eg.search(start_idx, cost)
+    assert full is not None
+    for b in targets:
+        if b != start_idx:
+            expected = eg.path_to(full, b)
+            assert planner._edge_leg(start_idx, b, cost, None, pg.cost_per_m) == expected
+    # a target beyond the limit is not answered by the limited search, only by the full one
+    far = max(targets, key=lambda b: float(full.dist[eg.in_idx[eg.in_ptr[b]]]))
+    tight = eg.search(start_idx, cost, limit=1.0)
+    assert tight is not None and eg.path_to(tight, far) is None
+    retries = planner._leg_retries
+    assert planner._edge_leg(start_idx, far, cost, None, 1e-9) == eg.path_to(full, far)
+    assert planner._leg_retries == retries + 1

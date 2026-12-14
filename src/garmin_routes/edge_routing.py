@@ -54,6 +54,7 @@ class EdgeSearch:
     dist: np.ndarray
     preds: np.ndarray
     edge_cost: np.ndarray
+    limit: float = np.inf
 
 
 @dataclass(slots=True)
@@ -75,13 +76,19 @@ class EdgeGraph:
         return int(self.arc_dst.shape[0])
 
     def search(
-        self, source: int, edge_cost: np.ndarray, node_cost: np.ndarray | None = None
+        self,
+        source: int,
+        edge_cost: np.ndarray,
+        node_cost: np.ndarray | None = None,
+        limit: float = np.inf,
     ) -> EdgeSearch | None:
         """Dijkstra from graph node source. edge_cost is indexed by node-CSR edge position.
 
         An arc e1 -> e2 carries cost(e1) + penalty(e1, e2), so every source edge starts at 0
         and the cost of the last edge is added when the target node is read out. node_cost,
         when given, adds the cost of the node the transition passes through (learned waiting).
+        With a finite limit the search stops there; path_to then answers only for targets
+        within it, and those answers are exact.
         """
         first, last = int(self.indptr[source]), int(self.indptr[source + 1])
         if first == last:
@@ -97,8 +104,9 @@ class EdgeGraph:
             indices=np.arange(first, last),
             return_predecessors=True,
             min_only=True,
+            limit=limit,
         )
-        return EdgeSearch(dist=dist, preds=preds, edge_cost=edge_cost)
+        return EdgeSearch(dist=dist, preds=preds, edge_cost=edge_cost, limit=limit)
 
     def path_to(self, search: EdgeSearch, target: int) -> list[int] | None:
         """Node path ending at graph node target, or None if it is unreachable."""
@@ -107,7 +115,8 @@ class EdgeGraph:
             return None
         total = search.dist[incoming] + search.edge_cost[incoming]
         best = int(np.argmin(total))
-        if not np.isfinite(total[best]):
+        # Beyond the limit a better way may exist through an edge the search did not settle.
+        if not np.isfinite(total[best]) or total[best] > search.limit:
             return None
         edges = [int(incoming[best])]
         while search.preds[edges[-1]] >= 0:
