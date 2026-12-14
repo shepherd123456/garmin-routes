@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     )
 
     host: str = "127.0.0.1"
-    # Ports on this computer: ai_gate 8000, product-search 8001, MRA 8002, mail-story 8003.
+    # Default 8004; the AI gateway (ai_gate) listens on 8000.
     port: int = 8004
     data_dir: Path = Field(default_factory=_default_data_dir)
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])

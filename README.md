@@ -91,7 +91,9 @@ uv run python -m garmin_routes.tools.acceptance    # acceptance criteria in docs
 The app never holds API keys and never talks to model providers itself. All language-model calls
 go through a separate local gateway, `ai_gate`, on port 8000. That gateway owns the keys, the
 model chain, the budget and the free-models-only default. It is a separate project and is not part
-of this repository. Without it the app works the same, only the AI buttons are hidden.
+of this repository. Without it everything else works the same; the AI cards only say that the
+gateway is not answering. To hide them, set `GARMIN_ROUTES_AI_GATE_URL=` (empty) in the
+environment or in `.env` (see `.env.example`).
 
 ## Project layout
 
@@ -111,9 +113,10 @@ docs/REFERENCE.md             detailed usage, options and behaviour
 ## How it was built
 
 Patrik Pastor came up with the idea and the requirements, made the architecture and product
-decisions, and reviewed and accepted every stage against real runs. The code was written with
-[Claude Code](https://claude.com/claude-code), stage by stage, each stage with tests and
-acceptance criteria.
+decisions, and reviewed and accepted every stage against real runs. The code was written by AI
+coding assistants, stage by stage, each stage with tests and acceptance criteria: the first
+stages with [Aider](https://aider.chat) and Gemini (their stage prompts are in `prompts/`), the
+later ones with [Claude Code](https://claude.com/claude-code).
 
 ## Data and licence
 

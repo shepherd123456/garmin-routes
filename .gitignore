@@ -1,12 +1,35 @@
-.aider*
+# Python and tooling
 .venv/
 __pycache__/
-olomouc_osm.json
-*.gpx
-*.graphml
-routes/
-*.graphml
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.aider*
+
+# Local settings and secrets
 .env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Editors
+.idea/
+.vscode/
+
+# CLI outputs in the project root (anchored with "/": on Windows git ignores case, and an
+# unanchored "routes/" also hid web/src/pages/Routes)
+/routes*/
+/olomouc_osm.json
+*.graphml
+*.gpx
+*.fit
+*.fit.gz
+*.tcx
+*.sqlite
+*.sqlite3
+*.db
+
+# Logs
 generate.log
 logs/
-.idea/
+*.log

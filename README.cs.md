@@ -92,7 +92,8 @@ uv run python -m garmin_routes.tools.acceptance    # kritéria hotovosti z docs/
 Aplikace nemá žádné klíče a s poskytovateli modelů nemluví sama. Všechna volání jazykových modelů
 jdou přes samostatnou místní bránu `ai_gate` na portu 8000, která drží klíče, řetěz modelů,
 rozpočet a výchozí omezení na bezplatné modely. Brána je samostatný projekt a v tomhle repozitáři
-není. Bez ní aplikace funguje stejně, jen nejsou vidět tlačítka AI.
+není. Bez ní všechno ostatní funguje stejně, karty AI jen řeknou, že brána neodpovídá. Skryješ je
+prázdnou proměnnou `GARMIN_ROUTES_AI_GATE_URL=` v prostředí nebo v `.env` (viz `.env.example`).
 
 ## Struktura projektu
 
@@ -112,8 +113,9 @@ docs/REFERENCE.md             podrobné použití, volby a chování (anglicky)
 ## Jak vznikla
 
 Patrik Pastor vymyslel nápad, sepsal zadání, rozhodoval o architektuře a podobě produktu a každou
-etapu zkontroloval a převzal na skutečných bězích. Kód vznikal s [Claude Code](https://claude.com/claude-code)
-po etapách, každá s testy a kritérii hotovosti.
+etapu zkontroloval a převzal na skutečných bězích. Kód psali AI asistenti pro programování po
+etapách, každá s testy a kritérii hotovosti: první etapy [Aider](https://aider.chat) s Gemini
+(zadání etap jsou v `prompts/`), pozdější [Claude Code](https://claude.com/claude-code).
 
 ## Data a licence
 

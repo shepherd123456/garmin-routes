@@ -1,0 +1,129 @@
+import "@testing-library/jest-dom/vitest"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter, Route, Routes } from "react-router"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as api from "@/lib/api"
+import { RoutesPage } from "./index"
+
+vi.mock("@/components/map", async () => {
+  const actual = await vi.importActual<typeof import("@/components/map")>("@/components/map")
+  return {
+    ...actual,
+    MapView: ({ selectedRouteId }: { selectedRouteId?: string | null }) => (
+      <div data-testid={`mock-map-${selectedRouteId ?? "none"}`} />
+    ),
+  }
+})
+
+function route(overrides: Partial<api.RouteSummary>): api.RouteSummary {
+  return {
+    route_id: "job1-nature-1",
+    code: "OL-NAT-10A",
+    title: "Kolem Bystrice 10 km",
+    user_title: null,
+    display_title: "Kolem Bystrice 10 km",
+    landmarks: ["Bystrice"],
+    job_id: "job1",
+    profile: "nature",
+    length_km: 10.2,
+    start_label: "Olomouc",
+    start_lat: 49.5938,
+    start_lon: 17.2509,
+    created_at: "2026-11-20T08:00:00+00:00",
+    status: "proposed",
+    chosen_at: null,
+    gpx_filename: "kolem-bystrice.gpx",
+    gpx_url: "/api/routes/job1-nature-1.gpx",
+    gpx_available: true,
+    ...overrides,
+  }
+}
+
+function renderRoutesPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/routes"]}>
+        <Routes>
+          <Route path="/routes" element={<RoutesPage />} />
+          <Route path="/upload" element={<div>Upload Page</div>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+describe("RoutesPage", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.spyOn(api, "fetchJobRoutes").mockResolvedValue({
+      type: "FeatureCollection",
+      features: [],
+    })
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it("shows the waiting banner, the status chips and an upload link for chosen routes", async () => {
+    vi.spyOn(api, "fetchRoutes").mockResolvedValue([
+      route({ route_id: "job1-nature-1", status: "chosen" }),
+      route({
+        route_id: "job1-mixed-2",
+        code: "OL-MIX-12B",
+        display_title: "Podél řeky 12 km",
+        profile: "mixed",
+        status: "chosen",
+      }),
+      route({ route_id: "job1-far-3", code: "OL-FAR-15C", profile: "far", status: "learned" }),
+    ])
+
+    renderRoutesPage()
+
+    expect(await screen.findByText("Čeká na záznam: 2 tras")).toBeInTheDocument()
+    // The status chip sits on the card; the same words also label a filter button.
+    expect(screen.getByTestId("route-card-job1-nature-1")).toHaveTextContent("K běhu")
+    expect(screen.getByTestId("route-card-job1-mixed-2")).toHaveTextContent("K běhu")
+    expect(screen.getByTestId("route-card-job1-far-3")).toHaveTextContent("Poučeno")
+
+    const uploadLinks = screen
+      .getAllByRole("link", { name: /nahrát běh/i })
+      .map((link) => link.getAttribute("href"))
+    expect(uploadLinks).toContain("/upload?route=job1-nature-1")
+    expect(uploadLinks).toContain("/upload?route=job1-mixed-2")
+    // The learned route is done, so it offers no upload.
+    expect(uploadLinks).not.toContain("/upload?route=job1-far-3")
+  })
+
+  it("filters the cards by status", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "fetchRoutes").mockResolvedValue([
+      route({ route_id: "job1-nature-1", status: "proposed" }),
+      route({ route_id: "job1-mixed-2", display_title: "Podél řeky 12 km", status: "learned" }),
+    ])
+
+    renderRoutesPage()
+
+    expect(await screen.findByTestId("route-card-job1-nature-1")).toBeInTheDocument()
+    expect(screen.getByTestId("route-card-job1-mixed-2")).toBeInTheDocument()
+
+    expect(screen.queryByRole("button", { name: /K běhu/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Poučeno 1" }))
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("route-card-job1-nature-1")).not.toBeInTheDocument()
+    })
+    expect(screen.getByTestId("route-card-job1-mixed-2")).toBeInTheDocument()
+  })
+
+  it("shows no banner and an empty state without any routes", async () => {
+    vi.spyOn(api, "fetchRoutes").mockResolvedValue([])
+    renderRoutesPage()
+
+    expect(await screen.findByText("Zatím tu nic není")).toBeInTheDocument()
+    expect(screen.queryByText(/čeká na záznam/i)).not.toBeInTheDocument()
+  })
+})
