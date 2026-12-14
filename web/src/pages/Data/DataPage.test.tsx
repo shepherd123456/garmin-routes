@@ -80,6 +80,21 @@ describe("DataPage", () => {
     expect(screen.getByText("Chyba sítě")).toBeInTheDocument()
   })
 
+  it("warns when a ready map is older than 90 days", async () => {
+    const built = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString()
+    vi.spyOn(api, "fetchDataStatus").mockResolvedValue({
+      countries: [
+        { country: "cz", exists: true, size_bytes: 1, built_at: built(200), state: "ready" },
+        { country: "sk", exists: true, size_bytes: 1, built_at: built(10), state: "ready" },
+      ],
+    })
+
+    renderDataPage()
+
+    expect(await screen.findByText(/Mapa je stará 200 dní/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Mapa je stará/)).toHaveLength(1)
+  })
+
   it("opens 20-minute confirmation dialog on refresh and triggers build on confirm", async () => {
     const user = userEvent.setup()
     vi.spyOn(api, "fetchDataStatus").mockResolvedValue({

@@ -101,6 +101,9 @@ export const copy = {
       "Probíhá stahování mapových dat, stav se automaticky aktualizuje každých 5 sekund.",
     sizeLabel: "Velikost",
     builtAtLabel: "Vytvořeno",
+    staleAfterDays: 90,
+    staleHint: (days: number) =>
+      `Mapa je stará ${days} dní. Cesty, stavby a uzavírky se mezitím mohly změnit, obnov ji.`,
     unknownDate: "—",
     unknownSize: "—",
     refreshButton: "Obnovit data",
