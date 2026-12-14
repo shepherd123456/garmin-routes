@@ -42,6 +42,10 @@ MAX_SUMMARY_CHARS = 400
 MAX_VERDICT_CHARS = 200
 MAX_POINT_CHARS = 90
 MAX_POINTS = 3
+# Climbing per km for the terrain checks: below FLAT a loop is too flat for a runner who wants
+# hills, from HILLY on it climbs too much for one who wants it flat.
+FLAT_M_PER_KM = 10.0
+HILLY_M_PER_KM = 15.0
 
 PROFILE_MEANING = {
     "nature": "as much green (parks, forest, meadows) and soft trails as possible, little traffic",
@@ -68,7 +72,8 @@ is an out-and-back
 single-track; compare with min_path_width_m the runner asked for
 - expected_stop_s: seconds the runner probably waits at known traffic lights and crossings
 - ascent_m (may be missing): total climbing in metres from elevation data; per km under 10 is \
-flat, over 25 is hilly. Mention it only when it stands out against the other loops.
+flat, 10-25 rolling, over 25 hilly. Mention it only when it stands out against the other \
+loops or when the runner asked for a terrain (terrain: flat or hilly; "any" = no wish).
 - learned_items_used: how many things the planner learned from the runner's earlier runs \
 (waits, blocked ways, liked stretches) it took into account; more means better-informed
 - history (may be empty): the runner's own stars (1-5) for earlier runs, with the planner's \
@@ -188,6 +193,16 @@ def _checks(
     if request.get("avoid_soft_surfaces") and unpaved >= 20:
         text = f"{unpaved:.0f} % unpaved although the runner wants to avoid soft surfaces"
         checks.append(("surface", text))
+    ascent, length_km = _round(props.get("ascent_m"), 0), _round(props.get("length_km"))
+    terrain = request.get("terrain") or "any"
+    if ascent is not None and length_km and terrain != "any":
+        per_km = ascent / length_km
+        if terrain == "flat" and per_km >= HILLY_M_PER_KM:
+            text = f"climbs {per_km:.0f} m per km although the runner wants a flat loop"
+            checks.append(("climb", text))
+        elif terrain == "hilly" and per_km < FLAT_M_PER_KM:
+            text = f"nearly flat ({per_km:.0f} m per km) although the runner wants hills"
+            checks.append(("climb", text))
     stops = _round(props.get("expected_stop_s"), 0) or 0
     if stops >= 60:
         checks.append(("waits", f"about {stops:.0f} s of waiting at known lights and crossings"))
@@ -241,6 +256,7 @@ def runner_wishes(request: dict[str, Any]) -> dict[str, Any]:
         "profile_meaning": {p: PROFILE_MEANING[p] for p in profiles},
         "avoid_soft_surfaces": bool(request.get("avoid_soft_surfaces")),
         "min_path_width_m": request.get("min_path_width_m") or 0,
+        "terrain": request.get("terrain") or "any",
         "used_earlier_runs": bool(request.get("use_learning", True)),
     }
 

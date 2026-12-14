@@ -783,6 +783,12 @@ export interface components {
              * @default true
              */
             hints: boolean;
+            /**
+             * Terrain
+             * @default any
+             * @enum {string}
+             */
+            terrain: "any" | "flat" | "hilly";
         };
         /** JobCreatedResponse */
         JobCreatedResponse: {

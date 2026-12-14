@@ -4,24 +4,14 @@ import { Controller, useForm } from "react-hook-form"
 import { useNavigate } from "react-router"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { copy } from "@/lib/copy"
 import { useCreateJobMutation } from "@/lib/queries"
 import { useUiStore } from "@/stores/ui"
 import { DataAvailabilityNotice } from "./components/DataAvailabilityNotice"
 import { RouteParametersFields } from "./components/RouteParametersFields"
 import { StartLocationPicker } from "./components/StartLocationPicker"
-import {
-  DEFAULT_GENERATE_VALUES,
-  generateFormSchema,
-  type GenerateFormValues,
-} from "./schema"
+import { DEFAULT_GENERATE_VALUES, generateFormSchema, type GenerateFormValues } from "./schema"
 
 export function GeneratePage() {
   const navigate = useNavigate()
@@ -62,11 +52,11 @@ export function GeneratePage() {
         min_reach_ratio: values.min_reach_ratio,
         radius_m: values.radius_m,
         use_learning: values.use_learning,
+        terrain: values.terrain,
       })
       void navigate(`/results/${result.job_id}`)
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : copy.generate.submitError
+      const message = err instanceof Error ? err.message : copy.generate.submitError
       toast.error(message)
     }
   }
@@ -87,9 +77,7 @@ export function GeneratePage() {
                 value={field.value}
                 country={country}
                 error={errors.start?.message}
-                onChange={(nextStart) =>
-                  setValue("start", nextStart, { shouldValidate: true })
-                }
+                onChange={(nextStart) => setValue("start", nextStart, { shouldValidate: true })}
               />
             )}
           />
@@ -114,15 +102,10 @@ export function GeneratePage() {
                 aria-describedby={!selectedStart ? "submit-disabled-hint" : undefined}
                 className="h-12 w-full px-8 text-base font-semibold sm:w-auto"
               >
-                {createJob.isPending
-                  ? copy.generate.submittingButton
-                  : copy.generate.submitButton}
+                {createJob.isPending ? copy.generate.submittingButton : copy.generate.submitButton}
               </Button>
               {!selectedStart && (
-                <p
-                  id="submit-disabled-hint"
-                  className="text-xs text-muted-foreground"
-                >
+                <p id="submit-disabled-hint" className="text-xs text-muted-foreground">
                   {copy.generate.submitDisabledHint}
                 </p>
               )}

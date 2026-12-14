@@ -7,7 +7,7 @@ import math
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import networkx as nx
@@ -56,6 +56,15 @@ _START_SNAP_MAX_M = 300.0
 _TURN_SCORE_WEIGHT = 0.01  # score lost per (turn per km) and straightness level
 _SHARP_TURN_REJECT_PER_KM = 1.5  # straightness 3 rejects candidates above this
 _MAX_STRAIGHTNESS = 3
+# Terrain wish: candidates gain or lose this much score per metre of climbing per kilometre.
+# Flat lowland is ~3-10 m/km, rolling hills 15-30 m/km, so the wish outweighs a modest difference
+# in green share. Above the cap more climbing is not "more hilly" any more, just steeper.
+TERRAINS: tuple[str, ...] = ("any", "flat", "hilly")
+_TERRAIN_SCORE_PER_M_PER_KM = 0.03
+_TERRAIN_CAP_M_PER_KM = 40.0
+
+# The total ascent in metres of a track, or None when the elevation is unknown.
+ClimbOf = Callable[[Sequence[Coordinate]], float | None]
 
 
 def _truthy(value: Any) -> bool:
@@ -118,6 +127,9 @@ def width_limit_hint(min_path_width_m: float, avoid_soft_surfaces: bool) -> str:
             "Omezení může být příliš přísné, zkus ho vypnout."
         )
     return "Žádná trasa nevyhovuje."
+
+
+TERRAIN_MISSED_HINT = "Výšková data nejsou k dispozici, trasy nejsou vybrané podle kopců."
 
 
 def learning_used_hint(items: int) -> str:
@@ -1414,6 +1426,33 @@ class LoopPlanner:
             return 0.0
         return len(a.unique_edges & b.unique_edges) / denom
 
+    @staticmethod
+    def _score_terrain(
+        candidates: list[LoopCandidate], terrain: str, climb_of: ClimbOf
+    ) -> tuple[list[LoopCandidate], bool]:
+        """Shift the scores towards flat or hilly loops; unchanged when any climb is unknown.
+
+        Returns the candidates and whether the terrain was taken into account.
+        """
+        if terrain == "any" or not candidates:
+            return candidates, False
+        sign = -1.0 if terrain == "flat" else 1.0
+        shifted: list[LoopCandidate] = []
+        for cand in candidates:
+            try:
+                ascent = climb_of(cand.route.track)
+            except Exception:  # noqa: BLE001 - elevation is a nicety, never a failed job
+                logger.warning("Climb of a candidate could not be computed", exc_info=True)
+                ascent = None
+            if ascent is None:
+                # Mixing known and unknown climbs would rank by data coverage, not by terrain.
+                return candidates, False
+            per_km = min(ascent / max(cand.length_km, 0.1), _TERRAIN_CAP_M_PER_KM)
+            shifted.append(
+                replace(cand, score=cand.score + sign * _TERRAIN_SCORE_PER_M_PER_KM * per_km)
+            )
+        return shifted, True
+
     @classmethod
     def _select_variants(
         cls,
@@ -1442,6 +1481,8 @@ class LoopPlanner:
         avoid_soft_surfaces: bool = False,
         straightness: int = 1,
         learned: LearnedModel | None = None,
+        terrain: str = "any",
+        climb_of: ClimbOf | None = None,
     ) -> list[LoopResult]:
         """Generate and select diverse running loops for each profile and target distance.
 
@@ -1453,7 +1494,15 @@ class LoopPlanner:
 
         learned, when given, makes the planner avoid what earlier runs taught it: edges get a
         multiplier, nodes an expected waiting cost, and permanently blocked edges are dropped.
+
+        terrain ("any", "flat" or "hilly") with climb_of re-ranks the candidates of every profile
+        and length by their climbing per kilometre before the variants are picked. Without
+        elevation data the wish is skipped and a progress message says so.
         """
+        if terrain not in TERRAINS:
+            raise RoutingError(f"Neznámý terén: {terrain}.")
+        terrain_wanted = terrain != "any" and climb_of is not None
+        terrain_missed = False
         self._learned = learned if learned is not None and not learned.is_empty else None
         if not 0 <= straightness <= _MAX_STRAIGHTNESS:
             raise RoutingError(f"Hladkost tras musí být v rozmezí 0 až {_MAX_STRAIGHTNESS}.")
@@ -1558,6 +1607,9 @@ class LoopPlanner:
                 completed_tasks += 1
                 if self._straightness >= _MAX_STRAIGHTNESS:
                     cands = self._reject_sharp_turn_candidates(cands)
+                if terrain_wanted and climb_of is not None:
+                    cands, terrain_used = self._score_terrain(cands, terrain, climb_of)
+                    terrain_missed = terrain_missed or (bool(cands) and not terrain_used)
                 picked = self._select_variants(cands, variants)
                 if not picked:
                     logger.warning(
@@ -1640,5 +1692,7 @@ class LoopPlanner:
             used = sum(r.learned_items_used for r in results)
             if self._learned is not None and used:
                 progress_cb("routing", 1.0, learning_used_hint(used))
+            if terrain_missed:
+                progress_cb("routing", 1.0, TERRAIN_MISSED_HINT)
         self._learned = None
         return results

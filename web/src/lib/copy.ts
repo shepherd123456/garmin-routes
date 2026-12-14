@@ -7,8 +7,7 @@ export const copy = {
     step3Title: "3. Jaký typ trasy?",
     submitButton: "Najít trasy",
     submittingButton: "Spouštím hledání...",
-    submitDisabledHint:
-      "Nejprve vyber místo startu (vyhledej adresu nebo klikni do mapy).",
+    submitDisabledHint: "Nejprve vyber místo startu (vyhledej adresu nebo klikni do mapy).",
     submitError: "Nepodařilo se spustit generování tras.",
     start: {
       searchLabel: "Adresa nebo místo startu",
@@ -16,8 +15,7 @@ export const copy = {
       searchButton: "Hledat",
       searchingButton: "Hledám...",
       emptyQueryError: "Zadej adresu, název místa nebo souřadnice 'lat, lon'.",
-      notFoundError:
-        "Nic jsme nenašli. Zkus název upřesnit nebo klikni přímo do mapy.",
+      notFoundError: "Nic jsme nenašli. Zkus název upřesnit nebo klikni přímo do mapy.",
       searchFailedError: "Vyhledání místa se nezdařilo.",
       resultsHeading: "Výsledky hledání (vyber jeden):",
       selectedPrefix: "Vybráno:",
@@ -47,6 +45,15 @@ export const copy = {
         "Aplikace se vyhne místům, kde jsi opakovaně stál, nebo ses tomu vyhnul. " +
         "Vypni, když chceš trasu bez minulých zkušeností.",
     },
+    terrain: {
+      label: "Kopce",
+      options: {
+        any: "Je mi to jedno",
+        flat: "Spíš rovina",
+        hilly: "Spíš kopce",
+      },
+      help: "Vybírá podle stoupání z volných výškových dat. Bez internetu se volba neuplatní.",
+    },
     profiles: {
       nature: {
         title: "Příroda a parky",
@@ -58,16 +65,14 @@ export const copy = {
       },
       far: {
         title: "Co nejdál od startu",
-        description:
-          "Zavede tě co nejdál od výchozího bodu s minimem návratů.",
+        description: "Zavede tě co nejdál od výchozího bodu s minimem návratů.",
       },
     },
     dataAvailability: {
       missingNotice:
         "Pro tuto zemi se musí jednorázově stáhnout mapa (asi 950 MB, zhruba 20 minut). Stane se to automaticky po spuštění.",
       readyNotice: "Mapová data jsou připravená",
-      buildingNotice:
-        "Mapová data pro tuto zemi se právě stahují a připravují.",
+      buildingNotice: "Mapová data pro tuto zemi se právě stahují a připravují.",
     },
     validation: {
       startRequired: "Vyber místo startu vyhledáním adresy nebo kliknutím do mapy.",
@@ -85,8 +90,7 @@ export const copy = {
   },
   data: {
     title: "Mapová data",
-    subtitle:
-      "Lokální mapové podklady OpenStreetMap podle zemí pro rychlé generování tras.",
+    subtitle: "Lokální mapové podklady OpenStreetMap podle zemí pro rychlé generování tras.",
     loading: "Načítám stav mapových dat...",
     loadError: "Nepodařilo se načíst stav mapových dat.",
     retry: "Zkusit znovu",
@@ -108,8 +112,7 @@ export const copy = {
       error: "Chyba",
     },
     confirmDialog: {
-      title: (country: string) =>
-        `Obnovit mapová data (${country.toUpperCase()})?`,
+      title: (country: string) => `Obnovit mapová data (${country.toUpperCase()})?`,
       description:
         "Stažení a příprava mapových dat trvá zhruba 20 minut. Chceš obnovu opravdu spustit?",
       cancel: "Zrušit",

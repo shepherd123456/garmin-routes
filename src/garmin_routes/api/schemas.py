@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 ProfileName = Literal["nature", "mixed", "far"]
+Terrain = Literal["any", "flat", "hilly"]
 JobState = Literal["queued", "running", "done", "error"]
 TileCacheState = Literal["missing", "ready", "building", "error"]
 
@@ -70,6 +71,8 @@ class JobCreateRequest(BaseModel):
     use_learning: bool = True
     # Name the turns and the expected waits at known trouble spots as waypoints in the GPX.
     hints: bool = True
+    # Prefer flat or hilly loops (by SRTM climbing per km); "any" leaves the ranking alone.
+    terrain: Terrain = "any"
 
     @model_validator(mode="after")
     def _validate_ranges(self) -> JobCreateRequest:

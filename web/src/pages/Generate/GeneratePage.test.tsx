@@ -23,10 +23,7 @@ vi.mock("@/components/map", async () => {
         <div data-testid="mock-map-start">
           {start ? `${start.lat.toFixed(4)},${start.lon.toFixed(4)}` : "none"}
         </div>
-        <button
-          type="button"
-          onClick={() => onMapClick?.({ lat: 50.0755, lon: 14.4378 })}
-        >
+        <button type="button" onClick={() => onMapClick?.({ lat: 50.0755, lon: 14.4378 })}>
           Pick Map Point
         </button>
       </div>
@@ -74,9 +71,7 @@ describe("GeneratePage", () => {
 
     const submitButton = screen.getByRole("button", { name: /najít trasy/i })
     expect(submitButton).toBeDisabled()
-    expect(
-      screen.getByText(/nejprve vyber místo startu/i),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/nejprve vyber místo startu/i)).toBeInTheDocument()
   })
 
   it("submits address on Enter, auto-selects single result, and navigates on job creation", async () => {
@@ -101,9 +96,7 @@ describe("GeneratePage", () => {
         },
       ],
     })
-    const createJobSpy = vi
-      .spyOn(api, "createJob")
-      .mockResolvedValue({ job_id: "job-abc" })
+    const createJobSpy = vi.spyOn(api, "createJob").mockResolvedValue({ job_id: "job-abc" })
 
     renderGeneratePage()
 
@@ -115,12 +108,19 @@ describe("GeneratePage", () => {
     await waitFor(() => {
       expect(statusSpy).toHaveBeenCalled()
     })
-    expect(
-      await screen.findByText("Mapová data jsou připravená"),
-    ).toBeInTheDocument()
+    expect(await screen.findByText("Mapová data jsou připravená")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: /^10 km$/i }))
     await user.click(screen.getByRole("button", { name: /mix/i }))
+    expect(screen.getByRole("button", { name: "Je mi to jedno" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    await user.click(screen.getByRole("button", { name: "Spíš kopce" }))
+    expect(screen.getByRole("button", { name: "Spíš kopce" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
 
     const submitButton = screen.getByRole("button", { name: /najít trasy/i })
     expect(submitButton).toBeEnabled()
@@ -140,6 +140,7 @@ describe("GeneratePage", () => {
           steps: 3,
           variants: 2,
           profiles: ["nature", "far"],
+          terrain: "hilly",
         }),
       )
     })

@@ -15,6 +15,7 @@ import type { GenerateFormValues } from "../schema"
 import { AdvancedOptionsSection } from "./AdvancedOptionsSection"
 
 const QUICK_DISTANCES = [5, 8, 10, 12, 15, 20] as const
+const TERRAINS = ["any", "flat", "hilly"] as const
 
 const PROFILE_ICONS: Record<RouteProfile, typeof Trees> = {
   nature: Trees,
@@ -44,6 +45,7 @@ export function RouteParametersFields({
   const minKm = watch("min_km")
   const maxKm = watch("max_km")
   const selectedProfiles = watch("profiles")
+  const terrain = watch("terrain")
 
   const applyQuickDistance = (targetKm: number) => {
     const lo = Math.round(targetKm * 0.9 * 10) / 10
@@ -64,9 +66,7 @@ export function RouteParametersFields({
     <div className="space-y-6">
       <section className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold tracking-tight">
-            {copy.generate.step2Title}
-          </h2>
+          <h2 className="text-base font-semibold tracking-tight">{copy.generate.step2Title}</h2>
           <span className="font-mono text-xs text-muted-foreground">
             {copy.generate.distance.rangeSummary(minKm, maxKm)}
           </span>
@@ -81,8 +81,7 @@ export function RouteParametersFields({
             const expectedMin = Math.round(km * 0.9 * 10) / 10
             const expectedMax = Math.round(km * 1.1 * 10) / 10
             const isActive =
-              Math.abs(minKm - expectedMin) < 0.05 &&
-              Math.abs(maxKm - expectedMax) < 0.05
+              Math.abs(minKm - expectedMin) < 0.05 && Math.abs(maxKm - expectedMax) < 0.05
             return (
               <Button
                 key={km}
@@ -99,9 +98,7 @@ export function RouteParametersFields({
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-base font-semibold tracking-tight">
-          {copy.generate.step3Title}
-        </h2>
+        <h2 className="text-base font-semibold tracking-tight">{copy.generate.step3Title}</h2>
 
         <div className="grid gap-3 sm:grid-cols-3">
           {ALL_PROFILES.map((profile) => {
@@ -144,6 +141,29 @@ export function RouteParametersFields({
             {errors.profiles.message}
           </p>
         )}
+
+        <div className="space-y-2">
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label={copy.generate.terrain.label}
+          >
+            <span className="mr-1 text-sm font-medium">{copy.generate.terrain.label}</span>
+            {TERRAINS.map((value) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={terrain === value ? "default" : "outline"}
+                aria-pressed={terrain === value}
+                onClick={() => setValue("terrain", value)}
+              >
+                {copy.generate.terrain.options[value]}
+              </Button>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">{copy.generate.terrain.help}</p>
+        </div>
       </section>
 
       <AdvancedOptionsSection

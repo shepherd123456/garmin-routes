@@ -10,11 +10,9 @@ export const startPointSchema = z.object({
 
 export const generateFormSchema = z
   .object({
-    start: startPointSchema
-      .nullable()
-      .refine((value) => value !== null, {
-        message: copy.generate.validation.startRequired,
-      }),
+    start: startPointSchema.nullable().refine((value) => value !== null, {
+      message: copy.generate.validation.startRequired,
+    }),
     min_km: z
       .number()
       .min(3, copy.generate.validation.minDistance)
@@ -43,6 +41,7 @@ export const generateFormSchema = z
       .max(50000, copy.generate.validation.radiusMax)
       .nullable(),
     use_learning: z.boolean(),
+    terrain: z.enum(["any", "flat", "hilly"]),
   })
   .refine((data) => data.max_km >= data.min_km, {
     message: copy.generate.validation.maxGteMin,
@@ -63,4 +62,5 @@ export const DEFAULT_GENERATE_VALUES: GenerateFormValues = {
   min_reach_ratio: 0.12,
   radius_m: null,
   use_learning: true,
+  terrain: "any",
 }

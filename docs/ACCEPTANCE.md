@@ -41,6 +41,10 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-32 | Každá trasa má stoupání a klesání z výškových dlaždic; šum na rovině stoupání nepřidá. | tests/test_elevation.py::test_climb_ignores_noise_and_counts_real_hills |
 | AC-33 | Bez výškových dat (bez internetu) se trasy vygenerují, jen bez převýšení. | tests/test_elevation.py::test_voids_and_failed_downloads_give_no_height |
 | AC-34 | Tabulka tras ukazuje stoupání, jen když ho trasy mají, a řadí podle něj. | web/src/pages/Results/RoutesTable.test.tsx::shows the climb only when the loops have it and sorts by it |
+| AC-35 | Přání „Spíš rovina“ / „Spíš kopce“ vybere z kandidátů rovinatější, resp. kopcovitější okruh. | tests/test_terrain.py::test_the_planner_picks_the_flat_or_the_hilly_loop_as_wished |
+| AC-36 | Bez výškových dat se přání terénu přeskočí, trasy se vygenerují a průběh to řekne. | tests/test_terrain.py::test_without_elevation_the_wish_is_skipped_and_said |
+| AC-37 | AI hodnocení zná přání terénu a kontrola kódu označí trasu, která mu neodpovídá. | tests/test_terrain.py::test_the_review_checks_the_climb_against_the_wish |
+| AC-38 | Formulář posílá zvolený terén (výchozí „Je mi to jedno“). | web/src/pages/Generate/GeneratePage.test.tsx::submits address on Enter, auto-selects single result, and navigates on job creation |
 
 ## Ručně před předáním (nejde automatizovat)
 

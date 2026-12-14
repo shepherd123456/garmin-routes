@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -129,6 +129,18 @@ def _route_climbs(
             logger.warning("Elevation of a loop failed", exc_info=True)
             climbs.append(None)
     return climbs
+
+
+def _ascent_of(source: ElevationSource | None) -> Callable[[Sequence[Coordinate]], float | None]:
+    """The planner's terrain measure: total ascent of a track, None without elevation data."""
+
+    def ascent(track: Sequence[Coordinate]) -> float | None:
+        if source is None:
+            return None
+        climbed = route_climb(source, [(pt.lon, pt.lat) for pt in track])
+        return None if climbed is None else climbed[0]
+
+    return ascent
 
 
 def _build_routes_geojson(
@@ -338,6 +350,14 @@ def execute_job(
         if request.use_learning and learned is not None:
             # Applied at routing time only: nothing learned ever enters a graph cache key.
             extra_kwargs["learned"] = learned
+        elevation_source = (
+            elevation_factory(resolved_cache_dir)
+            if elevation_factory is not None
+            else (ElevationSource(resolved_cache_dir) if elevation_enabled() else None)
+        )
+        if request.terrain != "any":
+            extra_kwargs["terrain"] = request.terrain
+            extra_kwargs["climb_of"] = _ascent_of(elevation_source)
         results = planner.build_loops(
             start=start_coord,
             targets_km=targets_km,
@@ -412,11 +432,6 @@ def execute_job(
                 description=desc,
             )
 
-        elevation_source = (
-            elevation_factory(resolved_cache_dir)
-            if elevation_factory is not None
-            else (ElevationSource(resolved_cache_dir) if elevation_enabled() else None)
-        )
         if elevation_source is not None:
             report("export", 0.95, "Počítám převýšení…")
         climbs = _route_climbs(results, elevation_source)

@@ -157,6 +157,12 @@ hodnocení). Výšky jsou z volných dlaždic SRTM (1° × 1°, asi 9 MB, z otev
 na AWS, bez klíče). Stáhnou se při prvním generování v okolí a pak se berou z mezipaměti. Bez
 internetu trasa převýšení jen nemá. Vypnout: `GARMIN_ROUTES_ELEVATION=0`.
 
+Volba **Kopce** v zadání („Je mi to jedno“ / „Spíš rovina“ / „Spíš kopce“) přeřadí kandidáty
+každého stylu a délky podle stoupání na kilometr, ještě než plánovač vybere varianty (0,03 bodu
+skóre za 1 m/km, nejvýš do 40 m/km). Bez výškových dat se volba neuplatní a průběh to řekne. AI
+hodnocení dostane přání jako `terrain` a kontrola kódu označí trasu, která mu neodpovídá (rovina:
+od 15 m/km, kopce: pod 10 m/km).
+
 ### Běhy: hvězdičky a přepočet
 
 - **Hvězdičky** (1–5) na stránce běhu: „Jak se ti běželo?“. Úseky běhu s 4–5 hvězdičkami plánovač
