@@ -3,6 +3,9 @@
 Úkoly z revize kódu ze 14. 12. 2026. Kdo je převezme, ať se řídí `CLAUDE.md`: žádné souřadnice,
 místa ani běhy uživatele, žádná síť v testech.
 
+Ve frontě API pracanta v ai_gate jsou body 1 až 4 a plánovač jako úkoly 11 až 15
+(14. 12. 2026, `ai-gate agent add`, strop 2 až 5 USD za úkol).
+
 ## Z revize (zbývá)
 
 1. **Seznam tras čte při každém dotazu všechny úlohy znovu.** `learning/registry.py`
