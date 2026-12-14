@@ -33,7 +33,7 @@ def main() -> None:
 @click.option(
     "--data",
     is_flag=True,
-    help="Smaže i aplikační data a cache (platformdirs) po dvojím potvrzení.",
+    help="Smaže i stažené mapy, dlaždice a cache po dvojím potvrzení (běhy zůstanou).",
 )
 @click.option("--dry-run", is_flag=True, help="Pouze vypíše položky ke smazání, nic nesmaže.")
 @click.option("-y", "--yes", is_flag=True, help="Přeskočí potvrzovací dotazy.")

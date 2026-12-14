@@ -59,7 +59,8 @@ def _summary(settings: Settings, route: RegisteredRoute) -> RouteSummary:
     )
 
 
-@router.get("", operation_id="list_routes")
+# The registry holds the owner's starts and routes: never shown in public mode.
+@router.get("", operation_id="list_routes", dependencies=[Depends(require_private)])
 def list_routes(
     settings: Annotated[Settings, Depends(get_settings)],
     registry: Annotated[RouteRegistry, Depends(get_registry)],

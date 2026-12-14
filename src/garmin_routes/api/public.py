@@ -130,7 +130,7 @@ def check_job_request(settings: Settings, payload: JobCreateRequest) -> None:
         raise _reject(422, f"Ve veřejném režimu jsou nejvýš {MAX_VARIANTS} varianty na krok.")
     if payload.radius_m is not None and payload.radius_m > MAX_RADIUS_M:
         raise _reject(422, f"Ve veřejném režimu je největší okruh mapy {MAX_RADIUS_M} m.")
-    if not _tiles_are_built(settings, payload.start.country_code):
+    if not _tiles_are_built(settings, payload):
         raise _reject(400, MSG_NO_TILES)
     _running, queued = count_active_jobs(settings.jobs_dir)
     # One worker runs one job at a time; the rest wait in the queue, and the queue is short.
@@ -138,10 +138,20 @@ def check_job_request(settings: Settings, payload: JobCreateRequest) -> None:
         raise _reject(429, MSG_BUSY)
 
 
-def _tiles_are_built(settings: Settings, country_code: str | None) -> bool:
-    """Same slug rule as the worker, so a job never starts a download in public mode."""
+def _tiles_are_built(settings: Settings, payload: JobCreateRequest) -> bool:
+    """Same rule as the worker, so a job never starts a download in public mode.
+
+    A start picked on the map or typed as coordinates has no country: like the worker, look for
+    built tiles that cover the area.
+    """
+    country_code = payload.start.country_code
     if not country_code:
-        return False
+        from garmin_routes.extract import OsmTileStore
+        from garmin_routes.models import Coordinate
+
+        radius_m = payload.radius_m or int(round(0.6 * payload.max_km * 1000))
+        center = Coordinate(lat=payload.start.lat, lon=payload.start.lon)
+        return OsmTileStore(settings.data_dir).find_tile_dir_for_area(center, radius_m) is not None
     entry = GEOFABRIK_REGIONS.get(country_code.strip().lower())
     if entry is None:
         return False

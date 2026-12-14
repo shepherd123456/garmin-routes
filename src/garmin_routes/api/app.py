@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import HTMLResponse, JSONResponse, Response
@@ -165,6 +166,10 @@ def create_app(
         allow_headers=["*"],
     )
 
+    trusted = _trusted_hosts(resolved_settings)
+    if trusted is not None:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted)
+
     if resolved_settings.public:
         assert resolved_settings.public_password is not None
         app.add_middleware(
@@ -219,3 +224,13 @@ def create_app(
             return HTMLResponse(MISSING_FRONTEND_HTML, status_code=503)
 
     return app
+
+
+def _trusted_hosts(settings: Settings) -> list[str] | None:
+    """Host names the private app answers to, or None for no check (public mode, any address)."""
+    if settings.public or "*" in settings.allowed_hosts or settings.host in ("0.0.0.0", "::"):
+        return None
+    hosts = list(settings.allowed_hosts)
+    if settings.host not in hosts:
+        hosts.append(settings.host)
+    return hosts

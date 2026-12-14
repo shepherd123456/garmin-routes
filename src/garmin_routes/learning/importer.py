@@ -174,13 +174,22 @@ def _extract_from_zip(data: bytes) -> tuple[bytes, str]:
     return inner_data, Path(chosen.filename).name
 
 
+def _gunzip_capped(data: bytes) -> bytes:
+    """Unpack a .gz upload, but never past MAX_ZIP_UNCOMPRESSED_BYTES (a small bomb is not RAM)."""
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+            unpacked = gz.read(MAX_ZIP_UNCOMPRESSED_BYTES + 1)
+    except (OSError, EOFError) as exc:
+        raise AnalysisError("Soubor .gz se nepodařilo rozbalit.") from exc
+    if len(unpacked) > MAX_ZIP_UNCOMPRESSED_BYTES:
+        raise AnalysisError("Záznam v souboru .gz je příliš velký.")
+    return unpacked
+
+
 def _read_single(data: bytes, filename: str) -> list[RawPoint]:
     """Detect and parse one activity file (FIT, FIT.gz, GPX or TCX), not a ZIP."""
     if _is_gzip(data):
-        try:
-            data = gzip.decompress(data)
-        except OSError as exc:
-            raise AnalysisError("Soubor .gz se nepodařilo rozbalit.") from exc
+        data = _gunzip_capped(data)
         if filename.lower().endswith(".gz"):
             filename = filename[: -len(".gz")]
 

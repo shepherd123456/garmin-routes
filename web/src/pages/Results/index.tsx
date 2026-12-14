@@ -12,6 +12,7 @@ import {
 } from "./copy"
 import {
   useAiReviewEnabled,
+  useHealthQuery,
   useJobRoutesQuery,
   useRouteReviewQuery,
   useRoutesQuery,
@@ -73,8 +74,10 @@ export function ResultsPage() {
   const progress = useJobProgress(jobId)
   const isDone = progress.status?.state === "done"
   const routesQuery = useJobRoutesQuery(jobId, isDone)
-  // The registry knows the names the user gave the routes and their status.
-  const registryQuery = useRoutesQuery()
+  // The registry knows the names the user gave the routes and their status. It is the owner's,
+  // so in public mode the page does not ask for it.
+  const health = useHealthQuery()
+  const registryQuery = useRoutesQuery(undefined, health.data !== undefined && !health.data.public)
   const aiReviewEnabled = useAiReviewEnabled()
   const reviewQuery = useRouteReviewQuery(jobId, aiReviewEnabled && isDone)
   const aiVerdicts = useMemo(

@@ -975,3 +975,16 @@ def test_only_the_time_around_a_missing_stretch_counts_as_running_it() -> None:
     unknown = replace(match, edge_path=path, point_edges=[None] * len(trace.t))
     events, _ = detect_events(trace, unknown, plan, GRAPH, ContextIndex([]))
     assert "skipped_segment" not in [e.kind for e in events]
+
+
+def test_a_gzip_bomb_is_refused_without_unpacking_it_all(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gzip
+
+    from garmin_routes.learning import importer
+
+    monkeypatch.setattr(importer, "MAX_ZIP_UNCOMPRESSED_BYTES", 1000)
+    bomb = gzip.compress(b"\0" * 100_000)
+    with pytest.raises(AnalysisError, match="příliš velký"):
+        read_points(bomb, "run.fit.gz")

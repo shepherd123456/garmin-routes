@@ -132,16 +132,22 @@ def collect_clean_targets(
             _add_project_target(targets, web_dir / "web.zip", root, "výstupy")
 
     if include_data:
-        data_dirs = [
-            ("app-data", Path(platformdirs.user_data_dir("garmin-routes"))),
+        # Only what can be downloaded again: the OSM extracts, the tiles built from them and the
+        # cache. The app data folder also holds the runner's runs, learned data and routes
+        # (learning.sqlite, runs/, jobs/): those are never touched here.
+        app_data = Path(platformdirs.user_data_dir("garmin-routes"))
+        data_items: list[tuple[str, Path]] = [
             ("app-cache", Path(platformdirs.user_cache_dir("garmin-routes"))),
+            ("map tiles", app_data / "tiles"),
         ]
-        seen_data: set[Path] = set()
-        for label, dpath in data_dirs:
-            resolved = dpath.resolve()
-            if not dpath.exists() or resolved in seen_data or resolved in targets:
+        if app_data.is_dir():
+            data_items += [("OSM extract", p) for p in sorted(app_data.glob("*.pbf"))]
+        for label, dpath in data_items:
+            if not dpath.exists():
                 continue
-            seen_data.add(resolved)
+            resolved = dpath.resolve()
+            if resolved in targets:
+                continue
             targets[resolved] = CleanTarget(
                 resolved, f"{resolved} ({label})", "data", _compute_size(resolved)
             )

@@ -68,6 +68,9 @@ def test_zip_excludes_caches_and_includes_dist_and_sources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     proj = _make_fake_project(tmp_path)
+    for personal in ("Morning_Run.FIT", "learning.sqlite", "plan.geojson", "logs/web.txt"):
+        (proj / personal).parent.mkdir(parents=True, exist_ok=True)
+        (proj / personal).write_bytes(b"personal")
     monkeypatch.chdir(proj)
     runner = CliRunner()
 
@@ -97,6 +100,8 @@ def test_zip_excludes_caches_and_includes_dist_and_sources(
     assert not any(n.endswith(".log") for n in names)
     assert not any(n.endswith(".gpx") for n in names)
     assert not any(n.endswith(".tsbuildinfo") for n in names)
+    assert not any(n.lower().endswith((".fit", ".sqlite", ".geojson")) for n in names)
+    assert not any("/logs/" in n for n in names)
     assert "garmin_routes/package-lock.json" not in names
 
 
@@ -191,7 +196,13 @@ def test_clean_outputs_and_data_with_two_confirmations(
     fake_data.mkdir()
     fake_cache.mkdir()
     (fake_data / "czech.osm.pbf").write_bytes(b"pbfdata")
+    (fake_data / "tiles").mkdir()
+    (fake_data / "tiles" / "t.parquet").write_bytes(b"parquet")
     (fake_cache / "tile.parquet").write_bytes(b"parquet")
+    # The runner's own data lives next to the maps and must survive.
+    (fake_data / "learning.sqlite").write_bytes(b"db")
+    (fake_data / "runs" / "r1").mkdir(parents=True)
+    (fake_data / "jobs" / "j1").mkdir(parents=True)
 
     monkeypatch.setattr("platformdirs.user_data_dir", lambda *a, **kw: str(fake_data))
     monkeypatch.setattr("platformdirs.user_cache_dir", lambda *a, **kw: str(fake_cache))
@@ -206,8 +217,12 @@ def test_clean_outputs_and_data_with_two_confirmations(
 
     accepted = runner.invoke(main, ["clean", "--outputs", "--data"], input="y\ny\n")
     assert accepted.exit_code == 0, accepted.output
-    assert not fake_data.exists()
+    assert not (fake_data / "czech.osm.pbf").exists()
+    assert not (fake_data / "tiles").exists()
     assert not fake_cache.exists()
+    assert (fake_data / "learning.sqlite").read_bytes() == b"db"
+    assert (fake_data / "runs" / "r1").is_dir()
+    assert (fake_data / "jobs" / "j1").is_dir()
     assert not (proj / "routes_x").exists()
     assert not (proj / "root_route.gpx").exists()
 

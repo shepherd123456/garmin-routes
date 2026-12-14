@@ -26,7 +26,12 @@ EXCLUDED_DIRS = {
     ".pytest_cache",
     ".ruff_cache",
 }
-EXCLUDED_EXTENSIONS = (".log", ".graphml", ".gpx", ".zip", ".tsbuildinfo")
+# Run records, tracks, databases and map data are personal or downloadable: never archived.
+EXCLUDED_EXTENSIONS = (
+    ".log", ".graphml", ".gpx", ".zip", ".tsbuildinfo",
+    ".fit", ".tcx", ".kml", ".kmz", ".geojson", ".sqlite", ".sqlite3", ".db",
+    ".pbf", ".osm", ".hgt", ".bundle",
+)
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Google API klíč", re.compile(r"AIza[0-9A-Za-z_-]{35}")),
     (
@@ -70,7 +75,7 @@ def _should_exclude_dir(
         return True
     if name.startswith(".aider"):
         return True
-    if rel_dir == Path(".") and (name == "cache" or name.startswith("routes")):
+    if rel_dir == Path(".") and (name in ("cache", "logs") or name.startswith("routes")):
         return True
     if rel_dir == Path("web") and name == "dist" and no_dist:
         return True
@@ -89,7 +94,7 @@ def _should_exclude_file(
         return True
     if name.startswith(".aider"):
         return True
-    if name.endswith(EXCLUDED_EXTENSIONS):
+    if name.lower().endswith(EXCLUDED_EXTENSIONS):
         return True
     if (
         rel_dir == Path(".")

@@ -227,8 +227,12 @@ def execute_job(
     map_data_dir: Path | None = None,
     cache_dir: Path | None = None,
     elevation_factory: Callable[[Path], ElevationSource | None] | None = None,
+    register_routes: bool = True,
 ) -> None:
-    """Execute a route-generation job and persist status, GPX, GeoJSON, and ZIP artifacts."""
+    """Execute a route-generation job and persist status, GPX, GeoJSON, and ZIP artifacts.
+
+    `register_routes=False` (public mode) keeps strangers' loops out of the owner's "Moje trasy".
+    """
     resolved_map_data_dir = (
         map_data_dir
         if map_data_dir is not None
@@ -317,10 +321,11 @@ def execute_job(
 
         marks["graph"] = time.perf_counter()
         registry: RouteRegistry | None = None
-        try:
-            registry = RouteRegistry(LearningStore(data_dir / "learning.sqlite"))
-        except Exception:  # noqa: BLE001
-            logger.warning("Failed to open route registry for job %s", job_id, exc_info=True)
+        if register_routes:
+            try:
+                registry = RouteRegistry(LearningStore(data_dir / "learning.sqlite"))
+            except Exception:  # noqa: BLE001
+                logger.warning("Failed to open route registry for job %s", job_id, exc_info=True)
 
         landmarks: list[Any] = []
         try:
@@ -504,10 +509,20 @@ def run_job_task(
     request_dict: dict[str, Any],
     job_dir_str: str,
     data_dir_str: str,
+    public: bool = False,
 ) -> None:
     """Picklable ProcessPoolExecutor entrypoint for a route generation job."""
     request = JobCreateRequest.model_validate(request_dict)
-    execute_job(job_id, request, Path(job_dir_str), Path(data_dir_str))
+    data_dir = Path(data_dir_str)
+    # Map tiles come from the same data folder the data builds and /api/data/status use.
+    execute_job(
+        job_id,
+        request,
+        Path(job_dir_str),
+        data_dir,
+        map_data_dir=data_dir,
+        register_routes=not public,
+    )
 
 
 def execute_data_build(

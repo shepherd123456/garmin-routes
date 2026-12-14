@@ -151,7 +151,7 @@ def test_requests_without_credentials_get_401_and_a_challenge(tmp_path: Path) ->
 
 def test_valid_credentials_pass(tmp_path: Path) -> None:
     client, _ = _make(tmp_path)
-    assert client.get("/api/routes", headers=AUTH).status_code == 200
+    assert client.get("/api/data/status", headers=AUTH).status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -346,8 +346,14 @@ def test_personal_and_costly_endpoints_are_disabled(tmp_path: Path) -> None:
 
 def test_read_only_endpoints_still_work(tmp_path: Path) -> None:
     client, _ = _make(tmp_path)
-    assert client.get("/api/routes", headers=AUTH).status_code == 200
     assert client.get("/api/data/status", headers=AUTH).status_code == 200
+
+
+def test_the_owners_routes_and_starts_stay_private(tmp_path: Path) -> None:
+    client, _ = _make(tmp_path)
+    resp = client.get("/api/routes", headers=AUTH)
+    assert resp.status_code == 403
+    assert "start" not in resp.text
 
 
 # ----------------------------------------------------------------- no leaks
@@ -401,7 +407,7 @@ def test_security_headers_are_on_every_response(tmp_path: Path) -> None:
     client, _ = _make(tmp_path)
     for resp in (
         client.get("/api/health"),
-        client.get("/api/routes", headers=AUTH),
+        client.get("/api/data/status", headers=AUTH),
         client.get("/api/routes"),  # the 401 too
     ):
         assert resp.headers["x-content-type-options"] == "nosniff"
@@ -455,3 +461,17 @@ def test_geocode_results_are_cached_for_a_day(monkeypatch: pytest.MonkeyPatch) -
 def test_user_agent_carries_the_contact_address() -> None:
     assert geocode_user_agent(None) == USER_AGENT
     assert geocode_user_agent(" me@example.com ") == "garmin-routes/0.1.0 (me@example.com)"
+
+
+@pytest.mark.parametrize("covered", [True, False])
+def test_a_start_without_a_country_uses_the_tiles_that_cover_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, covered: bool
+) -> None:
+    from garmin_routes.extract import OsmTileStore
+
+    found = tmp_path / "tiles" / SLUG if covered else None
+    monkeypatch.setattr(OsmTileStore, "find_tile_dir_for_area", lambda *_a: found)
+    client, _ = _make(tmp_path)
+    start = {"lat": 49.59, "lon": 17.25, "label": "49.59, 17.25", "country_code": None}
+    resp = client.post("/api/jobs", json=_job(start=start), headers=AUTH)
+    assert resp.status_code == (202 if covered else 400), resp.text

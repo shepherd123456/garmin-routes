@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
 import click
 
@@ -11,7 +12,7 @@ from garmin_routes.exceptions import RoutePlannerError
 from garmin_routes.geocoding import NominatimGeocoder
 from garmin_routes.gpx import GpxExporter
 from garmin_routes.models import Waypoint
-from garmin_routes.osm import OsmGraphLoader
+from garmin_routes.osm import OsmGraphLoader, get_cache_dir, make_cache_key
 from garmin_routes.routing import RoutePlanner
 
 
@@ -28,7 +29,11 @@ from garmin_routes.routing import RoutePlanner
 )
 @click.option("--keep-order", is_flag=True)
 @click.option("--radius", type=int, default=5000, show_default=True)
-@click.option("--cache", default="olomouc_osm.graphml", show_default=True)
+@click.option(
+    "--cache",
+    default=None,
+    help="GraphML cache; default: one file per start and radius in the app cache folder.",
+)
 @click.option("--name", default=None)
 @click.option("-o", "--out", default="trasa.gpx", show_default=True)
 @click.option("-v", "--verbose", is_flag=True)
@@ -40,7 +45,7 @@ def main(
     mode: str,
     keep_order: bool,
     radius: int,
-    cache: str,
+    cache: str | None,
     name: str | None,
     out: str,
     verbose: bool,
@@ -76,7 +81,12 @@ def main(
         sys.exit(1)
 
     try:
-        graph = OsmGraphLoader().load(start_coord, radius, cache)
+        cache_path = (
+            Path(cache)
+            if cache
+            else get_cache_dir() / f"{make_cache_key(start_coord, radius)}.graphml"
+        )
+        graph = OsmGraphLoader().load(start_coord, radius, cache_path)
         click.echo(f"Graf: {graph.number_of_nodes()} uzlu, {graph.number_of_edges()} hran")
         planner = RoutePlanner(graph)
         route = planner.build_route(
@@ -94,7 +104,7 @@ def main(
         click.echo("Nic se neveslo do --target-km. Zvys ho.", err=True)
         sys.exit(1)
 
-    route_name = name or f"Olomouc {route.length_km:.1f} km"
+    route_name = name or f"{start.split(',')[0].strip()} {route.length_km:.1f} km"
     GpxExporter().write(out, route_name, route)
     click.echo(
         f"\nHotovo: {out} | {route.length_km:.2f} km | "

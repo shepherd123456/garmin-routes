@@ -969,3 +969,86 @@ def test_an_unreadable_registry_deletes_no_job(tmp_path: Path) -> None:
 
     assert cleanup_expired_jobs(settings) == []
     assert (settings.jobs_dir / "oldjob").is_dir()
+
+
+def _olomouc_request() -> JobCreateRequest:
+    return JobCreateRequest(
+        start=StartPoint(lat=49.5938, lon=17.2509, label="Olomouc", country_code="cz"),
+        min_km=10.0,
+        max_km=12.0,
+        steps=2,
+        profiles=["nature"],
+        variants=1,
+    )
+
+
+@pytest.mark.parametrize("register", [True, False])
+def test_public_jobs_stay_out_of_the_owners_route_list(tmp_path: Path, register: bool) -> None:
+    from garmin_routes.learning.registry import RouteRegistry
+    from garmin_routes.learning.store import LearningStore
+
+    execute_job(
+        job_id="job123",
+        request=_olomouc_request(),
+        job_dir=tmp_path / "jobs" / "job123",
+        data_dir=tmp_path,
+        loader_factory=lambda _data_dir: _FakeLoader(),
+        planner_factory=lambda g: _FakePlanner(g),
+        register_routes=register,
+    )
+    assert read_status(tmp_path / "jobs" / "job123").state == "done"
+    listed = RouteRegistry(LearningStore(tmp_path / "learning.sqlite")).list_routes(None)
+    assert len(listed) == (1 if register else 0)
+
+
+class _BreakingOnce(ThreadPoolExecutor):
+    """A pool whose first submit fails the way a pool with a crashed worker does."""
+
+    made = 0
+
+    def __init__(self) -> None:
+        super().__init__(max_workers=1)
+        type(self).made += 1
+        self.broken = type(self).made == 1
+
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+        if self.broken:
+            from concurrent.futures.process import BrokenProcessPool
+
+            raise BrokenProcessPool("a worker died")
+        return super().submit(fn, *args, **kwargs)
+
+
+def test_a_broken_worker_pool_is_replaced_and_the_job_says_public(tmp_path: Path) -> None:
+    calls: list[tuple[Any, ...]] = []
+    _BreakingOnce.made = 0
+    settings = Settings(data_dir=tmp_path, public=True, public_password="long-enough")
+    runner = ProcessJobRunner(
+        settings=settings,
+        executor_factory=_BreakingOnce,
+        job_task_fn=lambda *args: calls.append(args),
+    )
+    job_dir = tmp_path / "jobs" / "job1"
+    job_dir.mkdir(parents=True)
+    runner.submit("job1", _olomouc_request(), job_dir)
+    for _ in range(100):
+        if calls:
+            break
+        time.sleep(0.01)
+    assert _BreakingOnce.made == 2
+    assert calls and calls[0][-1] is True  # the job knows it runs in public mode
+
+
+def test_a_job_that_cannot_be_scheduled_is_marked_failed(tmp_path: Path) -> None:
+    class _AlwaysBroken(ThreadPoolExecutor):
+        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+            from concurrent.futures.process import BrokenProcessPool
+
+            raise BrokenProcessPool("a worker died")
+
+    runner = ProcessJobRunner(settings=Settings(data_dir=tmp_path), executor_factory=_AlwaysBroken)
+    job_dir = tmp_path / "jobs" / "job1"
+    job_dir.mkdir(parents=True)
+    with pytest.raises(RuntimeError):
+        runner.submit("job1", _olomouc_request(), job_dir)
+    assert read_status(job_dir).state == "error"

@@ -5,7 +5,7 @@ import logging
 import multiprocessing
 import threading
 from collections.abc import Callable
-from concurrent.futures import Executor, Future, ProcessPoolExecutor
+from concurrent.futures import BrokenExecutor, Executor, Future, ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -74,17 +74,34 @@ class ProcessJobRunner:
                 self._executor = self._executor_factory()
             return self._executor
 
+    def _submit(self, fn: Callable[..., Any], *args: Any) -> Future[Any]:
+        """Submit to the pool; a pool broken by a crashed worker is replaced once."""
+        try:
+            return self._get_executor().submit(fn, *args)
+        except BrokenExecutor:
+            logger.warning("Worker pool was broken (a worker crashed); starting a new one")
+            with self._lock:
+                broken, self._executor = self._executor, None
+            if broken is not None:
+                broken.shutdown(wait=False, cancel_futures=True)
+            return self._get_executor().submit(fn, *args)
+
     def submit(self, job_id: str, request: JobCreateRequest, job_dir: Path) -> None:
         """Clean up expired jobs and schedule `job_id` on the worker pool."""
         cleanup_expired_jobs(self._settings)
-        executor = self._get_executor()
-        future = executor.submit(
-            self._job_task_fn,
-            job_id,
-            request.model_dump(),
-            str(job_dir),
-            str(self._settings.data_dir),
-        )
+        try:
+            future = self._submit(
+                self._job_task_fn,
+                job_id,
+                request.model_dump(),
+                str(job_dir),
+                str(self._settings.data_dir),
+                self._settings.public,
+            )
+        except Exception as exc:
+            # Never leave a job "queued" for ever when it could not even be scheduled.
+            self._fail(job_dir, exc)
+            raise
         future.add_done_callback(lambda fut: self._on_job_done(job_id, job_dir, fut))
 
     def _on_job_done(self, job_id: str, job_dir: Path, future: Future[Any]) -> None:
@@ -98,6 +115,10 @@ class ProcessJobRunner:
                 return
         except Exception:  # noqa: BLE001
             pass
+        self._fail(job_dir, exc)
+
+    @staticmethod
+    def _fail(job_dir: Path, exc: BaseException) -> None:
         write_status(
             job_dir,
             JobStatus(
@@ -113,7 +134,7 @@ class ProcessJobRunner:
         self, run_id: str, run_dir: Path, filename: str, route_id: str | None
     ) -> None:
         """Schedule the analysis of an uploaded run on the worker pool."""
-        future = self._get_executor().submit(
+        future = self._submit(
             self._analysis_task_fn,
             run_id,
             str(run_dir),
@@ -164,8 +185,7 @@ class ProcessJobRunner:
                 "building",
                 f"Queued tile cache build for {region_path} (about 20 minutes, once)...",
             )
-            executor = self._get_executor()
-            future = executor.submit(
+            future = self._submit(
                 self._data_task_fn,
                 country,
                 region_path,

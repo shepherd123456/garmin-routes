@@ -298,3 +298,15 @@ def test_read_status_retries_and_falls_back_to_last_known(
     # Persistent FileNotFoundError returns last_known if provided
     status_path.unlink()
     assert read_status(job_dir, last_known=prev) == prev
+
+
+def test_a_foreign_host_name_gets_no_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A page that points its own domain at 127.0.0.1 (DNS rebinding) sends its own Host.
+    monkeypatch.delenv("GARMIN_ROUTES_ALLOWED_HOSTS")
+    client = TestClient(
+        create_app(settings=Settings(data_dir=tmp_path), job_runner=FakeJobRunner()),
+        base_url="http://127.0.0.1:8004",
+    )
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/health", headers={"host": "localhost:8004"}).status_code == 200
+    assert client.get("/api/runs", headers={"host": "evil.example:8004"}).status_code == 400

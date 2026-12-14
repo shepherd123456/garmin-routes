@@ -29,6 +29,8 @@ function parseJobStatusEvent(raw: string): JobStatus | null {
   }
 }
 
+export const RECONNECT_DELAY_MS = 3000
+
 export function useJobProgress(jobId: string | undefined): UseJobProgressResult {
   const queryClient = useQueryClient()
   const statusQuery = useJobStatusQuery(jobId)
@@ -45,6 +47,7 @@ export function useJobProgress(jobId: string | undefined): UseJobProgressResult 
     }
 
     const source = new EventSource(jobEventsUrl(jobId))
+    let reconnect: ReturnType<typeof setTimeout> | undefined
 
     const handlePayload = (event: MessageEvent<string>) => {
       const next = parseJobStatusEvent(event.data)
@@ -60,10 +63,14 @@ export function useJobProgress(jobId: string | undefined): UseJobProgressResult 
     source.onerror = () => {
       source.close()
       void refetch()
+      // The job may still be running (server restart, sleep, a dropped connection): listen
+      // again after a pause, so the page never stays on "running" for good.
+      reconnect = setTimeout(() => setRetryTick((prev) => prev + 1), RECONNECT_DELAY_MS)
     }
 
     return () => {
       source.close()
+      clearTimeout(reconnect)
     }
   }, [jobId, isTerminal, isNotFound, retryTick, queryClient, refetch])
 
