@@ -29,6 +29,7 @@ from garmin_routes.api.storage import (
     resolve_route_download_filename,
     write_status,
 )
+from garmin_routes.learning.registry import PUBLIC_MARKER
 
 router = APIRouter(prefix="/api", tags=["jobs"])
 
@@ -69,6 +70,8 @@ def create_job(
         job_dir = resolve_job_dir(settings.jobs_dir, job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         (job_dir / "request.json").write_text(payload.model_dump_json(indent=2), encoding="utf-8")
+        if settings.public:
+            (job_dir / PUBLIC_MARKER).touch()
 
         initial_status = JobStatus(
             state="queued",

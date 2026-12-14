@@ -13,6 +13,8 @@ from garmin_routes.learning.store import LearningStore
 STATUSES: tuple[str, ...] = ("proposed", "chosen", "ran", "learned")
 _ORDER: dict[str, int] = {status: idx for idx, status in enumerate(STATUSES)}
 USER_TITLE_LIMIT = 80
+# A job made in public mode carries this file: its routes are a stranger's, never the owner's.
+PUBLIC_MARKER = "public"
 
 
 class RouteNotFoundError(KeyError):
@@ -214,9 +216,13 @@ class RouteRegistry:
 
         if not jobs_dir.is_dir():
             return 0
+        with self._store._connect() as conn:  # noqa: SLF001
+            rows = conn.execute("SELECT DISTINCT job_id FROM routes").fetchall()
+        known = {str(row["job_id"]) for row in rows}
         added = 0
         for job_dir in sorted(jobs_dir.iterdir()):
-            if not job_dir.is_dir():
+            # Jobs already in the registry are not parsed again; public jobs belong to strangers.
+            if not job_dir.is_dir() or job_dir.name in known or (job_dir / PUBLIC_MARKER).exists():
                 continue
             geojson_path = job_dir / "routes.geojson"
             if not geojson_path.is_file():

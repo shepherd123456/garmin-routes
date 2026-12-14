@@ -242,6 +242,8 @@ def test_a_job_within_limits_is_accepted(tmp_path: Path) -> None:
     resp = client.post("/api/jobs", json=_job(), headers=AUTH)
     assert resp.status_code == 202
     assert len(runner.calls) == 1
+    # Marked as a stranger's job, so it never joins the owner's route list.
+    assert (tmp_path / "jobs" / resp.json()["job_id"] / "public").is_file()
 
 
 def test_public_jobs_never_use_personal_learning(tmp_path: Path) -> None:

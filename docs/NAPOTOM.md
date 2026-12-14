@@ -8,9 +8,8 @@ Ve frontě API pracanta v ai_gate jsou body 1 až 4 a plánovač jako úkoly 11 
 
 ## Z revize (zbývá)
 
-1. **Seznam tras čte při každém dotazu všechny úlohy znovu.** `learning/registry.py`
-   `sync_from_jobs` parsuje každý `routes.geojson` při každém `GET /api/routes` a nahrání běhu.
-   Návrh: úlohy už zapsané v registru přeskočit dřív, než se parsují.
+1. ~~Seznam tras čte při každém dotazu všechny úlohy znovu.~~ Hotovo: známé úlohy se přeskočí a úlohy
+   z veřejného režimu (soubor `public` ve složce úlohy) se do registru nedostanou. Úkol 11 zrušen.
 2. **„Doporučená“ trasa ve výsledcích se počítá vlastním vzorcem webu.** `web/src/pages/Results/utils.ts`
    nebere v úvahu požadovaný rozsah délky a může se rozcházet s plánovačem i s AI hodnocením.
    Návrh: pořadí posílat ze serveru.

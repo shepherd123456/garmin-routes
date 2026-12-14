@@ -610,6 +610,32 @@ def test_old_jobs_are_migrated_lazily_and_only_once(tmp_path: Path) -> None:
     assert len(registry.list_routes()) == 1
 
 
+def test_known_jobs_are_not_parsed_again_and_public_jobs_never_join(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from garmin_routes.api.schemas import RoutesGeoJson
+    from garmin_routes.learning.registry import PUBLIC_MARKER
+
+    jobs_dir = tmp_path / "jobs"
+    _old_job(jobs_dir, "oldjob1", "oldjob1-nature-1")
+    _old_job(jobs_dir, "stranger", "stranger-nature-1")
+    (jobs_dir / "stranger" / PUBLIC_MARKER).touch()
+    registry = _registry(tmp_path)
+    assert registry.sync_from_jobs(jobs_dir) == 1
+
+    parsed: list[str] = []
+    original = RoutesGeoJson.model_validate_json.__func__  # type: ignore[attr-defined]
+
+    def counting(cls: type, data: str, *args: object, **kwargs: object) -> object:
+        parsed.append(data)
+        return original(cls, data, *args, **kwargs)
+
+    monkeypatch.setattr(RoutesGeoJson, "model_validate_json", classmethod(counting))
+    assert registry.sync_from_jobs(jobs_dir) == 0
+    assert parsed == []
+    assert [r.route_id for r in registry.list_routes()] == ["oldjob1-nature-1"]
+
+
 # ---------------------------------------------------------------------------
 # Worker registers routes end-to-end
 # ---------------------------------------------------------------------------
