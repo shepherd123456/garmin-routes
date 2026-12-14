@@ -96,6 +96,7 @@ export function MapLibreProvider({
   showOtherRoutes = false,
   interactive,
   fitBoundsPadding,
+  thumbnail = false,
   onMapClick,
   onSelectRoute,
 }: MapProviderProps) {
@@ -141,12 +142,16 @@ export function MapLibreProvider({
   const casingFilter = selectedRouteId ? selectedFilter : unselectedFilter
 
   const kmMarkers = useMemo(() => {
-    if (!selectedRouteId) return []
+    if (!selectedRouteId || thumbnail) return []
     const selected = routeCollection.features.find(
       (feature) => feature.properties.id === selectedRouteId,
     )
     return selected ? computeKmMarkers(selected.geometry.coordinates) : []
-  }, [routeCollection, selectedRouteId])
+  }, [routeCollection, selectedRouteId, thumbnail])
+
+  // Until the runner moves the map, it keeps the routes in view when its box changes size
+  // (cards in a grid get their final width after the map has already started).
+  const userMovedRef = useRef(false)
 
   const fitToRoutes = useCallback(() => {
     const map = mapRef.current
@@ -211,6 +216,19 @@ export function MapLibreProvider({
         onLoad={() => {
           setLoaded(true)
           fitToRoutes()
+          if (thumbnail) {
+            // Folded behind its (i) button: the open line would cover a fifth of a preview.
+            mapRef.current
+              ?.getContainer()
+              .querySelector(".maplibregl-ctrl-attrib")
+              ?.classList.remove("maplibregl-compact-show")
+          }
+        }}
+        onMoveStart={(event) => {
+          if (event.originalEvent) userMovedRef.current = true
+        }}
+        onResize={() => {
+          if (!userMovedRef.current) fitToRoutes()
         }}
         onClick={handleClick}
         cursor={onMapClick ? "crosshair" : "pointer"}

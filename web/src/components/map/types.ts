@@ -33,6 +33,8 @@ export interface MapProviderProps {
   showOtherRoutes?: boolean
   interactive: boolean
   fitBoundsPadding: number
+  /** A small preview: no kilometre numbers, the attribution folded behind its (i) button. */
+  thumbnail?: boolean
   onMapClick?: (coord: MapCoordinate) => void
   onSelectRoute?: (routeId: string) => void
 }
@@ -55,6 +57,7 @@ export interface MapViewProps {
   showBasemapSwitcher?: boolean
   interactive?: boolean
   fitBoundsPadding?: number
+  thumbnail?: boolean
   className?: string
   provider?: MapProviderComponent
 }

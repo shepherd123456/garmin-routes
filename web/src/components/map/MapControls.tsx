@@ -2,7 +2,7 @@ import { Info } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { BasemapId, RouteProfile } from "@/stores/ui"
 import { useCartoKey } from "@/lib/queries"
-import { basemapOptions, getBasemapConfig } from "./basemaps"
+import { basemapOptions } from "./basemaps"
 import { PROFILE_COLORS, PROFILE_LABELS } from "./types"
 
 interface MapControlsProps {
@@ -23,7 +23,6 @@ export function MapControls({
   hasStart,
 }: MapControlsProps) {
   const cartoKey = useCartoKey()
-  const activeConfig = getBasemapConfig(basemap, cartoKey)
   const [infoOpen, setInfoOpen] = useState(false)
   const switcherContainerRef = useRef<HTMLDivElement | null>(null)
 
@@ -125,10 +124,6 @@ export function MapControls({
           )}
         </div>
       )}
-
-      <div className="pointer-events-none absolute right-2.5 bottom-1 z-10 hidden max-w-[60%] truncate rounded bg-background/75 px-1.5 py-0.5 text-[10px] text-muted-foreground sm:block">
-        {activeConfig.attribution}
-      </div>
     </>
   )
 }

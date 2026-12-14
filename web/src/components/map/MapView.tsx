@@ -24,6 +24,7 @@ export function MapView({
   showBasemapSwitcher = true,
   interactive = true,
   fitBoundsPadding = 40,
+  thumbnail = false,
   className,
   provider: Provider = MapLibreProvider,
 }: MapViewProps) {
@@ -60,6 +61,7 @@ export function MapView({
         showOtherRoutes={showOtherRoutes}
         interactive={interactive}
         fitBoundsPadding={fitBoundsPadding}
+        thumbnail={thumbnail}
         onMapClick={onMapClick}
         onSelectRoute={onSelectRoute}
       />

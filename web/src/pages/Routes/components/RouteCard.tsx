@@ -46,7 +46,8 @@ export function RouteCard({ route, routeGeoJson }: RouteCardProps) {
             interactive={false}
             showLegend={false}
             showBasemapSwitcher={false}
-            fitBoundsPadding={16}
+            fitBoundsPadding={20}
+            thumbnail
             className="h-32 w-full"
           />
         ) : (
