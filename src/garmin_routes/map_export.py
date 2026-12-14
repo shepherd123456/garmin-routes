@@ -79,12 +79,6 @@ def write_loops_map(
         show=False,
     ).add_to(fmap)
     folium.TileLayer(
-        "CartoDB positron",
-        name="CartoDB Positron",
-        overlay=False,
-        show=False,
-    ).add_to(fmap)
-    folium.TileLayer(
         tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
         attr=_ESRI_IMAGERY_ATTRIBUTION,
         name="Esri World Imagery",

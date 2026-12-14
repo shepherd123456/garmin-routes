@@ -4,7 +4,12 @@ import { Link, useParams } from "react-router"
 import { useShallow } from "zustand/react/shallow"
 import { buttonVariants } from "@/components/ui/button"
 import { jobRoutesZipUrl, type RouteFeature } from "@/lib/api"
-import { formatRoutesCountHeadline, mapErrorToPlainCzech, RESULTS_COPY } from "./copy"
+import {
+  formatMinWidthChip,
+  formatRoutesCountHeadline,
+  mapErrorToPlainCzech,
+  RESULTS_COPY,
+} from "./copy"
 import {
   useAiReviewEnabled,
   useJobRoutesQuery,
@@ -167,9 +172,16 @@ export function ResultsPage() {
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-5">
-          <h2 className="text-xl font-bold tracking-tight">
-            {formatRoutesCountHeadline(routeFeatures.length)}
-          </h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-xl font-bold tracking-tight">
+              {formatRoutesCountHeadline(routeFeatures.length)}
+            </h2>
+            {routesQuery.data?.min_path_width_m ? (
+              <span className="rounded-full border px-3 py-1 text-xs text-muted-foreground">
+                {formatMinWidthChip(routesQuery.data.min_path_width_m)}
+              </span>
+            ) : null}
+          </div>
           <a
             href={jobRoutesZipUrl(jobId)}
             download

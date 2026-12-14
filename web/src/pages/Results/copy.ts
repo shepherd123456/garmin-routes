@@ -135,6 +135,11 @@ export function formatRoutesCountHeadline(count: number): string {
   return `Nalezeno ${count} tras`
 }
 
+/** "Min. šířka cest: 1,5 m" for the width the job asked for. */
+export function formatMinWidthChip(metres: number): string {
+  return `Min. šířka cest: ${metres.toLocaleString("cs-CZ", { maximumFractionDigits: 1 })} m`
+}
+
 export function mapErrorToPlainCzech(raw: string | null | undefined): string {
   if (!raw || !raw.trim()) {
     return "Při zpracování došlo k neočekávané chybě."

@@ -351,7 +351,8 @@ class LoopsAndExtractTests(unittest.TestCase):
             )
             self.assertIn("OpenStreetMap", content)
             self.assertIn("OpenTopoMap", content)
-            self.assertIn("CartoDB Positron", content)
+            # CARTO tiles now need an API key; every layer here works without registration.
+            self.assertNotIn("cartocdn", content.lower())
             self.assertIn("Esri World Imagery", content)
 
     def test_local_map_server_serves_index_and_stops(self) -> None:

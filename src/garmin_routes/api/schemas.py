@@ -152,6 +152,8 @@ class StartFeature(BaseModel):
 class RoutesGeoJson(BaseModel):
     type: Literal["FeatureCollection"] = "FeatureCollection"
     features: list[RouteFeature | StartFeature]
+    # The minimum path width the job asked for (None for older jobs and for "any width").
+    min_path_width_m: float | None = None
 
 
 class TileCacheStatus(BaseModel):

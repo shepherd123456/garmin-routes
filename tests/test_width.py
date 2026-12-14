@@ -616,3 +616,13 @@ def test_cli_rejects_out_of_range_min_width(tmp_path: Path) -> None:
         ["--start", "49.59,17.25", "--min-width", "7", "--out-dir", str(tmp_path / "r")],
     )
     assert result.exit_code != 0
+
+
+def test_the_routes_say_which_minimum_width_the_job_asked_for() -> None:
+    from garmin_routes.api.worker import _build_routes_geojson
+
+    start = Coordinate(lat=49.5938, lon=17.2509)
+    results = _one_result(start, LoopProfile.NATURE)
+    wide = _build_routes_geojson("job", _job_request(min_path_width_m=2.0), results)
+    assert wide.min_path_width_m == 2.0
+    assert _build_routes_geojson("job", _job_request(), results).min_path_width_m is None

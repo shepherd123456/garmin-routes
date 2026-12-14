@@ -201,7 +201,8 @@ def _build_routes_geojson(
                 ),
             )
         )
-    return RoutesGeoJson(features=features)
+    min_width = float(request.min_path_width_m or 0.0)
+    return RoutesGeoJson(features=features, min_path_width_m=min_width if min_width > 0 else None)
 
 
 def _timing_line(job_id: str, started: float, marks: dict[str, float], total_s: float) -> str:

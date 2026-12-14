@@ -1173,6 +1173,8 @@ export interface components {
             type: "FeatureCollection";
             /** Features */
             features: (components["schemas"]["RouteFeature"] | components["schemas"]["StartFeature"])[];
+            /** Min Path Width M */
+            min_path_width_m?: number | null;
         };
         /** RunCreatedResponse */
         RunCreatedResponse: {

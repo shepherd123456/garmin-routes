@@ -91,10 +91,11 @@ Pozor na číslování: čísla etap v commitech nesedí s čísly souborů v `p
 
 ### Zbývá
 
-1. **Štítek „Min. šířka cest: N m“ u nadpisu výsledků** (`prompts/02`, bod 3): stav úlohy z API
-   neobsahuje původní zadání, takže to chce malou změnu backendu. Velikost: **malé**.
-2. **Podklad CartoDB v mapě z `garmin-loops-show`**: folium hlásí, že nově vyžaduje klíč.
-   **Neověřeno**, jestli vrstva ještě funguje. Velikost: **malé**.
+Nic. Doplněno později téhož dne:
+- štítek „Min. šířka cest: N m“ u nadpisu výsledků (`min_path_width_m` v GeoJSONu úlohy);
+- mapa z `garmin-loops-show` už nenabízí podklad CARTO, který nově chce klíč. Zůstávají
+  OpenStreetMap (výchozí, s hlavičkou referrer podle pravidel OSM), OpenTopoMap a Esri, vše bez
+  registrace a plateb.
 
 ## Už neplatí
 
