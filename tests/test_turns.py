@@ -517,3 +517,50 @@ def test_a_limited_leg_search_finds_the_same_way_as_a_full_one() -> None:
     retries = planner._leg_retries
     assert planner._edge_leg(start_idx, far, cost, None, 1e-9) == eg.path_to(full, far)
     assert planner._leg_retries == retries + 1
+
+
+def test_vectorised_edge_costs_equal_the_per_edge_cost_bit_for_bit() -> None:
+    import itertools
+
+    import numpy as np
+
+    from garmin_routes.config import (
+        LoopProfile,
+        compute_edge_cost,
+        edge_cost_features,
+        edge_costs,
+        profile_base_weight,
+    )
+
+    highways = [None, "path", "footway", ["footway", "residential"], "primary;track", "weird"]
+    edges = [
+        {
+            "highway": hw,
+            "footway": fw,
+            "sidewalk": sw,
+            "green_share": green,
+            "unpaved": unpaved,
+            "length": length,
+        }
+        for hw, fw, sw, green, unpaved, length in itertools.product(
+            highways, [None, "sidewalk"], [False, True], [0.0, 0.1999, 0.2, 0.73, 1.4],
+            [False, True], [0.3, 1.0, 37.25, 812.6],
+        )
+    ]
+    features = [edge_cost_features(e) for e in edges]
+    for profile in LoopProfile:
+        base = np.array(
+            [
+                profile_base_weight(hw, side and green < 0.2, profile)
+                for hw, side, green, _ in features
+            ]
+        )
+        fast = edge_costs(
+            np.array([max(1.0, e["length"]) for e in edges]),
+            base,
+            np.array([f[2] for f in features]),
+            np.array([f[3] for f in features]),
+            profile,
+        )
+        slow = [compute_edge_cost(e, profile) for e in edges]
+        assert fast.tolist() == slow, profile

@@ -21,8 +21,10 @@ from sklearn.cluster import DBSCAN, KMeans
 from garmin_routes.config import (
     MAX_MIN_PATH_WIDTH_M,
     LoopProfile,
-    compute_edge_cost,
+    edge_cost_features,
+    edge_costs,
     is_soft_surface,
+    profile_base_weight,
     resolve_edge_width,
 )
 from garmin_routes.edge_routing import (
@@ -232,6 +234,20 @@ class LoopResult:
     score: float | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _EdgeTable:
+    """Edges of the area graph (self-loops left out) with what every profile's cost needs."""
+
+    u_idx: list[int]
+    v_idx: list[int]
+    data: list[dict[str, Any]]
+    length_m: np.ndarray  # max(1, length), as compute_edge_cost uses it
+    green_share: np.ndarray
+    unpaved: np.ndarray
+    key_idx: np.ndarray  # index into keys: (highways, bare sidewalk), the highway weight's inputs
+    keys: list[tuple[tuple[str, ...], bool]]
+
+
 def _end_bearings(
     coords: Sequence[Coordinate], kx: float, ky: float
 ) -> tuple[float, float] | None:
@@ -306,6 +322,7 @@ class LoopPlanner:
         self._edge_start: EdgeSearch | None = None
         self._leg_retries = 0
         self._oriented_geometry: dict[tuple[int, int], list[Coordinate] | None] = {}
+        self._edge_table: _EdgeTable | None = None
         self._node_xy: np.ndarray = np.empty((0, 2), dtype=np.float64)
         self._kdtree: scipy.spatial.cKDTree | None = None
         self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
@@ -405,6 +422,7 @@ class LoopPlanner:
             self._graph.graph["crs"] = "epsg:4326"
 
         self._oriented_geometry = {}
+        self._edge_table = None
         self._node_ids = list(self._graph.nodes())
         self._node_to_idx = {nid: idx for idx, nid in enumerate(self._node_ids)}
         self._node_coords = [
@@ -627,6 +645,48 @@ class LoopPlanner:
             items[idx] = entry.items
         return cost, seconds, items
 
+    def _area_edge_table(self) -> _EdgeTable:
+        """The profile-independent part of every edge's cost, built once per area."""
+        if self._edge_table is not None:
+            return self._edge_table
+        if self._graph.is_multigraph():
+            edge_iter = ((u, v, data) for u, v, _, data in self._graph.edges(keys=True, data=True))
+        else:
+            edge_iter = ((u, v, data) for u, v, data in self._graph.edges(data=True))
+        key_ids: dict[tuple[tuple[str, ...], bool], int] = {}
+        u_list: list[int] = []
+        v_list: list[int] = []
+        data_list: list[dict[str, Any]] = []
+        lengths: list[float] = []
+        greens: list[float] = []
+        unpaved: list[bool] = []
+        key_idx: list[int] = []
+        for u, v, data in edge_iter:
+            u_idx = self._node_to_idx[u]
+            v_idx = self._node_to_idx[v]
+            if u_idx == v_idx:
+                continue
+            highways, is_sidewalk, green_share, is_unpaved = edge_cost_features(data)
+            key = (highways, is_sidewalk and green_share < 0.2)
+            u_list.append(u_idx)
+            v_list.append(v_idx)
+            data_list.append(data)
+            lengths.append(max(1.0, float(data.get("length", 1.0))))
+            greens.append(green_share)
+            unpaved.append(is_unpaved)
+            key_idx.append(key_ids.setdefault(key, len(key_ids)))
+        self._edge_table = _EdgeTable(
+            u_idx=u_list,
+            v_idx=v_list,
+            data=data_list,
+            length_m=np.asarray(lengths, dtype=np.float64),
+            green_share=np.asarray(greens, dtype=np.float64),
+            unpaved=np.asarray(unpaved, dtype=bool),
+            key_idx=np.asarray(key_idx, dtype=np.intp),
+            keys=list(key_ids),
+        )
+        return self._edge_table
+
     def _prepare_profile_graph(self, profile: LoopProfile) -> _ProfileGraph:
         n = len(self._node_ids)
         best_edges: dict[tuple[int, int], tuple[float, dict[str, Any]]] = {}
@@ -640,18 +700,24 @@ class LoopPlanner:
             edge_hits, node_hits = self._learned_coordinate_matches(learned)
         learned_by_pair: dict[tuple[int, int], LearnedEdge] = {}
 
-        if self._graph.is_multigraph():
-            edge_iter = ((u, v, data) for u, v, _, data in self._graph.edges(keys=True, data=True))
-        else:
-            edge_iter = ((u, v, data) for u, v, data in self._graph.edges(data=True))
+        table = self._area_edge_table()
+        base = np.array(
+            [profile_base_weight(hw, bare, profile) for hw, bare in table.keys], dtype=np.float64
+        )
+        costs = edge_costs(
+            table.length_m,
+            base[table.key_idx] if len(table.keys) else np.zeros(0),
+            table.green_share,
+            table.unpaved,
+            profile,
+        ).tolist()
+        node_ids = self._node_ids
 
-        for u, v, data in edge_iter:
-            u_idx = self._node_to_idx[u]
-            v_idx = self._node_to_idx[v]
-            if u_idx == v_idx:
-                continue
-            cost = float(compute_edge_cost(data, profile))
+        for u_idx, v_idx, data, cost in zip(
+            table.u_idx, table.v_idx, table.data, costs, strict=True
+        ):
             if learned is not None:
+                u, v = node_ids[u_idx], node_ids[v_idx]
                 entry = learned.edge_entry(u, v, _edge_way_id(data)) or edge_hits.get(
                     (u_idx, v_idx)
                 )

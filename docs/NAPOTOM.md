@@ -16,12 +16,14 @@ Ve frontě API pracanta v ai_gate jsou body 1 až 4 a plánovač jako úkoly 11 
    právě nestaví nebo nečte jiný proces. Vysvětleno komentářem v kódu, úkol 12 ve frontě zrušen.
 4. ~~Složka `prompts/`~~ Hotovo: přesunuta do `docs/history/prompts/` s README. Úkol 14 zrušen.
 
-## Plánovač tras (neudělané, limit)
+## Plánovač tras
 
-Měření rychlosti a kvality okruhů (`src/garmin_routes/routing`). Nejdřív profilovat cProfile na
-startu z olomouckého náměstí, pak měnit jen to, co ukáže profil. Výchozí stav:
-- 8 km a 12 km, 3 profily, okruh 7,2 km: asi 27 s;
-- otisk délek `[11.411, 8.5031, 7.9486, 7.9623, 12.6387, 7.5883, 12.3638, 12.4413, 8.154, 8.3657, 12.4323]`
-  má zůstat stejný, nebo se změna musí obhájit čísly.
+14. 12. 2026: profil (cProfile, 3 profily, 8 a 12 km) ukázal, že kromě hledání cest (Dijkstra, asi třetina
+času) se pro každý profil znovu rozebíraly značky všech hran. Teď se rozeberou jednou pro oblast
+a ceny pro profil se počítají vektorově, bit po bitu stejně (test `test_vectorised_edge_costs_...`).
+Čas procesoru 66 s → 53 s, délky okruhů beze změny. Úkol 15 ve frontě zrušen.
+
+Zbývá k zvážení: orientace geometrie hran (asi 5 s na první profil) by se dala odložit jen na hrany,
+které se opravdu použijí; samotné hledání cest je scipy.
 
 Odloženo také: nezávislá revize s Fable (až bude jasné, že týdenní limit stačí).

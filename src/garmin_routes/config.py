@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any
 
+import numpy as np
+
 
 class RouteMode(StrEnum):
     """Supported route optimization strategies for waypoint routing."""
@@ -278,74 +280,114 @@ def resolve_edge_width(edge_data: Mapping[str, Any]) -> tuple[float, str]:
     return estimate_width_m(edge_data), "estimate"
 
 
-def edge_cost_multiplier(edge_data: Mapping[str, Any], profile: LoopProfile) -> float:
-    """Compute the edge traversal cost multiplier for a given LoopProfile."""
-    highways = normalize_tag_values(edge_data.get("highway"))
+# Highway weights per profile. "footway" is missing on purpose: its weight depends on whether it
+# is a bare city sidewalk (see profile_base_weight).
+_NATURE_HIGHWAY_WEIGHTS: dict[str, float] = {
+    "path": 0.50,
+    "track": 0.55,
+    "bridleway": 0.55,
+    "pedestrian": 0.85,
+    "cycleway": 0.85,
+    "living_street": 1.05,
+    "residential": 1.35,
+    "unclassified": 1.30,
+    "service": 1.35,
+    "steps": 1.25,
+    "tertiary": 2.4,
+    "tertiary_link": 2.4,
+    "secondary": 4.5,
+    "secondary_link": 4.5,
+    "primary": 6.5,
+    "primary_link": 6.5,
+    "trunk": 7.0,
+    "trunk_link": 7.0,
+}
+_MIXED_HIGHWAY_WEIGHTS: dict[str, float] = {
+    "path": 0.75,
+    "track": 0.80,
+    "bridleway": 0.80,
+    "pedestrian": 0.85,
+    "cycleway": 0.88,
+    "living_street": 0.92,
+    "residential": 1.0,
+    "unclassified": 1.0,
+    "service": 1.1,
+    "steps": 1.35,
+    "tertiary": 1.4,
+    "tertiary_link": 1.4,
+    "secondary": 2.1,
+    "secondary_link": 2.1,
+    "primary": 3.0,
+    "primary_link": 3.0,
+    "trunk": 3.5,
+    "trunk_link": 3.5,
+}
+
+
+def edge_cost_features(edge_data: Mapping[str, Any]) -> tuple[tuple[str, ...], bool, float, bool]:
+    """The profile-independent inputs of the edge cost: highways, sidewalk, green share, unpaved."""
+    highways = tuple(normalize_tag_values(edge_data.get("highway")))
     footway_tags = normalize_tag_values(edge_data.get("footway"))
     is_sidewalk = "sidewalk" in footway_tags or bool(edge_data.get("sidewalk"))
     green_share = max(0.0, min(1.0, float(edge_data.get("green_share", 0.0))))
     is_unpaved = bool(edge_data.get("unpaved", False))
+    return highways, is_sidewalk, green_share, is_unpaved
 
+
+def profile_base_weight(
+    highways: tuple[str, ...], bare_sidewalk: bool, profile: LoopProfile
+) -> float:
+    """The highway part of the multiplier. bare_sidewalk: a sidewalk with green share below 0.2."""
     if profile == LoopProfile.FAR:
         if not highways:
             return 1.05
         return max(QUIET_HIGHWAY_WEIGHTS.get(hw, 1.05) for hw in highways)
-
     if profile == LoopProfile.NATURE:
-        hw_weights = {
-            "path": 0.50,
-            "track": 0.55,
-            "bridleway": 0.55,
-            "footway": 1.45 if (is_sidewalk and green_share < 0.2) else 0.65,
-            "pedestrian": 0.85,
-            "cycleway": 0.85,
-            "living_street": 1.05,
-            "residential": 1.35,
-            "unclassified": 1.30,
-            "service": 1.35,
-            "steps": 1.25,
-            "tertiary": 2.4,
-            "tertiary_link": 2.4,
-            "secondary": 4.5,
-            "secondary_link": 4.5,
-            "primary": 6.5,
-            "primary_link": 6.5,
-            "trunk": 7.0,
-            "trunk_link": 7.0,
-        }
-        base = max((hw_weights.get(hw, 1.25) for hw in highways), default=1.25)
+        weights, footway, default = _NATURE_HIGHWAY_WEIGHTS, (1.45 if bare_sidewalk else 0.65), 1.25
+    else:
+        weights, footway, default = _MIXED_HIGHWAY_WEIGHTS, (1.10 if bare_sidewalk else 0.80), 1.05
+    return max(
+        (footway if hw == "footway" else weights.get(hw, default) for hw in highways),
+        default=default,
+    )
+
+
+def edge_cost_multiplier(edge_data: Mapping[str, Any], profile: LoopProfile) -> float:
+    """Compute the edge traversal cost multiplier for a given LoopProfile."""
+    highways, is_sidewalk, green_share, is_unpaved = edge_cost_features(edge_data)
+    base = profile_base_weight(highways, is_sidewalk and green_share < 0.2, profile)
+    if profile == LoopProfile.FAR:
+        return base
+    if profile == LoopProfile.NATURE:
         multiplier = base * (1.0 - 0.65 * green_share)
         if is_unpaved:
             multiplier *= 0.72
         return max(0.15, multiplier)
-
-    # LoopProfile.MIXED
-    hw_weights = {
-        "path": 0.75,
-        "track": 0.80,
-        "bridleway": 0.80,
-        "footway": 1.10 if (is_sidewalk and green_share < 0.2) else 0.80,
-        "pedestrian": 0.85,
-        "cycleway": 0.88,
-        "living_street": 0.92,
-        "residential": 1.0,
-        "unclassified": 1.0,
-        "service": 1.1,
-        "steps": 1.35,
-        "tertiary": 1.4,
-        "tertiary_link": 1.4,
-        "secondary": 2.1,
-        "secondary_link": 2.1,
-        "primary": 3.0,
-        "primary_link": 3.0,
-        "trunk": 3.5,
-        "trunk_link": 3.5,
-    }
-    base = max((hw_weights.get(hw, 1.05) for hw in highways), default=1.05)
     multiplier = base * (1.0 - 0.35 * green_share)
     if is_unpaved:
         multiplier *= 0.88
     return max(0.30, multiplier)
+
+
+def edge_costs(
+    length_m: np.ndarray,
+    base: np.ndarray,
+    green_share: np.ndarray,
+    is_unpaved: np.ndarray,
+    profile: LoopProfile,
+) -> np.ndarray:
+    """compute_edge_cost for many edges at once, bit for bit the same numbers.
+
+    length_m is already max(1, length); base comes from profile_base_weight.
+    """
+    if profile == LoopProfile.FAR:
+        return length_m * base
+    green_k, unpaved_k, floor = (
+        (0.65, 0.72, 0.15) if profile == LoopProfile.NATURE else (0.35, 0.88, 0.30)
+    )
+    multiplier = base * (1.0 - green_k * green_share)
+    multiplier = np.where(is_unpaved, multiplier * unpaved_k, multiplier)
+    return length_m * np.maximum(floor, multiplier)
 
 
 def compute_edge_cost(edge_data: Mapping[str, Any], profile: LoopProfile) -> float:
