@@ -202,3 +202,12 @@ uv run garmin-tools clean --dry-run   # temporary files; --outputs, --data, --zi
 uv run garmin-tools zip               # a clean source archive
 uv run garmin-tools ai                # AI status and spending
 ```
+
+To move the project to another computer, `uv run grdev zip` writes one zip to
+`Downloads/pro_claude_gr`: the source as git keeps it, `uv.lock`, `web/package-lock.json`, the tool
+itself and `OBNOVA.md` (the steps to restore it). `--history` adds the whole git history as a bundle,
+`--check` unpacks the zip into a temporary folder, runs `uv sync` and the tests there and deletes it.
+The zip never carries `.env`, run records (`.fit`, `.gpx`), learned data, map caches, logs or
+outputs (the `private` list in `[tool.grdev]` in `pyproject.toml`); your runs and learned data live
+outside the project in the app's data folder. `grdev` is the developer tool the projects on this
+computer share (a copy of product_search's `psdev`).

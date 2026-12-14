@@ -43,10 +43,37 @@ garmin-loops = "garmin_routes.loops_cli:run"
 garmin-loops-show = "garmin_routes.show_cli:run"
 garmin-routes-web = "garmin_routes.api.main:run"
 garmin-tools = "garmin_routes.tools.cli:run"
+# The developer tool shared by the projects on this computer (copy of product_search's psdev).
+grdev = "grdev.tool:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = ["garmin_routes", "grdev"]
+
+# `uv run grdev zip` packs the project to bring it back on another computer (see src/grdev/tool.py).
+[tool.grdev]
+project = "garmin_routes"
+packages = ["garmin_routes", "grdev"]
+outbox = "pro_claude_gr"
+pack = []
+accept = ["uv", "run", "python", "-m", "garmin_routes.tools.acceptance"]
+server = "uv run garmin-routes-web"
+# Never in the zip: run records, tracks, learned data, caches, logs, outputs, anything with places.
+private = [
+    "*.fit", "*.gpx", "*.tcx", "*.kml", "*.kmz", "*.geojson", "*.graphml", "*.osm", "*.pbf",
+    "*.sqlite", "*.sqlite3", "*.db", "*.log", "*.zip", "*.bundle", "*.hgt", "*.tif",
+    "routes*", "cache", "logs", "data", "jobs", "runs", ".idea", ".vscode", "scratchpad",
+]
+zip_check = ["uv", "run", "pytest", "-q", "-x", "-p", "no:cacheprovider"]
+restore = [
+    "Nastavení: soubor .env se nepřenáší. Když ho potřebuješ (AI brána, klíč CARTO), vytvoř ho podle .env.example.",
+    "Moje data (běhy, naučené úseky, trasy) leží mimo projekt ve složce dat aplikace (Windows: %LOCALAPPDATA%\\garmin-routes) a nepřenáší se. Přenes je ručně, nebo začni bez nich.",
+    "Mapová data se při prvním použití stáhnou a postaví sama (asi 950 MB a 20 minut).",
+    "AI jde jen přes bránu ai_gate (samostatný projekt). Bez ní aplikace běží, jen bez AI.",
+]
 
 [dependency-groups]
 dev = [
@@ -57,6 +84,8 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+# A verbatim copy of the tool the projects share; product_search owns its style.
+extend-exclude = ["src/grdev"]
 target-version = "py312"
 
 [tool.ruff.lint]
