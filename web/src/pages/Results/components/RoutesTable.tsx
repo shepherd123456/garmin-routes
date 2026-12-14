@@ -28,6 +28,7 @@ interface RouteRow {
   max_dist_km: number
   overlap_pct: number
   hotspots_used: number
+  ascent_m?: number | null
   ai_score?: number
 }
 
@@ -58,6 +59,7 @@ type SortableColumn =
   | "max_dist_km"
   | "overlap_pct"
   | "hotspots_used"
+  | "ascent_m"
   | "ai_score"
 
 export function RoutesTable({
@@ -68,6 +70,8 @@ export function RoutesTable({
   aiVerdicts,
 }: RoutesTableProps) {
   const showAi = Boolean(aiVerdicts && aiVerdicts.size > 0)
+  // Older jobs have no elevation: the column shows only when some loop has it.
+  const showAscent = routes.some((route) => route.properties.ascent_m != null)
   const [sortKey, setSortKey] = useState<SortableColumn>("length_km")
   const [sortDesc, setSortDesc] = useState<boolean>(false)
 
@@ -89,9 +93,11 @@ export function RoutesTable({
       }))
 
     return [...filtered].sort((a, b) => {
-      // Loops the model did not score go last.
-      const valA = sortKey === "ai_score" ? (a.ai_score ?? -1) : a[sortKey]
-      const valB = sortKey === "ai_score" ? (b.ai_score ?? -1) : b[sortKey]
+      // Loops the model did not score (or without elevation) go last.
+      const valA =
+        sortKey === "ai_score" || sortKey === "ascent_m" ? (a[sortKey] ?? -1) : a[sortKey]
+      const valB =
+        sortKey === "ai_score" || sortKey === "ascent_m" ? (b[sortKey] ?? -1) : b[sortKey]
 
       let cmp = 0
       if (typeof valA === "string" && typeof valB === "string") {
@@ -162,6 +168,9 @@ export function RoutesTable({
                 {renderSortHeader("unpaved_pct", RESULTS_COPY.table.columns.unpavedPct)}
                 {renderSortHeader("max_dist_km", RESULTS_COPY.table.columns.maxDistKm)}
                 {renderSortHeader("overlap_pct", RESULTS_COPY.table.columns.overlapPct)}
+                {showAscent
+                  ? renderSortHeader("ascent_m", RESULTS_COPY.table.columns.ascentM)
+                  : null}
                 {renderSortHeader("hotspots_used", RESULTS_COPY.table.columns.hotspots)}
                 {showAi ? renderSortHeader("ai_score", AI_REVIEW_COPY.tableColumn) : null}
                 <TableHead>{RESULTS_COPY.table.columns.actions}</TableHead>
@@ -216,6 +225,13 @@ export function RoutesTable({
                     <TableCell>
                       <span className="tabular-nums">{Math.round(row.overlap_pct)} %</span>
                     </TableCell>
+                    {showAscent ? (
+                      <TableCell>
+                        <span className="tabular-nums">
+                          {row.ascent_m != null ? `${Math.round(row.ascent_m)} m` : "–"}
+                        </span>
+                      </TableCell>
+                    ) : null}
                     <TableCell>
                       <span className="tabular-nums">{row.hotspots_used}</span>
                     </TableCell>

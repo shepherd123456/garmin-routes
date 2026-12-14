@@ -150,6 +150,13 @@ uv run garmin-routes-web
 - **Local-only binding & no authentication**: `garmin-routes-web` binds to `127.0.0.1:8004` by default (ports: ai_gate 8000, product-search 8001, MRA 8002, mail-story 8003) and has no authentication, as it is designed as a single-user local application.
 - When `web/dist` exists, the server also serves the compiled frontend at `/` with an SPA fallback to `index.html`.
 
+### Převýšení
+
+Každá nalezená trasa dostane stoupání a klesání (sloupec „Stoupání“, lišta vybrané trasy, AI
+hodnocení). Výšky jsou z volných dlaždic SRTM (1° × 1°, asi 9 MB, z otevřených „terrain tiles“
+na AWS, bez klíče). Stáhnou se při prvním generování v okolí a pak se berou z mezipaměti. Bez
+internetu trasa převýšení jen nemá. Vypnout: `GARMIN_ROUTES_ELEVATION=0`.
+
 ### Běhy: hvězdičky a přepočet
 
 - **Hvězdičky** (1–5) na stránce běhu: „Jak se ti běželo?“. Úseky běhu s 4–5 hvězdičkami plánovač

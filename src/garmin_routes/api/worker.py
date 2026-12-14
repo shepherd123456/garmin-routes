@@ -27,6 +27,8 @@ from garmin_routes.api.storage import (
     write_tile_status,
 )
 from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
+from garmin_routes.elevation import ElevationSource, route_climb
+from garmin_routes.elevation import enabled as elevation_enabled
 from garmin_routes.exceptions import RoutingError
 from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore, get_data_dir
 from garmin_routes.gpx import GpxExporter
@@ -113,11 +115,28 @@ def _name_routes(
     return namings
 
 
+def _route_climbs(
+    results: list[LoopResult], source: ElevationSource | None
+) -> list[tuple[float, float] | None]:
+    """(ascent_m, descent_m) of every loop, None where the elevation is not known."""
+    if source is None:
+        return [None] * len(results)
+    climbs: list[tuple[float, float] | None] = []
+    for res in results:
+        try:
+            climbs.append(route_climb(source, [(pt.lon, pt.lat) for pt in res.route.track]))
+        except Exception:  # noqa: BLE001 - elevation is a nicety, never a failed job
+            logger.warning("Elevation of a loop failed", exc_info=True)
+            climbs.append(None)
+    return climbs
+
+
 def _build_routes_geojson(
     job_id: str,
     request: JobCreateRequest,
     results: list[LoopResult],
     namings: dict[str, RouteNaming] | None = None,
+    climbs: list[tuple[float, float] | None] | None = None,
 ) -> RoutesGeoJson:
     start_feature = StartFeature(
         geometry=PointGeometry(coordinates=[request.start.lon, request.start.lat]),
@@ -127,6 +146,7 @@ def _build_routes_geojson(
     for idx, res in enumerate(results, start=1):
         route_id = f"{job_id}-{res.profile.value}-{idx}"
         naming = namings.get(route_id) if namings else None
+        climb = climbs[idx - 1] if climbs else None
         features.append(
             RouteFeature(
                 geometry=LineStringGeometry(
@@ -159,6 +179,8 @@ def _build_routes_geojson(
                     ),
                     expected_stop_s=round(res.expected_stop_s, 1),
                     learned_items_used=res.learned_items_used,
+                    ascent_m=round(climb[0]) if climb else None,
+                    descent_m=round(climb[1]) if climb else None,
                     code=naming.code if naming else None,
                     title=naming.title if naming else None,
                     landmarks=naming.landmarks if naming else [],
@@ -190,6 +212,7 @@ def execute_job(
     exporter_factory: Callable[[], Any] | None = None,
     map_data_dir: Path | None = None,
     cache_dir: Path | None = None,
+    elevation_factory: Callable[[Path], ElevationSource | None] | None = None,
 ) -> None:
     """Execute a route-generation job and persist status, GPX, GeoJSON, and ZIP artifacts."""
     resolved_map_data_dir = (
@@ -389,7 +412,15 @@ def execute_job(
                 description=desc,
             )
 
-        geojson = _build_routes_geojson(job_id, request, results, namings)
+        elevation_source = (
+            elevation_factory(resolved_cache_dir)
+            if elevation_factory is not None
+            else (ElevationSource(resolved_cache_dir) if elevation_enabled() else None)
+        )
+        if elevation_source is not None:
+            report("export", 0.95, "Počítám převýšení…")
+        climbs = _route_climbs(results, elevation_source)
+        geojson = _build_routes_geojson(job_id, request, results, namings, climbs)
         write_routes_geojson(job_dir, geojson)
 
         if registry is not None:

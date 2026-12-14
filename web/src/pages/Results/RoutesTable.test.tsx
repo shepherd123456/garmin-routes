@@ -82,3 +82,36 @@ describe("RoutesTable with an AI review", () => {
     expect(formatScore(7.5)).toBe("7,5")
   })
 })
+
+describe("RoutesTable with elevation", () => {
+  afterEach(() => cleanup())
+
+  it("shows the climb only when the loops have it and sorts by it", async () => {
+    const { rerender } = render(
+      <RoutesTable
+        routes={ROUTES}
+        visibleProfiles={["nature"]}
+        selectedRouteId={null}
+        onSelectRoute={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole("button", { name: "Stoupání" })).not.toBeInTheDocument()
+
+    const climbing = ROUTES.map((item, index) => ({
+      ...item,
+      properties: { ...item.properties, ascent_m: [120, 40, 75][index] },
+    }))
+    rerender(
+      <RoutesTable
+        routes={climbing}
+        visibleProfiles={["nature"]}
+        selectedRouteId={null}
+        onSelectRoute={vi.fn()}
+      />,
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Stoupání" }))
+    const rows = screen.getAllByRole("row").slice(1)
+    expect(within(rows[0]).getByText("40 m")).toBeInTheDocument()
+    expect(within(rows[2]).getByText("120 m")).toBeInTheDocument()
+  })
+})

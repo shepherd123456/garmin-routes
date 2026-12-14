@@ -155,6 +155,9 @@ export function SelectedRouteBar({ route, registryRoute, aiVerdict }: SelectedRo
         <Stat label={columns.unpavedPct} value={`${Math.round(props.unpaved_pct)} %`} />
         <Stat label={columns.maxDistKm} value={`${props.max_dist_km.toFixed(1)} km`} />
         <Stat label={columns.overlapPct} value={`${Math.round(props.overlap_pct)} %`} />
+        {props.ascent_m != null ? (
+          <Stat label={columns.ascentM} value={`${Math.round(props.ascent_m)} m`} />
+        ) : null}
       </dl>
 
       <div className="w-full space-y-0.5 text-xs text-muted-foreground sm:w-auto">

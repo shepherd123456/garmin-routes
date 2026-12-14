@@ -24,3 +24,5 @@ def _no_ambient_ai_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     # An empty address switches AI off, so no test can reach a gate running on this computer.
     monkeypatch.setenv("GARMIN_ROUTES_AI_GATE_URL", "")
     monkeypatch.setitem(Settings.model_config, "env_file", None)
+    # Elevation tiles would be downloaded; tests that want elevation pass a fake source.
+    monkeypatch.setenv("GARMIN_ROUTES_ELEVATION", "0")

@@ -67,6 +67,8 @@ is an out-and-back
 - narrowest_m: the narrowest path on the loop in metres (null = unknown); below 1 m is a \
 single-track; compare with min_path_width_m the runner asked for
 - expected_stop_s: seconds the runner probably waits at known traffic lights and crossings
+- ascent_m (may be missing): total climbing in metres from elevation data; per km under 10 is \
+flat, over 25 is hilly. Mention it only when it stands out against the other loops.
 - learned_items_used: how many things the planner learned from the runner's earlier runs \
 (waits, blocked ways, liked stretches) it took into account; more means better-informed
 - history (may be empty): the runner's own stars (1-5) for earlier runs, with the planner's \
@@ -88,7 +90,7 @@ like, not a list of numbers.
 the choice and when another loop would be the better pick.
 - Write only Czech with diacritics, no English words. Do not invent anything that the \
 measures do not say (no names of \
-places, no elevation, no weather)."""
+places, no weather; elevation only from ascent_m)."""
 
 
 def _review_schema(letters: list[str]) -> dict[str, Any]:
@@ -139,6 +141,7 @@ def route_facts(props: dict[str, Any]) -> dict[str, Any]:
         "narrowest_m": _round(props.get("narrowest_m")),
         "expected_stop_s": _round(props.get("expected_stop_s"), 0),
         "learned_items_used": props.get("learned_items_used"),
+        "ascent_m": _round(props.get("ascent_m"), 0),
     }
     facts.update({key: value for key, value in optional.items() if value is not None})
     return facts

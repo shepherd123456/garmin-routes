@@ -30,8 +30,9 @@ base-ui, Tailwind 4) ve `web/`.
 - Ve veřejném režimu (`GARMIN_PUBLIC=1`) je AI vypnutá.
 
 ## Pravidla
-- Žádný test nesmí volat AI ani síť (`tests/conftest.py` vypíná bránu, falešná brána je
-  `tests/gate_support.py`).
+- Žádný test nesmí volat AI ani síť (`tests/conftest.py` vypíná bránu i stahování výšek
+  `GARMIN_ROUTES_ELEVATION=0`; falešná brána je `tests/gate_support.py`, výšky se testují se
+  syntetickou dlaždicí přes `ElevationSource(fetch=...)`).
 - Texty pro uživatele česky; kód a komentáře anglicky.
 - Sousední projekty (`..\ai_gate`, `..\product_search`, `..\mra`, `..\mail_story`) neměň; co je
   potřeba od brány, zapiš do `docs/AI_GATE_REQUESTS.md` a řekni uživateli.

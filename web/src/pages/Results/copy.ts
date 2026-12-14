@@ -48,6 +48,7 @@ export const RESULTS_COPY = {
       unpavedPct: "Nezpevněné",
       maxDistKm: "Max. dosah",
       overlapPct: "Překryv",
+      ascentM: "Stoupání",
       hotspots: "Hotspoty",
       actions: "Stáhnout",
     },
@@ -85,8 +86,7 @@ export const RESULTS_COPY = {
     renameCancel: "Zrušit",
     renameFailed: "Název se nepodařilo uložit.",
     chooseFailed: "Trasu se nepodařilo označit jako vybranou.",
-    expectedStop: (seconds: number) =>
-      `Odhad zdržení na křižovatkách: ${Math.round(seconds)} s`,
+    expectedStop: (seconds: number) => `Odhad zdržení na křižovatkách: ${Math.round(seconds)} s`,
     learnedItems: (count: number) =>
       count === 1
         ? "Zohledněn 1 poznatek z dřívějších běhů"

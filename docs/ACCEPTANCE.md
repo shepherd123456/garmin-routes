@@ -38,6 +38,9 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-29 | Hvězdičky běhu jen mírně posunou jeho úseky (nejvýš 30 % potvrzené odpovědi), nikdy úsek nezavřou. | tests/test_learn_planner.py::test_stars_nudge_the_edges_of_a_run_weakly |
 | AC-30 | Potvrzená odpověď k úseku má vždy přednost před hvězdičkami. | tests/test_learn_planner.py::test_a_confirmed_answer_wins_over_stars |
 | AC-31 | AI hodnocení tras vidí hvězdičky dřívějších běhů jen jako čísla, bez polohy a názvů. | tests/test_route_review.py::test_the_runners_stars_go_to_the_review_as_numbers_only |
+| AC-32 | Každá trasa má stoupání a klesání z výškových dlaždic; šum na rovině stoupání nepřidá. | tests/test_elevation.py::test_climb_ignores_noise_and_counts_real_hills |
+| AC-33 | Bez výškových dat (bez internetu) se trasy vygenerují, jen bez převýšení. | tests/test_elevation.py::test_voids_and_failed_downloads_give_no_height |
+| AC-34 | Tabulka tras ukazuje stoupání, jen když ho trasy mají, a řadí podle něj. | web/src/pages/Results/RoutesTable.test.tsx::shows the climb only when the loops have it and sorts by it |
 
 ## Ručně před předáním (nejde automatizovat)
 

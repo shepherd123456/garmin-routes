@@ -986,6 +986,10 @@ export interface components {
             expected_stop_s?: number | null;
             /** Learned Items Used */
             learned_items_used?: number | null;
+            /** Ascent M */
+            ascent_m?: number | null;
+            /** Descent M */
+            descent_m?: number | null;
         };
         /** RouteReviewOut */
         RouteReviewOut: {

@@ -114,6 +114,9 @@ class RouteFeatureProperties(BaseModel):
     gpx_filename: str | None = None
     expected_stop_s: float | None = None
     learned_items_used: int | None = None
+    # Total climbing and descending in metres (SRTM); None when the elevation is unknown.
+    ascent_m: float | None = None
+    descent_m: float | None = None
 
 
 class StartFeatureProperties(BaseModel):

@@ -141,6 +141,40 @@ def test_execute_job_with_fake_core_writes_artifacts(tmp_path: Path) -> None:
     assert zip_path.is_file()
     with zipfile.ZipFile(zip_path) as zf:
         assert zf.namelist() == [props.gpx_filename]
+    assert props.ascent_m is None  # elevation is off in the tests unless a source is given
+
+
+def test_execute_job_adds_the_climb_of_each_loop(tmp_path: Path) -> None:
+    import gzip
+
+    import numpy as np
+
+    from garmin_routes.elevation import ElevationSource
+
+    ramp = np.tile(np.arange(121, dtype=np.int16) * 10 + 200, (121, 1))
+    tile = gzip.compress(ramp.astype(">i2").tobytes())
+    job_dir = tmp_path / "jobs" / "jobclimb"
+    req = JobCreateRequest(
+        start=StartPoint(lat=49.5938, lon=17.2509, label="Olomouc", country_code="cz"),
+        min_km=10.0,
+        max_km=12.0,
+        steps=2,
+        profiles=["nature"],
+        variants=1,
+    )
+    execute_job(
+        job_id="jobclimb",
+        request=req,
+        job_dir=job_dir,
+        data_dir=tmp_path,
+        loader_factory=lambda _data_dir: _FakeLoader(),
+        planner_factory=lambda g: _FakePlanner(g),
+        elevation_factory=lambda cache: ElevationSource(cache, fetch=lambda _name: tile),
+    )
+    assert read_status(job_dir).state == "done"
+    props = read_routes_geojson(job_dir).features[1].properties
+    assert props.ascent_m is not None and props.ascent_m >= 0
+    assert props.descent_m is not None
 
 
 def test_execute_job_writes_czech_gpx_titles_for_all_profiles(tmp_path: Path) -> None:
