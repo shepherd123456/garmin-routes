@@ -155,6 +155,9 @@ def build_data_cache(
             message=f"Tile cache build for {slug} is already in progress.",
         )
 
+    # A probe, not a guard: the lock file is held by whichever process builds or reads this
+    # country's tiles (a job, a run analysis, a build started before a restart), which
+    # is_building() above cannot see. The build itself takes the lock again and waits for it.
     with country_build_lock(settings.tiles_dir, slug, blocking=False) as acquired:
         if not acquired:
             return DataBuildResponse(

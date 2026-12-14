@@ -14,9 +14,8 @@ Ve frontě API pracanta v ai_gate jsou body 1 až 4 a plánovač jako úkoly 11 
 2. **„Doporučená“ trasa ve výsledcích se počítá vlastním vzorcem webu.** `web/src/pages/Results/utils.ts`
    nebere v úvahu požadovaný rozsah délky a může se rozcházet s plánovačem i s AI hodnocením.
    Návrh: pořadí posílat ze serveru.
-3. **Zámek sestavení mapových dat nic nehlídá.** `api/routers/data.py` zámek vezme a pustí ještě
-   před odesláním úlohy. Stačí to, co hlídá `ProcessJobRunner._active_countries`, takže zámek tu
-   jde odstranit.
+3. ~~Zámek sestavení mapových dat nic nehlídá.~~ Nebyla to chyba: zámek zjišťuje, jestli dlaždice
+   právě nestaví nebo nečte jiný proces. Vysvětleno komentářem v kódu, úkol 12 ve frontě zrušen.
 4. **Složka `prompts/`** je pracovní lešení z doby Aideru. Před zveřejněním ji přesunout do
    `docs/history/`, nebo k ní napsat krátké README.
 
