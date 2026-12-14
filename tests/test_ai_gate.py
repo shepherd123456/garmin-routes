@@ -116,5 +116,7 @@ def test_available_models_skips_paused_ones() -> None:
         {"available": True, "paused_until": None},
         {"available": True, "paused_until": "2026-12-14T10:00:00Z"},
         {"available": False},
+        # Only for quality "best": ordinary requests never reach it.
+        {"available": True, "paused_until": None, "in_chain": False},
     ]}
     assert available_models(health) == 1 and available_models(None) == 0

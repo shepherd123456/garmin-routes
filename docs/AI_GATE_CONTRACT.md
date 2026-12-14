@@ -52,7 +52,8 @@ Klient čeká `2 × deadline_s + rezerva`, protože názor, který selže u prvn
 ## `GET /api/ai/health`
 
 Při jiném stavu než 200 nebo při chybě sítě klient bere bránu jako nedostupnou. Čte se jen
-`chain: [{available: bool, paused_until?}]`: počet modelů, které mohou odpovědět hned.
+`chain: [{available: bool, paused_until?, in_chain?}]`: počet modelů, které mohou odpovědět hned
+na běžný dotaz. Model s `in_chain: false` brána dává jen dotazům `quality: "best"`, proto se nepočítá.
 
 ## `GET /api/ai/economy?days=N&client=garmin-routes`
 

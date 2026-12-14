@@ -387,12 +387,17 @@ def summarize_economy(economy: dict[str, Any] | None, today: str) -> tuple[Spend
 
 
 def available_models(health: dict[str, Any] | None) -> int:
-    """How many models of the gate's chain can answer right now."""
+    """How many models of the gate's chain can answer an ordinary request right now.
+
+    Models listed with `in_chain: false` only serve `quality: "best"`, so they do not count."""
     if not health:
         return 0
     chain = health.get("chain") or []
     return sum(
         1
         for item in chain
-        if isinstance(item, dict) and item.get("available") and not item.get("paused_until")
+        if isinstance(item, dict)
+        and item.get("available")
+        and not item.get("paused_until")
+        and item.get("in_chain", True) is not False
     )
