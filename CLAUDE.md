@@ -25,7 +25,8 @@ base-ui, Tailwind 4) ve `web/`.
   (`run_facts`), `learning/advisor.py`.
 - Čísla porovnává kód (`route_checks`), model jen váží a píše česky. Minus, který kontrola
   nepotvrdí, zahodí `keep_supported`. Odpovědi se ověřují a ukládají (`ai_review.json` u úlohy i běhu).
-- Hodnocení tras: dva názory přes `Gate.opinions` (dávka brány), skóre se průměruje.
+- Hodnocení tras: dva názory přes `Gate.opinions` (dávka brány), skóre se průměruje. „Důkladnější
+  názor“ (`fresh`) = `quality: "best"`, `deadline_s` 120 (brána dá jednomu modelu polovinu lhůty).
 - Ve veřejném režimu (`GARMIN_PUBLIC=1`) je AI vypnutá.
 
 ## Pravidla

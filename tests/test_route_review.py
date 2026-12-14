@@ -141,10 +141,13 @@ def test_the_review_is_kept_and_not_asked_twice(tmp_path: Path) -> None:
     again = reviewer.review(tmp_path, ROUTES, REQUEST)
     assert again["cached"] is True and len(session.bodies) == 1
 
-    # Asking again on purpose avoids the models that answered before.
+    assert first["quality"] == "any" and "quality" not in session.bodies[0]
+    assert session.bodies[0]["deadline_s"] == 60
+
+    # Asking again on purpose: only the strongest models, with more time.
     fresh = reviewer.review(tmp_path, ROUTES, REQUEST, fresh=True)
-    assert fresh["model"] == "groq/b"
-    assert session.bodies[1]["avoid_models"] == ["gemini/a"]
+    assert fresh["model"] == "groq/b" and fresh["quality"] == "best"
+    assert session.bodies[1]["quality"] == "best" and session.bodies[1]["deadline_s"] == 120
 
 
 def test_one_opinion_is_enough_and_none_raises_the_gates_reason(tmp_path: Path) -> None:

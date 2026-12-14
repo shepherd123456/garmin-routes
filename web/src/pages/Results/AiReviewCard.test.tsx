@@ -69,6 +69,7 @@ const REVIEW: api.RouteReview = {
     { model: "groq/gpt-oss", provider: "groq", best_route_id: "r-far" },
   ],
   agree: true,
+  quality: "any",
   created_at: "2026-12-14T10:00:00+00:00",
   cached: false,
 }
@@ -140,7 +141,7 @@ describe("AiReviewCard", () => {
     expect(onShowOnMap).toHaveBeenCalledWith(ROUTES[1])
   })
 
-  it("asks another model for a second opinion", async () => {
+  it("asks the strongest models for a more thorough opinion", async () => {
     vi.spyOn(api, "fetchRouteReview").mockResolvedValue({
       ...REVIEW,
       cached: true,
@@ -148,12 +149,15 @@ describe("AiReviewCard", () => {
     vi.spyOn(api, "fetchAiStatus").mockResolvedValue(STATUS)
     const request = vi
       .spyOn(api, "requestRouteReview")
-      .mockResolvedValue(REVIEW)
+      .mockResolvedValue({ ...REVIEW, quality: "best" })
     renderCard()
 
     expect(await screen.findByText(/uložené hodnocení/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: /Druhý názor/ }))
+    await userEvent.click(
+      screen.getByRole("button", { name: /Důkladnější názor/ }),
+    )
     expect(request).toHaveBeenCalledWith("job1", true)
+    expect(await screen.findByText(/nejsilnější modely/)).toBeInTheDocument()
   })
 
   it("says how to start the gate when it does not answer and shows the error", async () => {

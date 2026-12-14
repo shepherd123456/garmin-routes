@@ -8,12 +8,21 @@ pokud uživatel nezapne `GARMIN_ROUTES_AI_ALLOW_PAID`. Klient je `src/garmin_rou
 | Kdy | Volání | Velikost (17 tras) |
 |---|---|---|
 | „Ohodnotit trasy“ | `POST /api/ai/complete-json/batch`, 1 otázka, `opinions: 2`, `background: false`, `deadline_s: 60` | asi 3 000 tokenů vstupu a 1 500 výstupu na názor |
+| „Důkladnější názor“ | totéž s `quality: "best"`, `deadline_s: 120` | totéž |
 | „Shrnout běh“ | `POST /api/ai/complete-json`, `background: false`, `deadline_s: 60`, `max_output_tokens: 900` | asi 2 000 vstupu |
 | Návrh k poznámce | `POST /api/ai/complete-json`, `deadline_s: 30`; s `GARMIN_ROUTES_AI_NOTES_LOCAL` `only_providers: ["local"]`, `deadline_s: 300` | pod 1 000 |
 | Stav a útrata | `GET /api/ai/health`, `GET /api/ai/economy?days=7&client=garmin-routes` | |
 
-„Druhý názor“ posílá `avoid_models` s modely předchozí odpovědi. Odpovědi se ukládají a stejný dotaz se
-neposílá dvakrát.
+Odpovědi se ukládají a stejný dotaz se neposílá dvakrát.
+
+## Stav (14. 12. 2026)
+
+- Bod 1: hotový v bráně, commit `11b4322`. 503 `paused` s `retry_after_s` platí u každého dotazu i u
+  názoru v dávce. Ověřeno naostro: v dávce s `quality: "best"` přišel přetížený názor jako
+  `{"kind": "unavailable", "reason": "paused", "retry_after_s": 60}`. 502 `failed` teď znamená, že
+  nějaký povolený model v pauze není: garmin-routes říká „Zkus to znovu“.
+- Bod 2: brána ho nedělala, je to větší změna a rozhodne majitel.
+- Bod 3: README brány už garmin-routes s portem 8004 jmenuje.
 
 ## 1. Přetížení poskytovatele jako 503 i bez `quality: "best"`
 

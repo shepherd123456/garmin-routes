@@ -964,6 +964,11 @@ export interface components {
              * @default true
              */
             agree: boolean;
+            /**
+             * Quality
+             * @default any
+             */
+            quality: string;
             /** Created At */
             created_at: string;
             /**

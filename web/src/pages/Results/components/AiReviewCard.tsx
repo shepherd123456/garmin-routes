@@ -204,7 +204,9 @@ export function AiReviewCard({
         {mutation.isPending ? (
           <p className="flex items-center gap-2 text-sm" role="status">
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            {AI_REVIEW_COPY.pending}
+            {mutation.variables
+              ? AI_REVIEW_COPY.pendingBest
+              : AI_REVIEW_COPY.pending}
           </p>
         ) : null}
         {mutation.error ? (
@@ -232,6 +234,9 @@ export function AiReviewCard({
                     ? review.opinions.map((opinion) => opinion.model)
                     : [review.model],
                 )}
+                {review.quality === "best"
+                  ? ` · ${AI_REVIEW_COPY.bestModels}`
+                  : ""}
                 {review.cached ? ` · ${AI_REVIEW_COPY.stored}` : ""}
               </span>
             ) : null}
@@ -251,6 +256,7 @@ export function AiReviewCard({
             size="sm"
             variant={review ? "outline" : "default"}
             disabled={mutation.isPending}
+            title={review ? AI_REVIEW_COPY.secondOpinionHint : undefined}
             onClick={() => mutation.mutate(Boolean(review))}
           >
             {review ? (

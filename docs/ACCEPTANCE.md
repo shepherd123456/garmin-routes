@@ -25,7 +25,7 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-16 | Veřejné úlohy nikdy nepoužijí osobní učení. | tests/test_public_mode.py::test_public_jobs_never_use_personal_learning |
 | AC-17 | Seznam tras ukazuje jen stavy, které existují. | web/src/pages/Routes/RoutesPage.test.tsx::filters the cards by status |
 | AC-18 | AI hodnocení tras posílá jen čísla o trasách a přání běžce, nikdy polohu, adresu, názvy míst ani souborů. | tests/test_route_review.py::test_the_question_carries_measures_and_wishes_but_nothing_that_locates_the_runner |
-| AC-19 | Stejné trasy se modelu nepošlou dvakrát; „Druhý názor" se ptá jiného modelu. | tests/test_route_review.py::test_the_review_is_kept_and_not_asked_twice |
+| AC-19 | Stejné trasy se modelu nepošlou dvakrát; „Důkladnější názor" se ptá jen nejsilnějších modelů. | tests/test_route_review.py::test_the_review_is_kept_and_not_asked_twice |
 | AC-20 | Veškerá AI jde přes AI bránu: projekt nemá vlastní klíče ani SDK poskytovatelů. | tests/test_no_own_ai.py::test_the_project_has_no_ai_provider_of_its_own |
 | AC-21 | Výsledky tras ukazují AI hodnocení, doporučenou trasu a útratu AI. | web/src/pages/Results/AiReviewCard.test.tsx::asks for a review and shows the scores, the pick and the spending |
 | AC-22 | Trasy hodnotí dva modely různých poskytovatelů najednou; skóre se průměruje a neshoda v doporučení se ukáže. | tests/test_route_review.py::test_two_providers_answer_at_once_and_their_scores_are_averaged |

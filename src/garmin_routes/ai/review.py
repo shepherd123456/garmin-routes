@@ -30,8 +30,12 @@ from garmin_routes.ai.gate import Gate, GateAnswer, GateError, GateUnavailable
 REVIEW_FILE = "ai_review.json"
 REVIEW_VERSION = 3
 # Each opinion has this long; an opinion that failed is asked once more elsewhere, so the worst
-# case is about two minutes while the runner looks at the page.
+# case is about two minutes while the runner looks at the page. The fastest model of the chain
+# usually wins within 20-30 s.
 DEADLINE_S = 60.0
+# "A more thorough opinion" asks only the gate's strongest models (quality "best"). They think
+# before answering and the gate gives one model half of the deadline, so they need more time.
+BEST_DEADLINE_S = 120.0
 OPINIONS = 2
 MAX_ROUTES = 45
 MAX_SUMMARY_CHARS = 400
@@ -428,19 +432,18 @@ class RouteReviewer:
             cached = load_review(job_dir)
             if cached is not None and cached.get("fingerprint") == key and not fresh:
                 return {**cached, "cached": True}
-            # Asking again means the runner wants a second opinion: other models this time.
-            earlier = (cached or {}).get("opinions") or [] if fresh else []
-            avoid = sorted({pick["model"] for pick in earlier if pick.get("model")}) or None
+            # Asking again means the runner wants a more thorough opinion: the strongest models.
+            quality = "best" if fresh else "any"
             answers, failed = self._gate.opinions(
                 SYSTEM_PROMPT,
                 user,
                 _review_schema(list(by_letter)),
                 count=OPINIONS,
-                deadline_s=DEADLINE_S,
+                quality=quality,
+                deadline_s=BEST_DEADLINE_S if fresh else DEADLINE_S,
                 max_output_tokens=min(8192, 600 + 220 * len(by_letter)),
                 temperature=0.2,
                 background=False,
-                avoid_models=avoid,
             )
             opinions = []
             for answer in answers:
@@ -456,6 +459,7 @@ class RouteReviewer:
                 "version": REVIEW_VERSION,
                 "fingerprint": key,
                 "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "quality": quality,
                 **merge_opinions(opinions),
             }
             _save_review(job_dir, review)

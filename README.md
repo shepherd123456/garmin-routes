@@ -165,8 +165,9 @@ Co AI dělá:
   doporučený. Když se modely neshodnou, karta to ukáže. Porovnání s přáním (délka v rozsahu,
   překryv, zatáčky, šířka, povrch, čekání) spočítá aplikace přesně. Minus, který tohle porovnání
   nepotvrdí, se zahodí. Skóre je i ve sloupci „AI“ tabulky tras a na liště vybrané trasy.
-  Hodnocení se uloží k úloze (`ai_review.json`) a stejné trasy se znovu neposílají; „Druhý názor“
-  se zeptá jiných modelů.
+  Hodnocení se uloží k úloze (`ai_review.json`) a stejné trasy se znovu neposílají. Rychlé
+  hodnocení trvá obvykle do půl minuty; „Důkladnější názor“ se zeptá jen nejsilnějších modelů brány
+  (`quality: "best"`, lhůta 120 s), píše lépe, ale může trvat až dvě minuty.
 - **Shrnutí běhu**: na stránce běhu tlačítko „Shrnout běh“. Model porovná běh s plánem (kolik
   plánu jsi dodržel, co stálo čas) a navrhne, co zkusit příště. Uloží se k běhu a znovu se ptá,
   až když odpovíš na otázky k místům.

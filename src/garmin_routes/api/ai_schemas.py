@@ -38,7 +38,7 @@ class AiStatusOut(BaseModel):
 
 
 class ReviewRequest(BaseModel):
-    # Ask again even when the loops did not change (a second opinion, from another model).
+    # Ask again even when the loops did not change: only the gate's strongest models this time.
     fresh: bool = False
 
 
@@ -69,5 +69,7 @@ class RouteReviewOut(BaseModel):
     opinions: list[OpinionOut] = []
     # All opinions picked the same best loop.
     agree: bool = True
+    # "best" when only the gate's strongest models answered ("A more thorough opinion").
+    quality: str = "any"
     created_at: str
     cached: bool = False

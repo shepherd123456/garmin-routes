@@ -5,12 +5,16 @@ export const AI_REVIEW_COPY = {
     "Ptá se přes AI bránu na tomto počítači a posílá jen čísla o trasách (délka, zeleň, povrch, " +
     "překryv…), žádnou adresu ani polohu.",
   ask: "Ohodnotit trasy",
-  pending: "Model hodnotí trasy, obvykle do minuty, nejvýš dvě…",
+  pending: "Dva modely hodnotí trasy, obvykle do půl minuty…",
+  pendingBest:
+    "Nejsilnější modely hodnotí trasy, mohou potřebovat až dvě minuty…",
   retry: "Zkusit znovu",
-  secondOpinion: "Druhý názor",
+  secondOpinion: "Důkladnější názor",
+  secondOpinionHint: "Zeptá se jen nejsilnějších modelů AI brány; trvá déle.",
   best: "Doporučeno",
   showOnMap: "Na mapě",
   stored: "uložené hodnocení",
+  bestModels: "nejsilnější modely",
   gateDown:
     "AI brána teď neodpovídá. Spusť ji ve vedlejším okně: cd ..\\ai_gate; uv run ai-gate serve",
   noModels: "AI brána běží, ale žádný model teď nemůže odpovědět.",

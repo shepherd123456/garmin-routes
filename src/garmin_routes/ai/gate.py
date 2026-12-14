@@ -246,6 +246,7 @@ class Gate:
         *,
         count: int = 2,
         deadline_s: float = 60.0,
+        quality: str = "any",
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         background: bool = False,
@@ -263,7 +264,7 @@ class Gate:
                 deadline_s=deadline_s,
                 max_output_tokens=max_output_tokens,
                 temperature=temperature,
-                quality="any",
+                quality=quality,
                 background=background,
                 wait_s=0.0,
                 avoid_models=avoid_models,
@@ -317,7 +318,10 @@ class Gate:
                 kind=kind or "bad_request",
                 reason=reason,
             )
-        return GateFailed("Modely nedaly použitelnou odpověď.", kind=kind or "failed")
+        # Some allowed model is not paused, so asking again right away may well work.
+        return GateFailed(
+            "Modely nedaly použitelnou odpověď. Zkus to znovu.", kind=kind or "failed"
+        )
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
         try:
