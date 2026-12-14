@@ -9,3 +9,4 @@ routes/
 .env
 generate.log
 logs/
+.idea/
