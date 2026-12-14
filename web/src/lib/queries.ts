@@ -5,6 +5,7 @@ import {
   createJob,
   deleteLearned,
   deleteRun,
+  reanalyseRun,
   fetchDataStatus,
   fetchAiStatus,
   fetchHealth,
@@ -276,6 +277,17 @@ export function useLearnRunMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["routes"] })
       void queryClient.invalidateQueries({ queryKey: queryKeys.learned })
+    },
+  })
+}
+
+export function useReanalyseRunMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (runId: string) => reanalyseRun(runId),
+    onSuccess: (_data, runId) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.run(runId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs })
     },
   })
 }

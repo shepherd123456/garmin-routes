@@ -253,6 +253,12 @@ export async function learnRun(runId: string): Promise<RunDetail> {
   )
 }
 
+export async function reanalyseRun(runId: string): Promise<void> {
+  unwrap(
+    await apiClient.POST("/api/runs/{run_id}/reanalyse", { params: { path: { run_id: runId } } }),
+  )
+}
+
 export async function deleteRun(runId: string): Promise<void> {
   const result = await apiClient.DELETE("/api/runs/{run_id}", {
     params: { path: { run_id: runId } },

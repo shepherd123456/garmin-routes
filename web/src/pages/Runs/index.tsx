@@ -10,6 +10,7 @@ import {
   queryKeys,
   useAiReviewEnabled,
   useLearnRunMutation,
+  useReanalyseRunMutation,
   useRoutesQuery,
   useRunQuery,
   useRunStatusQuery,
@@ -42,8 +43,10 @@ export function RunPage() {
   const routesQuery = useRoutesQuery()
   const updateEvent = useUpdateRunEventMutation()
   const learn = useLearnRunMutation()
+  const reanalyse = useReanalyseRunMutation()
 
-  const analysing = run !== undefined && run.state !== "done" && run.state !== "error"
+  const analysing =
+    run !== undefined && run.state !== "done" && run.state !== "error"
   const statusQuery = useRunStatusQuery(runId, analysing)
   const statusState = statusQuery.data?.state
   useEffect(() => {
@@ -59,7 +62,9 @@ export function RunPage() {
   const saved = useMemo(() => (run ? savedChoices(run) : {}), [run])
   const choices = useMemo(() => ({ ...saved, ...edits }), [saved, edits])
 
-  const route = routesQuery.data?.find((item) => item.route_id === run?.route_id)
+  const route = routesQuery.data?.find(
+    (item) => item.route_id === run?.route_id,
+  )
 
   const dirtyIds = useMemo(
     () =>
@@ -69,7 +74,9 @@ export function RunPage() {
           const before = saved[id]
           const after = edits[id]
           return (
-            !before || before.answer !== after.answer || before.occasionally !== after.occasionally
+            !before ||
+            before.answer !== after.answer ||
+            before.occasionally !== after.occasionally
           )
         }),
     [edits, saved],
@@ -103,7 +110,10 @@ export function RunPage() {
   }
 
   const backLink = (
-    <Link to="/routes" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+    <Link
+      to="/routes"
+      className={buttonVariants({ variant: "ghost", size: "sm" })}
+    >
       <ArrowLeft className="size-4" aria-hidden="true" />
       <span>{RUN_COPY.back}</span>
     </Link>
@@ -114,15 +124,22 @@ export function RunPage() {
   }
 
   if (runQuery.error || !run) {
-    const missing = runQuery.error instanceof ApiError && runQuery.error.status === 404
+    const missing =
+      runQuery.error instanceof ApiError && runQuery.error.status === 404
     return (
       <div className="space-y-4">
         {backLink}
         <Card>
           <CardContent className="space-y-3 pt-6 text-sm">
-            <p role="alert">{missing ? RUN_COPY.notFound : RUN_COPY.loadFailed}</p>
+            <p role="alert">
+              {missing ? RUN_COPY.notFound : RUN_COPY.loadFailed}
+            </p>
             {!missing ? (
-              <Button type="button" variant="outline" onClick={() => void runQuery.refetch()}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void runQuery.refetch()}
+              >
                 Zkusit znovu
               </Button>
             ) : null}
@@ -137,7 +154,30 @@ export function RunPage() {
   const date = new Date(startedAt)
   const dateLabel = Number.isNaN(date.getTime())
     ? ""
-    : date.toLocaleDateString("cs-CZ", { day: "numeric", month: "numeric", year: "numeric" })
+    : date.toLocaleDateString("cs-CZ", {
+        day: "numeric",
+        month: "numeric",
+        year: "numeric",
+      })
+
+  const reanalyseButton = (
+    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={reanalyse.isPending}
+        onClick={() =>
+          reanalyse.mutate(run.id, {
+            onError: () => toast.error(RUN_COPY.reanalyseFailed),
+          })
+        }
+      >
+        {RUN_COPY.reanalyse}
+      </Button>
+      <span>{RUN_COPY.reanalyseHint}</span>
+    </div>
+  )
 
   return (
     <div className="space-y-6">
@@ -155,6 +195,7 @@ export function RunPage() {
             <p role="alert" className="text-sm text-destructive">
               {run.error ?? RUN_COPY.analysisFailed}
             </p>
+            <div className="mt-4">{reanalyseButton}</div>
           </CardContent>
         </Card>
       ) : analysing ? (
@@ -167,7 +208,9 @@ export function RunPage() {
         <>
           <RunSummaryCards run={run} plannedKm={route?.length_km ?? null} />
 
-          {aiEnabled && run.state === "done" ? <RunAiReviewCard runId={run.id} /> : null}
+          {aiEnabled && run.state === "done" ? (
+            <RunAiReviewCard runId={run.id} />
+          ) : null}
 
           <section className="space-y-2">
             <h2 className="text-lg font-semibold">{RUN_COPY.map}</h2>
@@ -184,7 +227,11 @@ export function RunPage() {
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-semibold">{RUN_COPY.events.title}</h2>
-              <Button type="button" disabled={saving} onClick={() => void handleSave()}>
+              <Button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave()}
+              >
                 {saving ? RUN_COPY.saving : RUN_COPY.save}
               </Button>
             </div>
@@ -198,6 +245,7 @@ export function RunPage() {
               }
             />
           </section>
+          {reanalyseButton}
         </>
       )}
     </div>

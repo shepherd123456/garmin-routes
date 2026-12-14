@@ -231,6 +231,11 @@ def _smooth_speed(
     half = window_s / 2.0
     lo = np.searchsorted(t, t - half, side="left")
     hi = np.searchsorted(t, t + half, side="right") - 1
+    # Sparse ("smart") recording samples every 4-10 s: the window would hold the point alone and
+    # the runner would seem to stand still all the time. Reach at least the neighbours.
+    index = np.arange(len(t))
+    lo = np.minimum(lo, np.maximum(index - 1, 0))
+    hi = np.maximum(hi, np.minimum(index + 1, len(t) - 1))
     span = t[hi] - t[lo]
     displacement = np.hypot(xs[hi] - xs[lo], ys[hi] - ys[lo])
     speed = np.divide(displacement, span, out=np.zeros_like(displacement), where=span > 0)

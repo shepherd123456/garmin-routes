@@ -728,3 +728,74 @@ def test_worker_writes_paths_json_for_routes_with_nodes(tmp_path: Path) -> None:
         planner_factory=_recording_planner([], _one_result),
     )
     assert not (plain / "paths.json").exists()  # planners without node ids write nothing
+
+
+def test_sparse_recording_still_has_speed() -> None:
+    # Garmin "smart recording" keeps a point every few seconds; running must not look like standing.
+    samples = walk(LOOP, noise_m=0.5)
+    sparse = [sample for i, sample in enumerate(samples) if i % 5 == 0]
+    trace = load_trace(gpx_bytes(sparse), "a.gpx")
+    assert min(float(v) for v in trace.speed[2:-2]) > 2.0
+    result = analyse_trace(trace, GRAPH, PLAN, [])
+    assert result.metrics["stops_count"] == 0
+
+
+def test_reanalysis_keeps_answers_at_the_same_place(tmp_path: Path) -> None:
+    store = LearningStore(tmp_path / "learning.sqlite")
+    run_id = _saved_run(store)
+    event = store.get_run(run_id)["events"][0]
+    store.update_event(run_id, event["id"], label="traffic_light", permanence="permanent")
+    store.update_event(run_id, event["id"], note="dlouhý semafor")
+
+    result = _analyse(LOOP, ctx=[SIGNAL], stops={300.0: 40})
+    store.save_analysis(
+        run_id,
+        started_at=result.started_at,
+        metrics=result.metrics,
+        events=result.events,
+        edge_stats=result.edge_stats,
+        plan_geojson=result.plan_geojson,
+        actual_geojson=result.actual_geojson,
+        matched_geojson=result.matched_geojson,
+    )
+    again = store.get_run(run_id)["events"][0]
+    assert again["id"] != event["id"]
+    assert (again["label"], again["permanence"], again["confirmed"]) == (
+        "traffic_light",
+        "permanent",
+        True,
+    )
+    assert again["extra"]["note"] == "dlouhý semafor"
+
+    # The stop is gone after a better analysis: its answer lapses with it.
+    moved = _analyse(LOOP, ctx=[SIGNAL])
+    store.save_analysis(
+        run_id,
+        started_at=moved.started_at,
+        metrics=moved.metrics,
+        events=moved.events,
+        edge_stats=moved.edge_stats,
+        plan_geojson=moved.plan_geojson,
+        actual_geojson=moved.actual_geojson,
+        matched_geojson=moved.matched_geojson,
+    )
+    assert all(e["label"] is None for e in store.get_run(run_id)["events"])
+
+
+def test_reanalyse_endpoint(tmp_path: Path) -> None:
+    _make_job(tmp_path)
+    client, runner = _client(tmp_path)
+    run_id = _upload(client, fit_bytes(walk(LOOP, stops={300.0: 40}))).json()["run_id"]
+    # Not confirmed yet: nothing to analyse again.
+    assert client.post(f"/api/runs/{run_id}/reanalyse").status_code == 409
+    _confirm(client, run_id, "job1-nature-1")
+    event_id = client.get(f"/api/runs/{run_id}").json()["events"][0]["id"]
+    client.patch(f"/api/runs/{run_id}/events/{event_id}", json={"label": "traffic_light"})
+
+    resp = client.post(f"/api/runs/{run_id}/reanalyse")
+    assert resp.status_code == 202
+    assert runner.calls[-1] == (run_id, "job1-nature-1")
+    detail = client.get(f"/api/runs/{run_id}").json()
+    assert detail["state"] == "done"
+    assert detail["events"][0]["label"] == "traffic_light"
+    assert client.post("/api/runs/ghost123/reanalyse").status_code == 404

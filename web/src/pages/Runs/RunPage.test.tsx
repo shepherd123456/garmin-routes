@@ -180,6 +180,18 @@ describe("RunPage", () => {
     })
   })
 
+  it("analyses the run again on request", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "fetchRun").mockResolvedValue(run())
+    const spy = vi.spyOn(api, "reanalyseRun").mockResolvedValue(undefined)
+    renderRun()
+
+    await user.click(await screen.findByRole("button", { name: "Přepočítat záznam" }))
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith("run1")
+    })
+  })
+
   it("says so when the run does not exist", async () => {
     vi.spyOn(api, "fetchRun").mockRejectedValue(new api.ApiError(404, "Nenalezeno"))
     renderRun("nope")

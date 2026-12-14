@@ -29,4 +29,8 @@ export const RUN_COPY = {
   saved: "Poučení uloženo.",
   saveFailed: "Poučení se nepodařilo uložit.",
   nothingToSave: "Žádná změna k uložení.",
+  reanalyse: "Přepočítat záznam",
+  reanalyseHint:
+    "Rozebere záznam znovu, třeba po opravě aplikace. Odpovědi u stejných míst zůstanou.",
+  reanalyseFailed: "Přepočet se nepodařilo spustit.",
 } as const

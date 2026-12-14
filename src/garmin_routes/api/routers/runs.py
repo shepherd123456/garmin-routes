@@ -207,6 +207,42 @@ def confirm_run(
     return RunCreatedResponse(run_id=run_id)
 
 
+@router.post(
+    "/{run_id}/reanalyse",
+    response_model=RunCreatedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="reanalyse_run",
+)
+def reanalyse_run(
+    run_id: str,
+    settings: Annotated[Settings, Depends(get_settings)],
+    store: Annotated[LearningStore, Depends(get_store)],
+    runner: Annotated[RunAnalysisRunner, Depends(get_analysis_runner)],
+) -> RunCreatedResponse:
+    """Analyse a finished (or failed) run again, e.g. after a fix of the analysis.
+
+    The runner's answers move to the new events at the same places (LearningStore.save_analysis).
+    """
+    run_id = _run_id(run_id)
+    try:
+        run = store.get_run(run_id)
+    except RunNotFoundError as exc:
+        raise _not_found() from exc
+    run_dir = settings.runs_dir / run_id
+    if run["state"] not in ("done", "error") or not (run_dir / "activity.bin").is_file():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tento záznam teď přepočítat nejde.",
+        )
+    store.set_state(run_id, "queued")
+    write_status(
+        run_dir,
+        JobStatus(state="queued", phase="queued", progress=0.0, message="Čeká na zpracování…"),
+    )
+    runner.submit_analysis(run_id, run_dir, run["filename"], run.get("route_id"))
+    return RunCreatedResponse(run_id=run_id)
+
+
 @router.post("/{run_id}/learn", response_model=RunDetail, operation_id="learn_run")
 def learn_run(
     run_id: str,
