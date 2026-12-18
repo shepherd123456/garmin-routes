@@ -68,22 +68,42 @@ the watch's `GARMIN/NewFiles` folder keeps them.
 
 ### What a loop may use
 
-- **Access.** Ways with `foot=no|private`, or `access=no|private|permit|delivery|military` or
-  `fee=yes` without an explicit `foot=yes|designated|permissive`, are left out. Barrier nodes
-  closed the same way (or `locked=yes`) cut the way through them.
-- **Closed areas.** Zoos, theme parks, aquariums, water parks, military areas and any area with
-  `fee=yes` or private access (except housing estates, car parks and buildings) are left out:
-  an edge whose middle lies inside is dropped, unless the way itself is open to the public
-  (`foot=yes|designated|permissive`, `access=yes|permissive`). Loops run around them.
-- **Levels.** Ways join only at shared OSM nodes. A bridge or a tunnel joins other ways at its
-  ends; in its middle only ways on its own level (`layer`, else 1 for a bridge, -1 for a tunnel)
-  and steps or lifts join it. A street passing under a bridge that shares a node with it by
-  mistake gets its own copy of the node, so a loop never jumps between the levels.
-- **Small loops.** Where a loop comes back to a node it already passed after less than
-  max(1 km, 25 % of the loop) (at most half of it), that stretch is cut out: a lap around a block
-  or a roundabout, or a spur into a dead end and back. `far` loops keep their out-and-back.
-- These rules apply to the local extract and its tiles (format v5; an older tile cache is rebuilt
-  once, about 20 minutes for `cz`). The Overpass fallback relies on OSMnx's own walking filter.
+The tiles keep the raw tags and outlines; the decisions are made when the graph is loaded, by
+the table in `rules.py` (`RULES_VERSION`), so a changed rule needs no rebuild of the tiles.
+`graph_build.py` applies the rules, `route_check.py` judges a finished loop on its own and a
+loop that breaks a hard rule is never handed out. What is certain is removed; what is only
+likely unwelcome stays and costs four times as much (`restricted`).
+
+- **Access.** Ways with `foot=no|private`, or `access=no|private|permit|military` or `fee=yes`
+  without an explicit permission for walkers, are left out; `access=customers|delivery` is
+  restricted. A barrier cuts the way through it when it is locked, closed to walkers, paid or
+  a private gate; lift gates and bollards stop cars only.
+- **Closed areas.** Zoos, theme parks, aquariums, water parks and military areas, and schools,
+  gardens, industrial sites and the like with paid or private entry, are left out: an edge with
+  more than half of its length inside (the outline shrunk by 5 m) is dropped, unless the way
+  itself is open to walkers or is a public street. Loops run around them. Cemeteries, botanical
+  gardens and customers-only areas are restricted. Forests, protected areas, housing estates,
+  camp sites, car parks and buildings never count: their `access` is meant for vehicles.
+- **Levels.** Ways join only at shared OSM nodes. A bridge or a tunnel (level = `layer`, else 1
+  or -1) joins other ways at its ends. In its middle, also when it is drawn in several pieces
+  that continue each other, a way on another level gets its own copy of the node, so a loop
+  never jumps between the levels. Steps and lifts join anywhere; boardwalks, building passages
+  and culverts are ground level.
+- **Motor roads.** A way is cut where a motorway, a trunk road or one of their slip roads runs
+  through its node on the same level. A trunk road or slip road may be crossed at a marked
+  crossing or signals within 40 m, a motorway never; footbridges and underpasses stay. The
+  mouth of a slip road on an ordinary street is restricted.
+- **Small loops.** A small loop is a stretch after which the track comes back within 25 m of
+  itself on the same level: always when shorter than 1 km, up to a quarter of the loop when it
+  is thin (there and back along the same street or its other pavement). A bigger round lap
+  around something stays; `far` loops keep their out-and-back. The planner puts via points
+  only where a loop can pass through (never into a dead end), makes later legs pay for running
+  alongside earlier ones, and cuts out spurs there and back. Each small loop left costs score;
+  loops with any are offered only when there are not enough without, and say how many
+  (`small_loops`).
+- These rules apply to the local extract and its tiles (format v6; an older tile cache is
+  rebuilt once, about 20 minutes for `cz`). The Overpass fallback relies on OSMnx's own walking
+  filter.
 
 ## Web app
 

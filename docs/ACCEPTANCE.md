@@ -57,9 +57,9 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-48 | Pruh „4 kroky“ zvýrazní krok podle stavu dat a po skrytí zůstane skrytý. | web/src/components/HowItWorksStrip.test.tsx::stays hidden after dismissal, also after a re-render |
 | AC-49 | Úklid starých úloh nesmaže plán trasy, kterou si běžec vybral. | tests/test_api_runner.py::test_old_jobs_with_a_chosen_route_are_kept |
 | AC-50 | Spouštěč pro Windows zůstane otevřený při chybě a zná port, na kterém server běží. | tests/test_launcher.py::test_start_ps1_keeps_czech_text_and_the_server_port_setting |
-| AC-51 | Okruh nemá malé smyčky (kolečko kolem bloku, odbočka tam a zpět kratší než max(1 km, 25 % okruhu)); větší okruh kolem něčeho zůstane. | tests/test_route_shape.py::test_generated_loops_have_no_small_loops |
+| AC-51 | Okruh nemá malé smyčky (kolečko kolem bloku kratší než 1 km, odbočka tam a zpět nebo návrat podél téže ulice do čtvrtiny okruhu); větší okruh kolem něčeho zůstane. | tests/test_route_shape.py::test_generated_loops_have_no_small_loops |
 | AC-52 | Okruh nikdy nevede do placeného nebo uzavřeného areálu (ZOO, zábavní park, vstup za poplatek nebo soukromý), ale okolo; veřejná pěšina přes areál zůstane. | tests/test_route_shape.py::test_loops_never_enter_a_zoo_but_run_around_it |
-| AC-53 | Cesta pod mostem se s mostem nespojí uprostřed: na most se jde jen po jeho koncích, rampou nebo schody. | tests/test_route_shape.py::test_a_street_under_a_bridge_never_joins_it_in_the_middle |
+| AC-53 | Cesta pod mostem se s mostem nespojí uprostřed (ani když je most zakreslen po částech): na most se jde jen po jeho koncích, rampou nebo schody. Dálnici nelze přejít v úrovni. | tests/test_route_shape.py::test_a_street_under_a_bridge_never_joins_it_in_the_middle |
 
 ## Ručně před předáním (nejde automatizovat)
 

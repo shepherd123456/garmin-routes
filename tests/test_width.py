@@ -29,9 +29,9 @@ from garmin_routes.config import (
 )
 from garmin_routes.exceptions import RoutingError
 from garmin_routes.extract import (
-    _KEEP_WAY_KEYS,
     _TILE_CACHE_VERSION,
     _WAYS_ARROW_SCHEMA,
+    KEEP_WAY_KEYS,
     OsmTileStore,
 )
 from garmin_routes.geometry import haversine
@@ -227,7 +227,7 @@ def test_enrichment_adds_width_attributes() -> None:
 def test_tile_format_keeps_width_tags_and_old_caches_are_outdated(tmp_path: Path) -> None:
     assert _TILE_CACHE_VERSION >= 2
     for key in ("width", "est_width", "footway", "surface", "tracktype"):
-        assert key in _KEEP_WAY_KEYS
+        assert key in KEEP_WAY_KEYS
         assert key in _WAYS_ARROW_SCHEMA.names
 
     store = OsmTileStore(data_dir=tmp_path)

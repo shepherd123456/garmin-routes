@@ -205,6 +205,7 @@ def _build_routes_geojson(
                         if res.sharp_turns_per_km is not None
                         else None
                     ),
+                    small_loops=res.small_loops,
                     expected_stop_s=round(res.expected_stop_s, 1),
                     learned_items_used=res.learned_items_used,
                     recommended=(idx - 1 in best) if best else None,

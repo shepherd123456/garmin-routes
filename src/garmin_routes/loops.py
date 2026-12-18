@@ -46,6 +46,15 @@ from garmin_routes.learning.model import (
     LearnedNode,
 )
 from garmin_routes.models import Coordinate, Route, Waypoint
+from garmin_routes.route_check import (
+    SMALL_LOOP_MIN_M,
+    SMALL_LOOP_SHARE,
+    check_route,
+    find_small_loops,
+    hard_violations,
+    route_shape,
+)
+from garmin_routes.rules import RESTRICTED_COST_FACTOR
 from garmin_routes.turns import compute_turn_metrics
 
 logger = logging.getLogger(__name__)
@@ -65,11 +74,15 @@ _START_SNAP_MAX_M = 300.0
 _TURN_SCORE_WEIGHT = 0.01  # score lost per (turn per km) and straightness level
 _SHARP_TURN_REJECT_PER_KM = 1.5  # straightness 3 rejects candidates above this
 _MAX_STRAIGHTNESS = 3
-# A stretch of a loop that comes back to a node it already passed is a "small loop" (a lap around
-# a block, an out-and-back spur) and is cut out when it is shorter than this many metres or this
-# share of the loop, whichever is more (never more than half the loop): it only confuses runners.
-SMALL_LOOP_MIN_M = 1000.0
-SMALL_LOOP_SHARE = 0.25
+# Small loops (laps around a block, spurs there and back) confuse a runner. Via points sit on
+# through nodes, a later leg pays for running alongside an earlier one, a spur there and back is
+# cut out, and what is left is judged by its shape (route_check.find_small_loops): each small
+# loop costs score and loops without any win. Turning back at a via point is not forbidden:
+# that would force a lap around the block where a spur, which is cut, does no harm.
+_NEAR_USED_M = 40.0  # a later leg pays extra within this distance of an earlier leg ...
+_NEAR_USED_PENALTY = 2.0  # ... this many times, so it does not come back alongside it
+_SMALL_LOOP_SCORE = 0.25
+_SHAPE_CHECK_TOLERANCE = 0.15  # the shape is judged only for loops this near the wanted length
 # Terrain wish: candidates gain or lose this much score per metre of climbing per kilometre.
 # Flat lowland is ~3-10 m/km, rolling hills 15-30 m/km, so the wish outweighs a modest difference
 # in green share. Above the cap more climbing is not "more hilly" any more, just steeper.
@@ -211,6 +224,7 @@ class LoopCandidate:
     node_ids: tuple[int, ...] = ()
     expected_stop_s: float = 0.0
     learned_items_used: int = 0
+    small_loops: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,6 +251,8 @@ class LoopResult:
     learned_items_used: int = 0
     # The planner's own score (profile wishes, turns, terrain, learning); higher is better.
     score: float | None = None
+    # Small loops left in the route (laps, spurs); 0 unless no loop without them was found.
+    small_loops: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,47 +315,52 @@ def _destination_point(origin: Coordinate, bearing_deg: float, distance_m: float
     return Coordinate(lat=math.degrees(lat2), lon=math.degrees(lon2))
 
 
-def cut_small_loops(
-    nodes: Sequence[int],
-    lengths: Sequence[float],
-    min_m: float = SMALL_LOOP_MIN_M,
-    share: float = SMALL_LOOP_SHARE,
-    cut_spurs: bool = True,
-) -> list[int]:
-    """Indices of the edges left after cutting out every small loop of a closed walk.
+def cut_spurs(nodes: Sequence[int], lengths: Sequence[float]) -> list[int]:
+    """Indices of the edges left after cutting out the spurs of a closed walk.
 
-    Edge k runs from nodes[k] to nodes[k + 1]. Whenever the walk comes back to a node it has
-    already passed and the stretch in between is shorter than max(min_m, share of the walk),
-    capped at half the walk, that stretch is dropped: a lap around a block or a roundabout, and
-    with cut_spurs also an out-and-back spur (the same way there and back, into a dead end). A
-    bigger loop around something stays, and so does the walk as a whole.
+    Edge k runs from nodes[k] to nodes[k + 1]. A spur is a stretch that goes out and comes
+    straight back over the same nodes (into a dead end, or to a via point and back). It is
+    dropped when it is shorter than max(1 km, a quarter of the walk), at most half of the walk;
+    a longer one is how the loop gets its length and stays, without its own smaller spurs.
     """
-    kept = list(range(len(lengths)))
-    while kept:
-        seq = [nodes[kept[0]], *(nodes[k + 1] for k in kept)]
-        cum = [0.0]
-        for k in kept:
-            cum.append(cum[-1] + lengths[k])
-        total = cum[-1]
-        if total <= 0.0:
-            return kept
-        limit = min(max(min_m, share * total), 0.5 * total)
-        last_seen: dict[int, int] = {}
-        cut: tuple[int, int] | None = None
-        for pos, node in enumerate(seq):
-            prev = last_seen.get(node)
-            last_seen[node] = pos
-            if prev is None or cum[pos] - cum[prev] >= limit:
+    total = float(sum(lengths))
+    limit = min(max(SMALL_LOOP_MIN_M, SMALL_LOOP_SHARE * total), 0.5 * total)
+    stack: list[int] = []
+    close_of: dict[int, int] = {}  # first edge of an out-and-back stretch -> its last edge
+    for k in range(len(lengths)):
+        if stack and nodes[k + 1] == nodes[stack[-1]]:
+            close_of[stack.pop()] = k
+        else:
+            stack.append(k)
+    if not close_of:
+        return list(range(len(lengths)))
+    cum = [0.0]
+    for x in lengths:
+        cum.append(cum[-1] + x)
+
+    dropped: set[int] = set()
+
+    def judge(first: int, last: int) -> None:
+        """Walk the spurs that tile edges first..last, each from its opening edge."""
+        k = first
+        while k <= last:
+            close = close_of.get(k)
+            if close is None:
+                k += 1
                 continue
-            stretch = seq[prev : pos + 1]
-            if not cut_spurs and stretch == stretch[::-1]:
-                continue
-            cut = (prev, pos)
-            break
-        if cut is None:
-            return kept
-        kept = kept[: cut[0]] + kept[cut[1] :]
-    return kept
+            if cum[close + 1] - cum[k] < limit:
+                dropped.update(range(k, close + 1))
+            else:
+                # Kept. Further along it is still the same spur until it forks; only what
+                # branches off it is judged on its own.
+                inner, inner_close = k + 1, close - 1
+                while close_of.get(inner) == inner_close and inner < inner_close:
+                    inner, inner_close = inner + 1, inner_close - 1
+                judge(inner, inner_close)
+            k = close + 1
+
+    judge(0, len(lengths) - 1)
+    return [k for k in range(len(lengths)) if k not in dropped]
 
 
 def _canonical_edge(u: int, v: int) -> tuple[int, int]:
@@ -373,6 +394,8 @@ class LoopPlanner:
         self._edge_table: _EdgeTable | None = None
         self._node_xy: np.ndarray = np.empty((0, 2), dtype=np.float64)
         self._kdtree: scipy.spatial.cKDTree | None = None
+        self._through_idx: np.ndarray = np.zeros(0, dtype=np.int64)
+        self._through_tree: scipy.spatial.cKDTree | None = None
         self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
         self._learned: LearnedModel | None = None
 
@@ -491,6 +514,12 @@ class LoopPlanner:
         self._kx = 111_320.0 * max(0.01, math.cos(math.radians(mean_lat)))
         self._node_xy = np.column_stack((lons * self._kx, lats * self._ky))
         self._kdtree = scipy.spatial.cKDTree(self._node_xy)
+        self._through_idx = self._through_nodes()
+        self._through_tree = (
+            scipy.spatial.cKDTree(self._node_xy[self._through_idx])
+            if len(self._through_idx)
+            else None
+        )
         self._node_green_score = self._compute_node_green_scores(_GREEN_SCORE_RADIUS_M)
         logger.info(
             "Prepared routing subgraph around %.4f, %.4f (pad=%.0f m, %d nodes, %d edges) in %.2fs",
@@ -592,6 +621,43 @@ class LoopPlanner:
     def _nearest_node_idx(self, coord: Coordinate) -> int:
         _, idx = self._kdtree.query([coord.lon * self._kx, coord.lat * self._ky])
         return int(idx)
+
+    def _through_nodes(self) -> np.ndarray:
+        """Indices of the nodes a loop can pass through: not in a dead-end branch.
+
+        Dead ends are peeled off until every node left has two ways out (the 2-core). A via
+        point there can always be left by another way than it was reached.
+        """
+        neighbours: dict[int, set[int]] = {i: set() for i in range(len(self._node_ids))}
+        for u, v in self._graph.edges():
+            if u != v:
+                ui, vi = self._node_to_idx[u], self._node_to_idx[v]
+                neighbours[ui].add(vi)
+                neighbours[vi].add(ui)
+        leaves = [i for i, near in neighbours.items() if len(near) < 2]
+        while leaves:
+            i = leaves.pop()
+            near = neighbours.pop(i, None)
+            if near is None:
+                continue
+            for j in near:
+                other = neighbours.get(j)
+                if other is not None:
+                    other.discard(i)
+                    if len(other) < 2:
+                        leaves.append(j)
+        return np.fromiter(sorted(neighbours), dtype=np.int64, count=len(neighbours))
+
+    def _nearest_via_idx(self, xy: Sequence[float]) -> int:
+        """The through node nearest to a planar point (any node when the map is all dead ends)."""
+        if self._through_tree is None:
+            _, idx = self._kdtree.query(xy)
+            return int(idx)
+        _, idx = self._through_tree.query(xy)
+        return int(self._through_idx[int(idx)])
+
+    def _via_idx(self, coord: Coordinate) -> int:
+        return self._nearest_via_idx([coord.lon * self._kx, coord.lat * self._ky])
 
     def _nearest_node(self, coord: Coordinate) -> int:
         return self._node_ids[self._nearest_node_idx(coord)]
@@ -764,6 +830,8 @@ class LoopPlanner:
         for u_idx, v_idx, data, cost in zip(
             table.u_idx, table.v_idx, table.data, costs, strict=True
         ):
+            if _truthy(data.get("restricted")):
+                cost *= RESTRICTED_COST_FACTOR
             if learned is not None:
                 u, v = node_ids[u_idx], node_ids[v_idx]
                 entry = learned.edge_entry(u, v, _edge_way_id(data)) or edge_hits.get(
@@ -958,6 +1026,27 @@ class LoopPlanner:
         return path
 
     @staticmethod
+    def _fewest_small_loops(candidates: list[LoopCandidate], want: int = 1) -> list[LoopCandidate]:
+        """Candidates without small loops; with fewer than `want` of those, also the ones with
+        the fewest small loops, as few as it takes to have `want` to choose from."""
+        kept: list[LoopCandidate] = []
+        for count in sorted({c.small_loops for c in candidates}):
+            if len(kept) >= max(1, want):
+                break
+            kept.extend(c for c in candidates if c.small_loops == count)
+        return kept
+
+    def _passes_hard_rules(self, cand: LoopCandidate) -> bool:
+        """The independent check: a loop that breaks a hard rule is never handed out."""
+        broken = hard_violations(check_route(self._graph, cand.node_ids))
+        if broken:
+            logger.error(
+                "Loop dropped, it breaks the route rules: %s",
+                ", ".join(f"{v.code} x{v.count}" for v in broken),
+            )
+        return not broken
+
+    @staticmethod
     def _reject_sharp_turn_candidates(candidates: list[LoopCandidate]) -> list[LoopCandidate]:
         """Drop candidates with too many sharp turns, but never all of them."""
         kept = [
@@ -1014,6 +1103,7 @@ class LoopPlanner:
         edge_rev_idx = profile_graph.edge_rev_idx
         route_nodes: list[int] = [start_idx]
         route_edges: list[int] = []
+        near_used = np.zeros(n, dtype=bool)
 
         for leg_idx, (a, b) in enumerate(zip(legs, legs[1:], strict=False)):
             if a == b:
@@ -1060,16 +1150,31 @@ class LoopPlanner:
                     if rev_idx >= 0:
                         work_arc[rev_idx] *= _REUSE_PENALTY
 
-        # A far loop is out and back by design; only its laps around blocks go.
-        keep = cut_small_loops(
-            route_nodes,
-            [float(profile_graph.edge_length[e]) for e in route_edges],
-            cut_spurs=profile != LoopProfile.FAR,
-        )
-        if not keep:
-            return None
-        route_edges = [route_edges[k] for k in keep]
-        route_nodes = [route_nodes[keep[0]], *(route_nodes[k + 1] for k in keep)]
+            # Later legs also pay for running alongside this one (the other pavement of the
+            # same street, the next path a few steps away): that is how laps and thin loops form.
+            if profile != LoopProfile.FAR and leg_idx < len(legs) - 2:
+                hits = self._kdtree.query_ball_point(self._node_xy[node_path], r=_NEAR_USED_M)
+                fresh = np.zeros(n, dtype=bool)
+                fresh[np.fromiter(itertools.chain.from_iterable(hits), dtype=np.int64)] = True
+                # Not the nodes of the leg itself: coming back over it already costs, and
+                # crossing it is fine.
+                fresh[node_path] = False
+                fresh &= ~near_used
+                near_used |= fresh
+                into = fresh[base_csr.indices]
+                work_csr.data[into] *= _NEAR_USED_PENALTY
+                if work_arc is not work_data:
+                    work_arc[into] *= _NEAR_USED_PENALTY
+
+        # A far loop is out and back by design; elsewhere a spur there and back is cut out.
+        if profile != LoopProfile.FAR:
+            edge_m = [float(profile_graph.edge_length[e]) for e in route_edges]
+            keep = cut_spurs(route_nodes, edge_m)
+            if not keep:
+                return None
+            if len(keep) < len(route_edges):
+                route_edges = [route_edges[k] for k in keep]
+                route_nodes = [route_nodes[keep[0]], *(route_nodes[k + 1] for k in keep)]
 
         expected_stop_s = 0.0
         learned_edges_seen: set[int] = set()
@@ -1169,6 +1274,14 @@ class LoopPlanner:
         if turn_metrics is not None:
             score -= _TURN_SCORE_WEIGHT * self._straightness * turn_metrics.turns_per_km
 
+        small_loops = 0
+        if abs(length_m / (target_km * 1000.0) - 1.0) <= _SHAPE_CHECK_TOLERANCE:
+            xy, levels = route_shape(self._graph, route_node_ids)
+            small_loops = len(
+                find_small_loops(xy, allow_out_and_back=profile == LoopProfile.FAR, levels=levels)
+            )
+            score -= _SMALL_LOOP_SCORE * small_loops
+
         route = Route(
             track=simplified_track,
             waypoints=[Waypoint("Start/Finish", start_coord)],
@@ -1196,6 +1309,7 @@ class LoopPlanner:
                 sum(int(profile_graph.node_items[i]) for i in learned_nodes_seen)
                 + sum(int(profile_graph.edge_items[e]) for e in learned_edges_seen)
             ),
+            small_loops=small_loops,
         )
 
     def _find_green_hotspots(
@@ -1266,8 +1380,7 @@ class LoopPlanner:
             if total_green <= 0.0:
                 continue
             centroid = np.average(self._node_xy[grp], axis=0, weights=weights)
-            _, snapped_idx = self._kdtree.query(centroid)
-            snapped = int(snapped_idx)
+            snapped = self._nearest_via_idx(centroid)
             if snapped == start_idx:
                 continue
             prev_score = ranked_by_node.get(snapped, 0.0)
@@ -1336,6 +1449,9 @@ class LoopPlanner:
         excluded = set(via_indices) | {start_idx}
         max_offset = max(600.0, 0.25 * target_m)
         mask = (min_dists >= 150.0) & (min_dists <= max_offset) & (self._node_green_score > 0.0)
+        through = np.zeros(len(mask), dtype=bool)
+        through[self._through_idx] = True
+        mask &= through
         for idx in excluded:
             mask[idx] = False
 
@@ -1509,7 +1625,7 @@ class LoopPlanner:
 
             for _ in range(8):
                 via_indices = [
-                    self._nearest_node_idx(
+                    self._via_idx(
                         _destination_point(start_coord, (bearing_offset + k * 120) % 360, radius_m)
                     )
                     for k in range(3)
@@ -1564,7 +1680,7 @@ class LoopPlanner:
 
             for _ in range(12):
                 mid = 0.5 * (lo + hi)
-                via_idx = self._nearest_node_idx(_destination_point(start_coord, bearing, mid))
+                via_idx = self._via_idx(_destination_point(start_coord, bearing, mid))
                 cand = self._evaluate_leg_sequence(
                     profile_graph,
                     [via_idx],
@@ -1808,7 +1924,11 @@ class LoopPlanner:
                 if terrain_wanted and climb_of is not None:
                     cands, terrain_used = self._score_terrain(cands, terrain, climb_of)
                     terrain_missed = terrain_missed or (bool(cands) and not terrain_used)
+                cands = self._fewest_small_loops(cands, variants)
                 picked = self._select_variants(cands, variants)
+                while picked and not all(self._passes_hard_rules(c) for c in picked):
+                    cands = [c for c in cands if self._passes_hard_rules(c)]
+                    picked = self._select_variants(cands, variants)
                 if not picked:
                     logger.warning(
                         "No loop within %.0f%% tolerance for profile=%s target=%.1f km",
@@ -1841,6 +1961,7 @@ class LoopPlanner:
                             expected_stop_s=cand.expected_stop_s,
                             learned_items_used=cand.learned_items_used,
                             score=cand.score,
+                            small_loops=cand.small_loops,
                         )
                     )
 

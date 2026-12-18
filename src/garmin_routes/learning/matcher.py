@@ -143,7 +143,9 @@ class MatchMap:
         self.graph = graph
         self.map = InMemMap("garmin", use_latlon=True, use_rtree=True, index_edges=True)
         self.mid_edge: dict[int, Edge] = {}
-        self._next_mid = -1
+        # Shape points get labels below every graph node id: graph ids may be negative too
+        # (a node's copy for a way on another level than the bridge it shares the node with).
+        self._next_mid = min(0, min(graph.nodes, default=0)) - 1
         best = best_edges(graph)
         added: set[int] = set()
 
@@ -175,13 +177,11 @@ class MatchMap:
 
     def label_edge(self, a: int, b: int | None) -> Edge | None:
         """Graph edge a matcher state (a -> b) lies on, or None at a plain junction."""
-        if b is not None and a >= 0 and b >= 0:
-            return (a, b)
-        if a < 0:
-            return self.mid_edge.get(a)
-        if b is not None and b < 0:
-            return self.mid_edge.get(b)
-        return None
+        if a in self.mid_edge:
+            return self.mid_edge[a]
+        if b is None:
+            return None
+        return self.mid_edge.get(b, (a, b))
 
 
 def _thin(x: np.ndarray, y: np.ndarray, spacing_m: float) -> list[int]:

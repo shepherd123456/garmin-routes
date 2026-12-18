@@ -68,6 +68,8 @@ profiles a tiny value means the loop circles near home
 - overlap_pct: share of the loop that runs the same street twice; above 10 is dull, above 25 \
 is an out-and-back
 - turns_per_km and sharp_turns_per_km: many sharp turns break the rhythm
+- small_loops (missing = none): small laps or spurs there and back left in the route; they \
+confuse the runner, any is a flaw
 - narrowest_m: the narrowest path on the loop in metres (null = unknown); below 1 m is a \
 single-track; compare with min_path_width_m the runner asked for
 - expected_stop_s: seconds the runner probably waits at known traffic lights and crossings
@@ -143,6 +145,7 @@ def route_facts(props: dict[str, Any]) -> dict[str, Any]:
     optional = {
         "turns_per_km": _round(props.get("turns_per_km")),
         "sharp_turns_per_km": _round(props.get("sharp_turns_per_km")),
+        "small_loops": props.get("small_loops") or None,
         "narrowest_m": _round(props.get("narrowest_m")),
         "expected_stop_s": _round(props.get("expected_stop_s"), 0),
         "learned_items_used": props.get("learned_items_used"),
@@ -173,6 +176,9 @@ def _checks(
         checks.append(("overlap", f"out-and-back: {overlap:.0f} % runs the same street twice"))
     elif overlap >= 10:
         checks.append(("overlap", f"{overlap:.0f} % runs the same street twice"))
+    small_loops = int(props.get("small_loops") or 0)
+    if small_loops:
+        checks.append(("small_loops", f"{small_loops} small loop(s) or spur(s) left in the route"))
     sharp = _round(props.get("sharp_turns_per_km"))
     turns = _round(props.get("turns_per_km"))
     if sharp is not None and sharp > 2:
@@ -223,6 +229,7 @@ _FLAW_WORDS = {
         r"opak|dvakrát|stejn\w* ulic|stejn\w* cest|tam a zpět|překryv", re.IGNORECASE
     ),
     "turns": re.compile(r"zatáč|kličk|odboč|nepřehledn", re.IGNORECASE),
+    "small_loops": re.compile(r"smyčk|kolečk|výběž|odbočk\w* tam", re.IGNORECASE),
     "width": re.compile(r"úzk|šířk|stezičk", re.IGNORECASE),
     "surface": re.compile(r"blát|měkk", re.IGNORECASE),
     "waits": re.compile(r"semafor|čekání|čeká|přechod|stání", re.IGNORECASE),

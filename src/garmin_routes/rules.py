@@ -1,0 +1,268 @@
+"""What a runner may use: every decision about access, closed areas and levels, from tags.
+
+The map tiles keep raw tags and outlines; these rules are applied when a graph is built from
+them, so changing a rule needs no rebuild of the tiles. Bump RULES_VERSION with every change
+that alters a graph: cached graphs carry it.
+
+Hard rules remove a way; soft rules ("restricted") only make it expensive, so a loop goes there
+when nothing else leads through.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+RULES_VERSION = 1
+
+# Cost multiplier of a restricted edge (customers only, a cemetery, a garden with opening hours,
+# the mouth of a motorway slip road).
+RESTRICTED_COST_FACTOR = 4.0
+# An edge is inside an area when more than this share of its length lies in the area's outline
+# shrunk by AREA_INSET_M (outlines are often drawn along the middle of the street around them).
+AREA_INSIDE_SHARE = 0.5
+AREA_INSET_M = 5.0
+# A trunk road may be crossed on the level only at a marked crossing or signals this near.
+TRUNK_CROSSING_NEAR_M = 40.0
+MAX_LEVEL = 15
+# Two pieces of a bridge or tunnel that meet at a node continue each other (the node is in the
+# middle of the structure) when they leave it this far apart: cosine of the angle at most this.
+# Pieces that leave side by side fork from one abutment, and the ground joins them there.
+THROUGH_MAX_COS = -0.5
+
+FOOT_ALLOWED = frozenset({"yes", "designated", "permissive", "official", "destination"})
+FOOT_CLOSED = frozenset({"no", "private"})
+ACCESS_CLOSED = frozenset({"no", "private", "permit", "military"})
+ACCESS_RESTRICTED = frozenset({"customers", "delivery"})
+NON_WALKABLE_HIGHWAYS = frozenset(
+    {
+        "motorway",
+        "motorway_link",
+        "trunk",
+        "trunk_link",
+        "bus_guideway",
+        "raceway",
+        "proposed",
+        "construction",
+        "abandoned",
+        "razed",
+    }
+)
+MOTOR_ROADS = frozenset({"motorway", "motorway_link", "trunk", "trunk_link"})
+MOTOR_LINKS = frozenset({"motorway_link", "trunk_link"})
+# Public streets: an area's outline never closes them (it is drawn to the middle of the street,
+# or the street simply runs through).
+PUBLIC_STREETS = frozenset(
+    {
+        "residential",
+        "living_street",
+        "unclassified",
+        "tertiary",
+        "tertiary_link",
+        "secondary",
+        "secondary_link",
+        "primary",
+        "primary_link",
+    }
+)
+# Ways that join levels on purpose: they may meet a bridge or a tunnel anywhere along it.
+LEVEL_CONNECTORS = frozenset({"steps", "elevator"})
+# Bridge and tunnel kinds at ground level: side paths join them anywhere.
+GROUND_BRIDGES = frozenset({"boardwalk"})
+GROUND_TUNNELS = frozenset({"building_passage", "culvert", "covered", "flooded"})
+
+# Enclosures with controlled entry: closed unless they say they are free or open.
+CLOSED_TOURISM = frozenset({"zoo", "theme_park", "aquarium"})
+CLOSED_LEISURE = frozenset({"water_park"})
+CLOSED_LANDUSE = frozenset({"military"})
+# Places that are closed when they charge or keep people out. Land as such (forest, meadow,
+# farmland, a nature reserve) is not: there access=private or no mostly means vehicles.
+PLACE_TOURISM = frozenset({"attraction", "museum"})
+PLACE_LEISURE = frozenset(
+    {
+        "garden",
+        "park",
+        "sports_centre",
+        "stadium",
+        "pitch",
+        "swimming_pool",
+        "golf_course",
+        "miniature_golf",
+        "ice_rink",
+        "resort",
+        "track",
+        "horse_riding",
+    }
+)
+PLACE_LANDUSE = frozenset({"industrial", "construction", "railway", "quarry", "allotments"})
+NEVER_AREA_AMENITY = frozenset({"parking", "parking_space", "bicycle_parking"})
+# Barriers that stop a walker when access says no; the rest (lift gates, bollards, stiles,
+# chains ...) keep vehicles out and let walkers by.
+BLOCKING_BARRIERS = frozenset(
+    {"gate", "sliding_gate", "turnstile", "full-height_turnstile", "entrance", "wall", "fence"}
+)
+
+# Tags kept in the tiles: of ways (besides what costs and names need), areas and barrier nodes.
+WAY_RULE_KEYS: tuple[str, ...] = ("access", "foot", "fee", "bridge", "tunnel", "layer")
+AREA_RULE_KEYS: tuple[str, ...] = (
+    "tourism",
+    "leisure",
+    "landuse",
+    "amenity",
+    "fee",
+    "access",
+    "foot",
+    "garden:type",
+    "opening_hours",
+)
+BARRIER_RULE_KEYS: tuple[str, ...] = ("barrier", "access", "foot", "fee", "locked")
+AREA_FILTER_KEYS: tuple[str, ...] = ("tourism", "leisure", "landuse", "amenity", "fee", "access")
+
+OPEN, RESTRICTED, CLOSED = "open", "restricted", "closed"
+
+
+def tag(tags: Mapping[str, Any], key: str) -> str:
+    return str(tags.get(key) or "").strip().lower()
+
+
+# ---------------------------------------------------------------- ways
+
+
+def could_be_walkable(tags: Mapping[str, Any]) -> bool:
+    """What the tiles keep: any way a rule might ever let a runner use."""
+    highway = tag(tags, "highway")
+    if not highway:
+        return False
+    return highway not in NON_WALKABLE_HIGHWAYS or tag(tags, "foot") in FOOT_ALLOWED
+
+
+def way_access(tags: Mapping[str, Any]) -> str:
+    """OPEN, RESTRICTED or CLOSED for a runner; foot says more than access."""
+    foot = tag(tags, "foot")
+    if foot in FOOT_CLOSED:
+        return CLOSED
+    if foot in FOOT_ALLOWED:
+        return OPEN
+    access = tag(tags, "access")
+    if access in ACCESS_CLOSED or tag(tags, "fee") == "yes":
+        return CLOSED
+    return RESTRICTED if access in ACCESS_RESTRICTED else OPEN
+
+
+def passes_through_areas(tags: Mapping[str, Any]) -> bool:
+    """A way no area closes: explicitly open to walkers, or a public street."""
+    if tag(tags, "foot") in ("yes", "designated", "permissive"):
+        return True
+    if tag(tags, "access") in ("yes", "permissive"):
+        return True
+    return tag(tags, "highway") in PUBLIC_STREETS
+
+
+# ---------------------------------------------------------------- areas
+
+
+def area_candidate(tags: Mapping[str, Any]) -> bool:
+    """What the tiles keep of areas: anything area_access may ever call closed or restricted."""
+    if tags.get("building") or tags.get("parking"):
+        return False
+    if tag(tags, "amenity") in NEVER_AREA_AMENITY:
+        return False
+    return area_access(tags) != OPEN
+
+
+def area_access(tags: Mapping[str, Any]) -> str:
+    """CLOSED for a zoo, a paid or private place; RESTRICTED for places with closing hours."""
+    foot, access, fee = tag(tags, "foot"), tag(tags, "access"), tag(tags, "fee")
+    tourism, leisure = tag(tags, "tourism"), tag(tags, "leisure")
+    landuse, amenity = tag(tags, "landuse"), tag(tags, "amenity")
+    said_open = fee == "no" or access in ("yes", "permissive") or foot in FOOT_ALLOWED
+    if tourism in CLOSED_TOURISM or leisure in CLOSED_LEISURE or landuse in CLOSED_LANDUSE:
+        return OPEN if said_open else CLOSED
+    is_place = bool(
+        (amenity and amenity not in NEVER_AREA_AMENITY)
+        or tourism in PLACE_TOURISM
+        or leisure in PLACE_LEISURE
+        or landuse in PLACE_LANDUSE
+    )
+    if is_place and foot not in FOOT_ALLOWED:
+        if fee == "yes" or access in ACCESS_CLOSED:
+            return CLOSED
+        if access in ACCESS_RESTRICTED:
+            return RESTRICTED
+    if landuse == "cemetery" or amenity == "grave_yard":
+        return RESTRICTED
+    keeps_hours = bool(tags.get("opening_hours")) or tag(tags, "garden:type") == "botanical"
+    if leisure == "garden" and keeps_hours:
+        return OPEN if said_open else RESTRICTED
+    return OPEN
+
+
+# ---------------------------------------------------------------- barriers
+
+
+def barrier_candidate(tags: Mapping[str, Any]) -> bool:
+    """What the tiles keep of barrier nodes: those with any tag barrier_blocks looks at."""
+    return bool(tags.get("barrier")) and (
+        any(tags.get(k) for k in ("access", "foot", "fee", "locked"))
+        or tag(tags, "barrier") in ("turnstile", "full-height_turnstile")
+    )
+
+
+def barrier_blocks(tags: Mapping[str, Any]) -> bool:
+    """A barrier node closed to runners: locked, no entry on foot, paid, or a private gate."""
+    barrier = tag(tags, "barrier")
+    if not barrier:
+        return False
+    foot = tag(tags, "foot")
+    if foot in FOOT_ALLOWED:
+        return False
+    if tag(tags, "locked") == "yes" or foot in FOOT_CLOSED or tag(tags, "fee") == "yes":
+        return True
+    return barrier in BLOCKING_BARRIERS and tag(tags, "access") in ACCESS_CLOSED
+
+
+# ---------------------------------------------------------------- levels
+
+
+def is_structure(tags: Mapping[str, Any]) -> bool:
+    """A real bridge or tunnel (not a boardwalk or a passage through a building)."""
+    return tag(tags, "bridge") not in ("", "no", *GROUND_BRIDGES) or tag(tags, "tunnel") not in (
+        "",
+        "no",
+        *GROUND_TUNNELS,
+    )
+
+
+def way_level(tags: Mapping[str, Any]) -> int:
+    """Vertical level: the layer, else 1 on a bridge, -1 in a tunnel, 0 on the ground."""
+    default = 0
+    if tag(tags, "bridge") not in ("", "no", *GROUND_BRIDGES):
+        default = 1
+    elif tag(tags, "tunnel") not in ("", "no", *GROUND_TUNNELS):
+        default = -1
+    layer = tag(tags, "layer")
+    if not layer:
+        return default
+    try:
+        level = round(float(layer.replace(",", ".")))
+    except (ValueError, OverflowError):
+        return default
+    return max(-MAX_LEVEL, min(MAX_LEVEL, level))
+
+
+def joins_levels(tags: Mapping[str, Any]) -> bool:
+    """Steps and lifts: they meet a bridge or tunnel wherever they are drawn to."""
+    return tag(tags, "highway") in LEVEL_CONNECTORS
+
+
+# ---------------------------------------------------------------- motor roads
+
+
+def motor_road_kind(tags: Mapping[str, Any]) -> str | None:
+    """'motorway', 'trunk' or 'link' for a road closed to walkers; None otherwise."""
+    highway = tag(tags, "highway")
+    if highway not in MOTOR_ROADS or tag(tags, "foot") in FOOT_ALLOWED:
+        return None
+    if highway in MOTOR_LINKS:
+        return "link"
+    return highway

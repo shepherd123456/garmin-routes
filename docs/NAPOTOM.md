@@ -30,13 +30,18 @@ Odloženo také: nezávislá revize s Fable (až bude jasné, že týdenní limi
 
 ## Tvar trasy (požadavek majitele 16. 12. 2026)
 
-Hotovo 18. 12.: malé smyčky se z okruhu vystřihnou, uzavřené a placené areály (ZOO) a zamčené
-brány se do grafu nedostanou, most se s cestou pod ním spojí jen na koncích (AC-51 až AC-53,
-pravidla v `docs/REFERENCE.md`). Dlaždice mapy mají formát v5, starší se jednou přestaví.
+Hotovo 18. 12. (druhá, přepracovaná verze): pravidla jsou v jedné tabulce (`rules.py`), dlaždice
+nesou jen syrová data (formát v6, starší se jednou přestaví), hotový okruh posuzuje nezávislý
+kontrolor (`route_check.py`). Uzavřené a placené areály, zamčené brány, skok mezi úrovněmi u
+mostu a přechod dálnice v úrovni jsou vyloučené; malé smyčky se poznají podle tvaru stopy a
+okruh s nimi se nabídne jen z nouze a s počtem (AC-51 až AC-53, pravidla v `docs/REFERENCE.md`).
 
 Zbývá k zvážení:
-- Mezilehlé body plánovače se přichytávají na nejbližší uzel, i ve slepé ulici; odbočku pak
-  vystřihne pravidlo malých smyček. Přichytávat rovnou na křižovatky by ušetřilo marné kandidáty.
-- Náhradní cesta přes Overpass (bez staženého výřezu) pravidla areálů a úrovní nemá.
-- Přechody přes silnice pro motorová vozidla (trunk) se nevyřazují: rozbor tras ze 14. 12.
-  žádný takový přechod nenašel a vyřazení by zrušilo i legální přechody na semaforech.
+- Počet malých smyček (`small_loops`) je ve výstupu úlohy a v podkladech pro hodnocení, web ho
+  zatím neukazuje.
+- Náhradní cesta přes Overpass (bez staženého výřezu) pravidla areálů, úrovní a dálnic nemá.
+- Naučená místa a starší plány drží čísla uzlů; uzel pod mostem má teď vlastní (záporné) číslo,
+  naučené místo se dohledá podle souřadnic.
+- Zákaz otočit se na mezilehlém bodě se neosvědčil (nutí kolečko kolem bloku tam, kde by stačil
+  výběžek, který se stejně vystřihne), proto v plánovači není.
+
