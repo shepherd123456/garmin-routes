@@ -1,12 +1,16 @@
 """Local OSM extract (Geofabrik PBF / OSM XML) reader, tile cache, and map loader."""
 from __future__ import annotations
 
+import atexit
+import gc
 import hashlib
 import itertools
 import json
 import logging
 import math
+import os
 import pickle
+import tempfile
 import threading
 import time
 from collections import Counter, OrderedDict, defaultdict
@@ -279,6 +283,18 @@ _CONTEXT_SCHEMA = pa.schema(
 _CROSSING_KINDS = frozenset({"crossing", "traffic_signals"})
 
 
+_NODE_INDEX_PREFIX = "garmin-routes-node-index-"
+
+
+def _remove_quietly(*paths: Path) -> None:
+    """Delete temporary files; one still held open (Windows) stays until the next build."""
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.debug("Temporary file %s could not be removed yet", path)
+
+
 def _rule_tags_json(tags: dict[str, str], keys: tuple[str, ...]) -> str:
     return json.dumps({k: tags[k] for k in keys if tags.get(k)}, ensure_ascii=False)
 
@@ -460,6 +476,8 @@ class OsmTileStore:
     ) -> None:
         self._data_dir = get_data_dir(data_dir)
         self._tile_deg = tile_deg
+        # Node indexes of a finished build that could not be removed while it ran.
+        _remove_quietly(*Path(tempfile.gettempdir()).glob(f"{_NODE_INDEX_PREFIX}*.idx"))
 
     def tile_dir_for(self, osm_path: Path, slug: str | None = None) -> Path:
         """Return the persistent tile directory for a given OSM extract."""
@@ -651,9 +669,19 @@ class OsmTileStore:
             console=console,
         ) as progress:
             ways_task = progress.add_task("1/3 Scanning walkable ways (0)...", total=None)
+            # Node locations of a whole country take gigabytes: keep them in a file, not in RAM.
+            # The reader of areas keeps its file open until the program ends (Windows will not
+            # delete it before), so the files live in the temporary folder, are removed when
+            # the program exits, and what an earlier run left behind is removed here.
+            index_dir = Path(tempfile.gettempdir())
+            _remove_quietly(*index_dir.glob(f"{_NODE_INDEX_PREFIX}*.idx"))
+            stamp = f"{os.getpid()}-{time.monotonic_ns()}"
+            node_index = index_dir / f"{_NODE_INDEX_PREFIX}{stamp}-ways.idx"
+            area_index = index_dir / f"{_NODE_INDEX_PREFIX}{stamp}-areas.idx"
+            atexit.register(_remove_quietly, node_index, area_index)
             way_proc = (
                 osmium.FileProcessor(str(osm_path))
-                .with_locations()
+                .with_locations(f"sparse_file_array,{node_index}")
                 .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
                 .with_filter(osmium.filter.KeyFilter("highway"))
             )
@@ -750,8 +778,11 @@ class OsmTileStore:
             area_keys = (
                 set(GREEN_TAGS.keys()) | set(_AREA_LANDMARK_KEYS) | set(rules.AREA_FILTER_KEYS)
             )
+            del way_proc
+            _remove_quietly(node_index)
             area_proc = (
                 osmium.FileProcessor(str(osm_path))
+                .with_locations(f"sparse_file_array,{area_index}")
                 .with_areas()
                 .with_filter(osmium.filter.EntityFilter(osmium.osm.AREA))
                 .with_filter(osmium.filter.KeyFilter(*area_keys))
@@ -823,6 +854,10 @@ class OsmTileStore:
         all_tiles = sorted(set(way_part_counts) | set(green_part_counts))
         total_tiles = max(1, len(all_tiles))
         tile_report_step = max(1, total_tiles // 10)
+        del area_proc
+        gc.collect()
+        _remove_quietly(node_index, area_index)
+
         with Progress(
             TextColumn("[bold blue]{task.description}"),
             BarColumn(),
