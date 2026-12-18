@@ -149,6 +149,13 @@ AUTHORITIES: dict[str, Authority] = {
         "rozeznatelného místa (rybník) je v pořádku; nikdy do placeného nebo zavřeného areálu; "
         "žádný skok mezi úrovněmi u mostu a dálnice.",
     ),
+    "owner_2026_12_18": Authority(
+        "Rozhodnutí majitele (18. 12. 2026)",
+        "docs/NAPOTOM.md",
+        "owner",
+        "Přes silnici trasa vést může, auta si běžec hlídá sám; přechod přes trunk na "
+        "zakresleném přechodu nebo semaforu zůstává povolený.",
+    ),
 }
 
 
@@ -184,10 +191,12 @@ RULE_SOURCES: dict[str, RuleSource] = {
     "rules.MOTOR_LINKS": RuleSource(
         ("osm_highway",), "Nájezdy a sjezdy (motorway_link, trunk_link)."
     ),
-    "rules.TRUNK_CROSSING_NEAR_M": _own(
-        "Přes trunk pustíme na vyznačeném přechodu nebo semaforu do 40 m. Zákon chodce na "
-        "silnici pro motorová vozidla nepouští; zmapovaný přechod ale znamená, že tahle trunk "
-        "silnicí pro motorová vozidla není (trunk se v ČR značí i jiné silnice). Dálnice nikdy."
+    "rules.TRUNK_CROSSING_NEAR_M": RuleSource(
+        ("owner_2026_12_18", "cz_361_2000_s35"),
+        "Přes trunk pustíme na vyznačeném přechodu nebo semaforu do 40 m (rozhodl majitel). "
+        "Zákon chodce na silnici pro motorová vozidla nepouští; zmapovaný přechod ale znamená, "
+        "že tahle trunk silnicí pro motorová vozidla není (trunk se v ČR značí i jiné silnice). "
+        "Vzdálenost 40 m je náš úsudek. Dálnici nikdy.",
     ),
     "rules.RESTRICTED_COST_FACTOR": _own(
         "Čtyřnásobná cena: okruh tudy vede, jen když jinudy nejde."
