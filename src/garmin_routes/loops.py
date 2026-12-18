@@ -65,6 +65,11 @@ _START_SNAP_MAX_M = 300.0
 _TURN_SCORE_WEIGHT = 0.01  # score lost per (turn per km) and straightness level
 _SHARP_TURN_REJECT_PER_KM = 1.5  # straightness 3 rejects candidates above this
 _MAX_STRAIGHTNESS = 3
+# A stretch of a loop that comes back to a node it already passed is a "small loop" (a lap around
+# a block, an out-and-back spur) and is cut out when it is shorter than this many metres or this
+# share of the loop, whichever is more (never more than half the loop): it only confuses runners.
+SMALL_LOOP_MIN_M = 1000.0
+SMALL_LOOP_SHARE = 0.25
 # Terrain wish: candidates gain or lose this much score per metre of climbing per kilometre.
 # Flat lowland is ~3-10 m/km, rolling hills 15-30 m/km, so the wish outweighs a modest difference
 # in green share. Above the cap more climbing is not "more hilly" any more, just steeper.
@@ -292,6 +297,49 @@ def _destination_point(origin: Coordinate, bearing_deg: float, distance_m: float
         cos_ang - sin_lat1 * math.sin(lat2),
     )
     return Coordinate(lat=math.degrees(lat2), lon=math.degrees(lon2))
+
+
+def cut_small_loops(
+    nodes: Sequence[int],
+    lengths: Sequence[float],
+    min_m: float = SMALL_LOOP_MIN_M,
+    share: float = SMALL_LOOP_SHARE,
+    cut_spurs: bool = True,
+) -> list[int]:
+    """Indices of the edges left after cutting out every small loop of a closed walk.
+
+    Edge k runs from nodes[k] to nodes[k + 1]. Whenever the walk comes back to a node it has
+    already passed and the stretch in between is shorter than max(min_m, share of the walk),
+    capped at half the walk, that stretch is dropped: a lap around a block or a roundabout, and
+    with cut_spurs also an out-and-back spur (the same way there and back, into a dead end). A
+    bigger loop around something stays, and so does the walk as a whole.
+    """
+    kept = list(range(len(lengths)))
+    while kept:
+        seq = [nodes[kept[0]], *(nodes[k + 1] for k in kept)]
+        cum = [0.0]
+        for k in kept:
+            cum.append(cum[-1] + lengths[k])
+        total = cum[-1]
+        if total <= 0.0:
+            return kept
+        limit = min(max(min_m, share * total), 0.5 * total)
+        last_seen: dict[int, int] = {}
+        cut: tuple[int, int] | None = None
+        for pos, node in enumerate(seq):
+            prev = last_seen.get(node)
+            last_seen[node] = pos
+            if prev is None or cum[pos] - cum[prev] >= limit:
+                continue
+            stretch = seq[prev : pos + 1]
+            if not cut_spurs and stretch == stretch[::-1]:
+                continue
+            cut = (prev, pos)
+            break
+        if cut is None:
+            return kept
+        kept = kept[: cut[0]] + kept[cut[1] :]
+    return kept
 
 
 def _canonical_edge(u: int, v: int) -> tuple[int, int]:
@@ -964,25 +1012,15 @@ class LoopPlanner:
         legs = [start_idx, *via_indices, start_idx]
         edge_idx_map = profile_graph.edge_idx_map
         edge_rev_idx = profile_graph.edge_rev_idx
-        expected_stop_s = 0.0
-        learned_edges_seen: set[int] = set()
-        learned_nodes_seen: set[int] = set()
-
-        traversed_edges: list[tuple[int, int]] = []
-        edge_lengths: list[float] = []
-        green_lengths: list[float] = []
-        unpaved_lengths: list[float] = []
-        width_values: list[float] = []
-        width_estimated_lengths: list[float] = []
-        route_node_ids: list[int] = []
-        track: list[Coordinate] = []
+        route_nodes: list[int] = [start_idx]
+        route_edges: list[int] = []
 
         for leg_idx, (a, b) in enumerate(zip(legs, legs[1:], strict=False)):
             if a == b:
                 continue
 
             if self._edge_graph is not None:
-                if leg_idx == 0 and not traversed_edges:
+                if leg_idx == 0 and not route_edges:
                     search = self._edge_start
                     node_path = None if search is None else self._edge_graph.path_to(search, b)
                 else:
@@ -990,7 +1028,7 @@ class LoopPlanner:
                         a, b, work_arc, arc_node_cost, profile_graph.cost_per_m
                     )
             else:
-                if leg_idx == 0 and not traversed_edges:
+                if leg_idx == 0 and not route_edges:
                     preds = start_predecessors
                 else:
                     _, preds = scipy.sparse.csgraph.dijkstra(
@@ -1002,9 +1040,6 @@ class LoopPlanner:
                 node_path = self._reconstruct_path(preds, a, b)
             if node_path is None:
                 return None
-            route_node_ids.extend(
-                self._node_ids[i] for i in (node_path[1:] if route_node_ids else node_path)
-            )
 
             used_edge_positions: list[int] = []
             for u_idx, v_idx in zip(node_path, node_path[1:], strict=False):
@@ -1012,36 +1047,8 @@ class LoopPlanner:
                 if e_idx is None:
                     return None
                 used_edge_positions.append(e_idx)
-
-                seg_len = float(profile_graph.edge_length[e_idx])
-                green_share = float(profile_graph.edge_green_share[e_idx])
-                is_unpaved = bool(profile_graph.edge_unpaved[e_idx])
-
-                if profile_graph.learned:
-                    expected_stop_s += float(profile_graph.node_stop_s[v_idx])
-                    if profile_graph.node_items[v_idx]:
-                        learned_nodes_seen.add(v_idx)
-                    if profile_graph.edge_items[e_idx]:
-                        learned_edges_seen.add(e_idx)
-
-                traversed_edges.append(profile_graph.edge_canonical[e_idx])
-                edge_lengths.append(seg_len)
-                green_lengths.append(seg_len * green_share)
-                unpaved_lengths.append(seg_len if is_unpaved else 0.0)
-                width_values.append(float(profile_graph.edge_width[e_idx]))
-                width_estimated_lengths.append(
-                    seg_len if bool(profile_graph.edge_width_estimated[e_idx]) else 0.0
-                )
-
-                geom_coords = profile_graph.edge_geom_coords[e_idx]
-                seg_coords = (
-                    geom_coords
-                    if geom_coords is not None
-                    else (self._node_coords[u_idx], self._node_coords[v_idx])
-                )
-                for coord in seg_coords:
-                    if not track or track[-1] != coord:
-                        track.append(coord)
+            route_edges.extend(used_edge_positions)
+            route_nodes.extend(node_path[1:])
 
             for e_idx in used_edge_positions:
                 work_csr.data[e_idx] *= _REUSE_PENALTY
@@ -1052,6 +1059,58 @@ class LoopPlanner:
                     work_arc[e_idx] *= _REUSE_PENALTY
                     if rev_idx >= 0:
                         work_arc[rev_idx] *= _REUSE_PENALTY
+
+        # A far loop is out and back by design; only its laps around blocks go.
+        keep = cut_small_loops(
+            route_nodes,
+            [float(profile_graph.edge_length[e]) for e in route_edges],
+            cut_spurs=profile != LoopProfile.FAR,
+        )
+        if not keep:
+            return None
+        route_edges = [route_edges[k] for k in keep]
+        route_nodes = [route_nodes[keep[0]], *(route_nodes[k + 1] for k in keep)]
+
+        expected_stop_s = 0.0
+        learned_edges_seen: set[int] = set()
+        learned_nodes_seen: set[int] = set()
+        traversed_edges: list[tuple[int, int]] = []
+        edge_lengths: list[float] = []
+        green_lengths: list[float] = []
+        unpaved_lengths: list[float] = []
+        width_values: list[float] = []
+        width_estimated_lengths: list[float] = []
+        track: list[Coordinate] = []
+        for e_idx, u_idx, v_idx in zip(
+            route_edges, route_nodes[:-1], route_nodes[1:], strict=True
+        ):
+            seg_len = float(profile_graph.edge_length[e_idx])
+            if profile_graph.learned:
+                expected_stop_s += float(profile_graph.node_stop_s[v_idx])
+                if profile_graph.node_items[v_idx]:
+                    learned_nodes_seen.add(v_idx)
+                if profile_graph.edge_items[e_idx]:
+                    learned_edges_seen.add(e_idx)
+
+            traversed_edges.append(profile_graph.edge_canonical[e_idx])
+            edge_lengths.append(seg_len)
+            green_lengths.append(seg_len * float(profile_graph.edge_green_share[e_idx]))
+            unpaved_lengths.append(seg_len if bool(profile_graph.edge_unpaved[e_idx]) else 0.0)
+            width_values.append(float(profile_graph.edge_width[e_idx]))
+            width_estimated_lengths.append(
+                seg_len if bool(profile_graph.edge_width_estimated[e_idx]) else 0.0
+            )
+
+            geom_coords = profile_graph.edge_geom_coords[e_idx]
+            seg_coords = (
+                geom_coords
+                if geom_coords is not None
+                else (self._node_coords[u_idx], self._node_coords[v_idx])
+            )
+            for coord in seg_coords:
+                if not track or track[-1] != coord:
+                    track.append(coord)
+        route_node_ids = [self._node_ids[i] for i in route_nodes]
 
         if len(track) < 2:
             return None

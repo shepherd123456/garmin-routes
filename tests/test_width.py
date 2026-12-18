@@ -55,11 +55,13 @@ def _nid(i: int, j: int) -> int:
 
 
 def _park_graph(
-    park_surface: str = "gravel", park_width: str = "1"
+    park_surface: str = "gravel", park_width: str = "1", second_gate: bool = False
 ) -> tuple[nx.MultiDiGraph, Coordinate]:
     """11x11 grid of 3 m roads; a 4x4 park of footways joined by a single gate footway.
 
-    The only way into the green park is the gate footway (10,5)-(11,5), which is 1 m wide.
+    The only way into the green park is the gate footway (10,5)-(11,5), which is 1 m wide;
+    second_gate adds another one, (10,3)-(11,3), so a loop can run through the park instead of
+    in and back out (which the planner cuts out as a small loop).
     Returns the enriched graph and a start coordinate on the southern edge of the grid.
     """
     graph = nx.MultiDiGraph(crs="epsg:4326")
@@ -95,6 +97,8 @@ def _park_graph(
         for i in range(11, 14):
             edge((i, j), (i + 1, j), **foot)
     edge((10, 5), (11, 5), **foot)
+    if second_gate:
+        edge((10, 3), (11, 3), **foot)
 
     sw, ne = _pos(11, 3), _pos(14, 6)
     park = shapely.box(sw.lon - 0.0003, sw.lat - 0.0003, ne.lon + 0.0003, ne.lat + 0.0003)
@@ -317,6 +321,7 @@ def test_route_uses_road_with_min_width_and_may_use_footway_without() -> None:
         assert res.narrowest_m >= 2.0
         assert max(_row(p) for p in res.route.track) <= 10.01  # never entered the park
 
+    graph, start = _park_graph(second_gate=True)
     free = LoopPlanner(graph).build_loops(start, [3.0], ALL_PROFILES, variants=2)
     nature = [r for r in free if r.profile == LoopProfile.NATURE]
     assert nature
@@ -333,7 +338,7 @@ def test_never_routes_over_excluded_edge_on_the_way_back() -> None:
 
 
 def test_avoid_soft_surfaces_removes_grass_even_when_wide_enough() -> None:
-    graph, start = _park_graph(park_surface="grass", park_width="3")
+    graph, start = _park_graph(park_surface="grass", park_width="3", second_gate=True)
     results = LoopPlanner(graph).build_loops(
         start, [3.0], ALL_PROFILES, variants=2, avoid_soft_surfaces=True
     )

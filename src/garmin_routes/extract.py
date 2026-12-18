@@ -10,7 +10,7 @@ import pickle
 import threading
 import time
 from collections import Counter, OrderedDict, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -63,7 +63,8 @@ from garmin_routes.osm import (
 logger = logging.getLogger(__name__)
 
 TILE_DEG = 0.25
-_TILE_CACHE_VERSION = 4  # v2: width tags; v3: context points; v4: named landmarks.
+_TILE_CACHE_VERSION = 5  # v2: width tags; v3: context points; v4: named landmarks;
+# v5: access and level tags, closed areas, locked barriers.
 _WAY_BUFFER_LIMIT = 100_000
 _GREEN_BUFFER_LIMIT = 40_000
 _ENRICHED_GRAPH_MEMORY_MAX = 2
@@ -88,6 +89,20 @@ _NON_WALKABLE_HIGHWAYS = frozenset(
     }
 )
 _FOOT_ALLOWED = frozenset({"yes", "designated", "permissive", "official", "destination"})
+# A way, area or barrier with one of these access values is closed to a runner unless foot says
+# otherwise (customers and destination stay open: shops, car parks and the like).
+_ACCESS_CLOSED = frozenset({"no", "private", "permit", "delivery", "military"})
+_FOOT_CLOSED = frozenset({"no", "private"})
+# Ways that join levels on purpose: they may meet a bridge or a tunnel anywhere along it.
+_LEVEL_CONNECTORS = frozenset({"steps", "elevator"})
+_CLOSED_TOURISM = frozenset({"zoo", "theme_park", "aquarium"})
+_CLOSED_LEISURE = frozenset({"water_park"})
+_CLOSED_LANDUSE = frozenset({"military"})
+# Areas that may carry access=private or fee=yes without being anything a runner would cross
+# into by mistake (a gated housing estate, a paid car park).
+_OPEN_DESPITE_ACCESS_LANDUSE = frozenset({"residential"})
+_OPEN_DESPITE_ACCESS_AMENITY = frozenset({"parking", "parking_space", "bicycle_parking"})
+_CLOSED_AREA_KEYS: tuple[str, ...] = ("tourism", "leisure", "landuse", "fee", "access")
 _GREEN_TAG_SETS: dict[str, frozenset[str]] = {
     k: frozenset(v) for k, v in GREEN_TAGS.items()
 }
@@ -102,6 +117,12 @@ _KEEP_WAY_KEYS: tuple[str, ...] = (
     "name",
     "width",
     "est_width",
+    "access",
+    "foot",
+    "fee",
+    "bridge",
+    "tunnel",
+    "layer",
 )
 
 _WAYS_ARROW_SCHEMA = pa.schema(
@@ -120,8 +141,16 @@ _WAYS_ARROW_SCHEMA = pa.schema(
         pa.field("name", pa.string()),
         pa.field("width", pa.string()),
         pa.field("est_width", pa.string()),
+        pa.field("access", pa.string()),
+        pa.field("foot", pa.string()),
+        pa.field("fee", pa.string()),
+        pa.field("bridge", pa.string()),
+        pa.field("tunnel", pa.string()),
+        pa.field("layer", pa.string()),
     ]
 )
+_NODE_ID_SCHEMA = pa.schema([pa.field("node_id", pa.int64())])
+_CLOSED_SCHEMA = pa.schema([pa.field("poly_id", pa.int64()), pa.field("wkb", pa.binary())])
 
 _GREEN_PARTS_SCHEMA = pa.schema(
     [
@@ -245,17 +274,83 @@ class GeofabrikDownloader:
         return target
 
 
+def _tag(tags: dict[str, str], key: str) -> str:
+    return str(tags.get(key) or "").strip().lower()
+
+
+def _is_closed_to_foot(tags: dict[str, str]) -> bool:
+    """True for a way or barrier a runner may not pass: private, no entry, or paid entry."""
+    foot = _tag(tags, "foot")
+    if foot in _FOOT_CLOSED:
+        return True
+    if foot in _FOOT_ALLOWED:
+        return False
+    return _tag(tags, "access") in _ACCESS_CLOSED or _tag(tags, "fee") == "yes"
+
+
 def _is_walkable_way(tags: dict[str, str]) -> bool:
-    hw = tags.get("highway", "").strip().lower()
+    hw = _tag(tags, "highway")
     if not hw:
         return False
-    foot = tags.get("foot", "").strip().lower()
-    access = tags.get("access", "").strip().lower()
-    if foot == "no" or (access == "no" and foot not in _FOOT_ALLOWED):
+    if _is_closed_to_foot(tags):
         return False
-    if hw in _NON_WALKABLE_HIGHWAYS and foot not in _FOOT_ALLOWED:
+    if hw in _NON_WALKABLE_HIGHWAYS and _tag(tags, "foot") not in _FOOT_ALLOWED:
         return False
     return True
+
+
+def _is_open_through_closed_area(tags: dict[str, str]) -> bool:
+    """A way explicitly open to the public, e.g. a footpath crossing a paid area."""
+    return _tag(tags, "foot") in ("yes", "designated", "permissive") or _tag(
+        tags, "access"
+    ) in ("yes", "permissive")
+
+
+def _is_closed_area(tags: dict[str, str]) -> bool:
+    """A zoo, theme park, water park, military area, or any area with paid or private entry."""
+    if _tag(tags, "tourism") in _CLOSED_TOURISM:
+        return True
+    if _tag(tags, "leisure") in _CLOSED_LEISURE or _tag(tags, "landuse") in _CLOSED_LANDUSE:
+        return True
+    if not (_tag(tags, "fee") == "yes" or _tag(tags, "access") in _ACCESS_CLOSED):
+        return False
+    if _tag(tags, "foot") in _FOOT_ALLOWED:
+        return False
+    if _tag(tags, "landuse") in _OPEN_DESPITE_ACCESS_LANDUSE:
+        return False
+    if _tag(tags, "amenity") in _OPEN_DESPITE_ACCESS_AMENITY or tags.get("parking"):
+        return False
+    return not tags.get("building")
+
+
+def _is_locked_barrier(tags: dict[str, str]) -> bool:
+    """A gate or other barrier node closed to runners (private, locked or paid)."""
+    if not tags.get("barrier"):
+        return False
+    if _tag(tags, "locked") == "yes" and _tag(tags, "foot") not in _FOOT_ALLOWED:
+        return True
+    return _is_closed_to_foot(tags)
+
+
+def _way_level(tags: dict[str, str]) -> int:
+    """Vertical level of a way: its layer, else 1 on a bridge, -1 in a tunnel, 0 on the ground."""
+    layer = _tag(tags, "layer")
+    try:
+        return int(float(layer.replace(",", "."))) if layer else _default_level(tags)
+    except ValueError:
+        return _default_level(tags)
+
+
+def _default_level(tags: dict[str, str]) -> int:
+    if _tag(tags, "bridge") not in ("", "no"):
+        return 1
+    if _tag(tags, "tunnel") not in ("", "no"):
+        return -1
+    return 0
+
+
+def _is_bridge_or_tunnel(tags: dict[str, str]) -> bool:
+    return _tag(tags, "bridge") not in ("", "no") or _tag(tags, "tunnel") not in ("", "no")
 
 
 def _is_green_tags(tags: dict[str, str]) -> bool:
@@ -451,19 +546,69 @@ def _tile_set_cache_key(
     return f"tiles_v{enrichment_version}_{digest}"
 
 
+def _separate_levels(
+    ways: list[tuple[list[tuple[int, float, float]], dict[str, str]]],
+) -> list[tuple[list[tuple[int, float, float]], dict[str, str]]]:
+    """Keep ways on different levels apart where they share a node in the middle of a bridge.
+
+    A bridge or tunnel joins other ways only at its ends, or wherever a way on its own level
+    (another bridge, a sidewalk of the same bridge) or steps and lifts meet it. A ground way
+    that shares a node with the middle of a bridge (a common mapping slip, or a path passing
+    underneath) gets its own copy of that node, so a route can never jump between the levels.
+    """
+    level_at: dict[int, int] = {}  # interior node of a bridge or tunnel -> that level
+    for nodes, tags in ways:
+        if len(nodes) > 2 and _is_bridge_or_tunnel(tags):
+            level = _way_level(tags)
+            for nid, _, _ in nodes[1:-1]:
+                level_at.setdefault(nid, level)
+    if not level_at:
+        return ways
+
+    separated: list[tuple[list[tuple[int, float, float]], dict[str, str]]] = []
+    for nodes, tags in ways:
+        if _tag(tags, "highway") in _LEVEL_CONNECTORS:
+            separated.append((nodes, tags))
+            continue
+        level = _way_level(tags)
+        moved = False
+        new_nodes: list[tuple[int, float, float]] = []
+        for nid, lon, lat in nodes:
+            other = level_at.get(nid)
+            if other is not None and other != level:
+                nid = _level_node_id(nid, level)
+                moved = True
+            new_nodes.append((nid, lon, lat))
+        separated.append((new_nodes if moved else nodes, tags))
+    return separated
+
+
+def _level_node_id(node_id: int, level: int) -> int:
+    """A stable stand-in id for an OSM node on another level (negative: OSM ids are positive)."""
+    return -(node_id * 32 + (level + 16) % 32)
+
+
 def _build_graph_from_ways(
     ways: list[tuple[list[tuple[int, float, float]], dict[str, str]]],
     center: Coordinate | None = None,
     pad_m: float | None = None,
+    closed_areas: Sequence[shapely.Geometry] = (),
+    blocked_nodes: Collection[int] = frozenset(),
 ) -> nx.MultiDiGraph:
+    """Walkable graph of the ways: joined only at shared OSM nodes on the same level.
+
+    Edges that run inside a closed area (zoo, paid or private entry) are left out unless the
+    way itself is open to the public, and so are edges through a locked barrier node.
+    """
+    ways = _separate_levels(ways)
     node_counts: Counter[int] = Counter()
     for nodes, _ in ways:
         node_counts[nodes[0][0]] += 2
         node_counts[nodes[-1][0]] += 2
         for nid, _, _ in nodes[1:-1]:
-            node_counts[nid] += 1
+            node_counts[nid] += 2 if nid in blocked_nodes else 1
 
-    graph = nx.MultiDiGraph(crs="epsg:4326")
+    segments: list[tuple[list[tuple[int, float, float]], dict[str, Any], bool]] = []
     for nodes, tags in ways:
         split_indices = [0]
         for idx in range(1, len(nodes) - 1):
@@ -474,14 +619,14 @@ def _build_graph_from_ways(
         edge_attrs = {k: tags[k] for k in _KEEP_WAY_KEYS if tags.get(k) is not None}
         if tags.get("way_id") is not None:
             edge_attrs["way_id"] = int(tags["way_id"])
+        public = _is_open_through_closed_area(tags)
 
         for i0, i1 in zip(split_indices, split_indices[1:], strict=False):
             seg = nodes[i0 : i1 + 1]
-            u_id, u_lon, u_lat = seg[0]
-            v_id, v_lon, v_lat = seg[-1]
-            if u_id == v_id and len(seg) < 3:
+            if seg[0][0] == seg[-1][0] and len(seg) < 3:
                 continue
-
+            if seg[0][0] in blocked_nodes or seg[-1][0] in blocked_nodes:
+                continue
             seg_coords = [Coordinate(lat=lat, lon=lon) for _, lon, lat in seg]
             if (
                 center is not None
@@ -490,19 +635,50 @@ def _build_graph_from_ways(
                 and haversine(center, seg_coords[-1]) > pad_m
             ):
                 continue
+            segments.append((seg, edge_attrs, public))
 
-            length_m = sum(
-                haversine(a, b) for a, b in zip(seg_coords, seg_coords[1:], strict=False)
-            )
-            geom_fwd = shapely.LineString([(lon, lat) for _, lon, lat in seg])
-            geom_rev = shapely.LineString([(lon, lat) for _, lon, lat in reversed(seg)])
+    inside = _segments_inside(segments, closed_areas)
+    graph = nx.MultiDiGraph(crs="epsg:4326")
+    for (seg, edge_attrs, _), is_inside in zip(segments, inside, strict=True):
+        if is_inside:
+            continue
+        u_id, u_lon, u_lat = seg[0]
+        v_id, v_lon, v_lat = seg[-1]
+        length_m = sum(
+            haversine(Coordinate(lat=a[2], lon=a[1]), Coordinate(lat=b[2], lon=b[1]))
+            for a, b in zip(seg, seg[1:], strict=False)
+        )
+        geom_fwd = shapely.LineString([(lon, lat) for _, lon, lat in seg])
+        geom_rev = shapely.LineString([(lon, lat) for _, lon, lat in reversed(seg)])
 
-            graph.add_node(u_id, x=u_lon, y=u_lat)
-            graph.add_node(v_id, x=v_lon, y=v_lat)
-            graph.add_edge(u_id, v_id, length=length_m, geometry=geom_fwd, **edge_attrs)
-            graph.add_edge(v_id, u_id, length=length_m, geometry=geom_rev, **edge_attrs)
+        graph.add_node(u_id, x=u_lon, y=u_lat)
+        graph.add_node(v_id, x=v_lon, y=v_lat)
+        graph.add_edge(u_id, v_id, length=length_m, geometry=geom_fwd, **edge_attrs)
+        graph.add_edge(v_id, u_id, length=length_m, geometry=geom_rev, **edge_attrs)
 
     return graph
+
+
+def _segments_inside(
+    segments: list[tuple[list[tuple[int, float, float]], dict[str, Any], bool]],
+    closed_areas: Sequence[shapely.Geometry],
+) -> list[bool]:
+    """For every segment, whether its middle lies in a closed area (public ways never do)."""
+    inside = [False] * len(segments)
+    if not closed_areas or not segments:
+        return inside
+    candidates = [k for k, (_, _, public) in enumerate(segments) if not public]
+    if not candidates:
+        return inside
+    lines = [
+        shapely.LineString([(lon, lat) for _, lon, lat in segments[k][0]]) for k in candidates
+    ]
+    middles = shapely.line_interpolate_point(lines, 0.5, normalized=True)
+    tree = shapely.STRtree(list(closed_areas))
+    hit_idx, _ = tree.query(middles, predicate="within")
+    for k in set(hit_idx.tolist()):
+        inside[candidates[k]] = True
+    return inside
 
 
 class OsmTileStore:
@@ -675,7 +851,8 @@ class OsmTileStore:
             progress_cb(
                 "tile_build",
                 0.0,
-                f"Mapová data se jednorázově doplňují o názvy míst ({label}, asi 20 minut)...",
+                f"Mapová data se jednorázově doplňují o uzavřené areály a mosty "
+                f"({label}, asi 20 minut)...",
             )
         elif progress_cb is not None:
             progress_cb(
@@ -745,6 +922,12 @@ class OsmTileStore:
                     "name": tags.get("name"),
                     "width": tags.get("width"),
                     "est_width": tags.get("est_width"),
+                    "access": tags.get("access"),
+                    "foot": tags.get("foot"),
+                    "fee": tags.get("fee"),
+                    "bridge": tags.get("bridge"),
+                    "tunnel": tags.get("tunnel"),
+                    "layer": tags.get("layer"),
                 }
                 for tile in touched_tiles:
                     way_buffers[tile].append(row)
@@ -775,7 +958,9 @@ class OsmTileStore:
 
             green_task = progress.add_task("2/3 Scanning green polygons (0)...", total=None)
             poly_id_seq = 0
-            area_keys = set(GREEN_TAGS.keys()) | set(_AREA_LANDMARK_KEYS)
+            closed_seq = 0
+            closed_rows: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+            area_keys = set(GREEN_TAGS.keys()) | set(_AREA_LANDMARK_KEYS) | set(_CLOSED_AREA_KEYS)
             area_proc = (
                 osmium.FileProcessor(str(osm_path))
                 .with_areas()
@@ -786,9 +971,16 @@ class OsmTileStore:
                 tags = {t.k: t.v for t in area.tags}
                 is_green = _is_green_tags(tags)
                 lm_category = _landmark_category(tags, "area") if tags.get("name") else None
-                if not is_green and lm_category is None:
+                is_closed = _is_closed_area(tags)
+                if not is_green and lm_category is None and not is_closed:
                     continue
                 for poly in _extract_area_polygons(area):
+                    if is_closed:
+                        closed_seq += 1
+                        minx, miny, maxx, maxy = poly.bounds
+                        closed_row = {"poly_id": closed_seq, "wkb": shapely.to_wkb(poly)}
+                        for tile in _tiles_for_bbox(miny, maxy, minx, maxx, self._tile_deg):
+                            closed_rows[tile].append(closed_row)
                     if is_green:
                         poly_id_seq += 1
                         minx, miny, maxx, maxy = poly.bounds
@@ -819,6 +1011,12 @@ class OsmTileStore:
                         )
 
             self._flush_green_buffers(green_buffers, green_part_counts, tile_dir)
+            for (ty, tx), rows in closed_rows.items():
+                pq.write_table(
+                    pa.Table.from_pylist(rows, schema=_CLOSED_SCHEMA),
+                    tile_dir / f"closed_{ty}_{tx}.parquet",
+                    compression="zstd",
+                )
             progress.update(
                 green_task,
                 description=f"2/3 Scanned green polygons ({green_count:,})",
@@ -925,7 +1123,7 @@ class OsmTileStore:
             progress_cb(
                 "tile_build", 0.62, f"Building tile cache for {label}: scanning crossings..."
             )
-        point_keys = ("highway", "railway", "crossing")
+        point_keys = ("highway", "railway", "crossing", "barrier")
         if landmark_rows is not None:
             point_keys = (*point_keys, "tourism", "historic", "natural", "place")
         node_proc = (
@@ -934,12 +1132,17 @@ class OsmTileStore:
             .with_filter(osmium.filter.KeyFilter(*point_keys))
         )
         rows_by_tile: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+        blocked_by_tile: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
         count = 0
         for node in node_proc:
             if not node.location.valid():
                 continue
             tags = {t.k: t.v for t in node.tags}
             lon, lat = float(node.location.lon), float(node.location.lat)
+            if _is_locked_barrier(tags):
+                blocked_by_tile[_tile_indices(lat, lon, self._tile_deg)].append(
+                    {"node_id": int(node.id)}
+                )
             kind = _context_kind(tags)
             if kind is not None:
                 tile = _tile_indices(lat, lon, self._tile_deg)
@@ -959,6 +1162,9 @@ class OsmTileStore:
         for (ty, tx), rows in rows_by_tile.items():
             table = pa.Table.from_pylist(rows, schema=_CONTEXT_SCHEMA)
             pq.write_table(table, tile_dir / f"context_{ty}_{tx}.parquet", compression="zstd")
+        for (ty, tx), rows in blocked_by_tile.items():
+            table = pa.Table.from_pylist(rows, schema=_NODE_ID_SCHEMA)
+            pq.write_table(table, tile_dir / f"blocked_{ty}_{tx}.parquet", compression="zstd")
 
         if landmark_rows is not None:
             self._scan_river_ways(osm_path, landmark_rows, lm_seq)
@@ -1108,7 +1314,20 @@ class OsmTileStore:
                 tags["way_id"] = str(way_id)
                 ways.append((nodes, tags))
 
-        graph = _build_graph_from_ways(ways)
+        closed_by_id: dict[int, shapely.Geometry] = {}
+        blocked: set[int] = set()
+        for ty, tx in tiles:
+            closed_file = tile_dir / f"closed_{ty}_{tx}.parquet"
+            if closed_file.exists():
+                for row in pq.read_table(closed_file).to_pylist():
+                    closed_by_id.setdefault(int(row["poly_id"]), shapely.from_wkb(row["wkb"]))
+            blocked_file = tile_dir / f"blocked_{ty}_{tx}.parquet"
+            if blocked_file.exists():
+                blocked.update(pq.read_table(blocked_file).column("node_id").to_pylist())
+
+        graph = _build_graph_from_ways(
+            ways, closed_areas=list(closed_by_id.values()), blocked_nodes=blocked
+        )
 
         green_frames: list[gpd.GeoDataFrame] = []
         for ty, tx in tiles:
@@ -1217,16 +1436,28 @@ class OsmExtractReader:
             ):
                 ways.append((nodes, {**tags, "way_id": str(int(w.id))}))
 
+        blocked: set[int] = set()
+        node_proc = (
+            osmium.FileProcessor(str(path))
+            .with_filter(osmium.filter.EntityFilter(osmium.osm.NODE))
+            .with_filter(osmium.filter.KeyFilter("barrier"))
+        )
+        for node in node_proc:
+            if _is_locked_barrier({t.k: t.v for t in node.tags}):
+                blocked.add(int(node.id))
+
         green_polys: list[shapely.Polygon] = []
+        closed_polys: list[shapely.Polygon] = []
         area_proc = (
             osmium.FileProcessor(str(path))
             .with_areas()
             .with_filter(osmium.filter.EntityFilter(osmium.osm.AREA))
-            .with_filter(osmium.filter.KeyFilter(*GREEN_TAGS.keys()))
+            .with_filter(osmium.filter.KeyFilter(*GREEN_TAGS.keys(), *_CLOSED_AREA_KEYS))
         )
         for area in area_proc:
             tags = {t.k: t.v for t in area.tags}
-            if not _is_green_tags(tags):
+            is_green, is_closed = _is_green_tags(tags), _is_closed_area(tags)
+            if not is_green and not is_closed:
                 continue
             for poly in _extract_area_polygons(area):
                 p_minx, p_miny, p_maxx, p_maxy = poly.bounds
@@ -1236,9 +1467,14 @@ class OsmExtractReader:
                     or p_maxy < min_lat
                     or p_miny > max_lat
                 ):
-                    green_polys.append(poly)
+                    if is_green:
+                        green_polys.append(poly)
+                    if is_closed:
+                        closed_polys.append(poly)
 
-        graph = _build_graph_from_ways(ways, center, pad_m)
+        graph = _build_graph_from_ways(
+            ways, center, pad_m, closed_areas=closed_polys, blocked_nodes=blocked
+        )
         if green_polys:
             green_gdf = filter_polygon_gdf(
                 gpd.GeoDataFrame({"geometry": green_polys}, geometry="geometry", crs="EPSG:4326")

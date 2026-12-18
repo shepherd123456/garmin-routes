@@ -3,8 +3,8 @@
 Úkoly z revize kódu ze 14. 12. 2026. Kdo je převezme, ať se řídí `CLAUDE.md`: žádné souřadnice,
 místa ani běhy uživatele, žádná síť v testech.
 
-Ve frontě API pracanta v ai_gate jsou body 1 až 4 a plánovač jako úkoly 11 až 15
-(14. 12. 2026, `ai-gate agent add`, strop 2 až 5 USD za úkol).
+Od 18. 12. 2026 dělá změny kódu jen Claude Code; fronta API pracanta v ai_gate se pro tento
+projekt nepoužívá (úkoly 11 až 15 byly zrušené dřív, viz níže).
 
 ## Z revize (zbývá)
 
@@ -27,3 +27,16 @@ Zbývá k zvážení: orientace geometrie hran (asi 5 s na první profil) by se 
 které se opravdu použijí; samotné hledání cest je scipy.
 
 Odloženo také: nezávislá revize s Fable (až bude jasné, že týdenní limit stačí).
+
+## Tvar trasy (požadavek majitele 16. 12. 2026)
+
+Hotovo 18. 12.: malé smyčky se z okruhu vystřihnou, uzavřené a placené areály (ZOO) a zamčené
+brány se do grafu nedostanou, most se s cestou pod ním spojí jen na koncích (AC-51 až AC-53,
+pravidla v `docs/REFERENCE.md`). Dlaždice mapy mají formát v5, starší se jednou přestaví.
+
+Zbývá k zvážení:
+- Mezilehlé body plánovače se přichytávají na nejbližší uzel, i ve slepé ulici; odbočku pak
+  vystřihne pravidlo malých smyček. Přichytávat rovnou na křižovatky by ušetřilo marné kandidáty.
+- Náhradní cesta přes Overpass (bez staženého výřezu) pravidla areálů a úrovní nemá.
+- Přechody přes silnice pro motorová vozidla (trunk) se nevyřazují: rozbor tras ze 14. 12.
+  žádný takový přechod nenašel a vyřazení by zrušilo i legální přechody na semaforech.

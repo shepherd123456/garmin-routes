@@ -66,6 +66,25 @@ the watch's `GARMIN/NewFiles` folder keeps them.
 - Approximate extract sizes: `cz` ~950 MB, `sk` ~240 MB, `pl` ~1.9 GB, `at` ~730 MB, `de` ~4.4 GB.
 - Overpass endpoints can be overridden with `GARMIN_ROUTES_OVERPASS_ENDPOINTS` (comma-separated).
 
+### What a loop may use
+
+- **Access.** Ways with `foot=no|private`, or `access=no|private|permit|delivery|military` or
+  `fee=yes` without an explicit `foot=yes|designated|permissive`, are left out. Barrier nodes
+  closed the same way (or `locked=yes`) cut the way through them.
+- **Closed areas.** Zoos, theme parks, aquariums, water parks, military areas and any area with
+  `fee=yes` or private access (except housing estates, car parks and buildings) are left out:
+  an edge whose middle lies inside is dropped, unless the way itself is open to the public
+  (`foot=yes|designated|permissive`, `access=yes|permissive`). Loops run around them.
+- **Levels.** Ways join only at shared OSM nodes. A bridge or a tunnel joins other ways at its
+  ends; in its middle only ways on its own level (`layer`, else 1 for a bridge, -1 for a tunnel)
+  and steps or lifts join it. A street passing under a bridge that shares a node with it by
+  mistake gets its own copy of the node, so a loop never jumps between the levels.
+- **Small loops.** Where a loop comes back to a node it already passed after less than
+  max(1 km, 25 % of the loop) (at most half of it), that stretch is cut out: a lap around a block
+  or a roundabout, or a spur into a dead end and back. `far` loops keep their out-and-back.
+- These rules apply to the local extract and its tiles (format v5; an older tile cache is rebuilt
+  once, about 20 minutes for `cz`). The Overpass fallback relies on OSMnx's own walking filter.
+
 ## Web app
 
 ```bash

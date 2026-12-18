@@ -32,7 +32,7 @@ from garmin_routes.models import Coordinate
 
 logger = logging.getLogger(__name__)
 
-ENRICHMENT_VERSION = 3  # Bump whenever enrich_graph_attributes logic changes.
+ENRICHMENT_VERSION = 4  # Bump whenever enrich_graph_attributes or graph building changes.
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
 _STATUS_CODE_RE = re.compile(r"\b(429|502|503|504)\b")
