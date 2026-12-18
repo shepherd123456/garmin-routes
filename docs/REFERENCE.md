@@ -101,6 +101,8 @@ likely unwelcome stays and costs four times as much (`restricted`).
   alongside earlier ones, and cuts out spurs there and back. Each small loop left costs score;
   loops with any are offered only when there are not enough without, and say how many
   (`small_loops`).
+- Every rule names its source (OSM Wiki, Act 361/2000 Coll., the owner's requirement) or is
+  marked as our own judgement: `rule_sources.py`, table in `docs/RULE_SOURCES.md`.
 - These rules apply to the local extract and its tiles (format v6; an older tile cache is
   rebuilt once, about 20 minutes for `cz`). The Overpass fallback relies on OSMnx's own walking
   filter.
