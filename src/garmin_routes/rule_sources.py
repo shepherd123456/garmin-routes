@@ -153,8 +153,7 @@ AUTHORITIES: dict[str, Authority] = {
         "Rozhodnutí majitele (18. 12. 2026)",
         "docs/NAPOTOM.md",
         "owner",
-        "Přes silnici trasa vést může, auta si běžec hlídá sám; přechod přes trunk na "
-        "zakresleném přechodu nebo semaforu zůstává povolený.",
+        "Přebíhat se dá všechno kromě dálnice, auta si běžec hlídá sám.",
     ),
 }
 
@@ -191,12 +190,16 @@ RULE_SOURCES: dict[str, RuleSource] = {
     "rules.MOTOR_LINKS": RuleSource(
         ("osm_highway",), "Nájezdy a sjezdy (motorway_link, trunk_link)."
     ),
-    "rules.TRUNK_CROSSING_NEAR_M": RuleSource(
-        ("owner_2026_12_18", "cz_361_2000_s35"),
-        "Přes trunk pustíme na vyznačeném přechodu nebo semaforu do 40 m (rozhodl majitel). "
-        "Zákon chodce na silnici pro motorová vozidla nepouští; zmapovaný přechod ale znamená, "
-        "že tahle trunk silnicí pro motorová vozidla není (trunk se v ČR značí i jiné silnice). "
-        "Vzdálenost 40 m je náš úsudek. Dálnici nikdy.",
+    "rules.CROSSABLE_MOTOR_KINDS": RuleSource(
+        ("owner_2026_12_18",),
+        "Trunk a jeho nájezdy smí trasa přeběhnout kdekoli (rozhodl majitel), podél nich nevede. "
+        "Zákon (§ 35 zák. 361/2000 Sb.) chodce na silnici pro motorová vozidla nepouští; "
+        "riziko nese běžec. Dálnici nikdy.",
+    ),
+    "rules.SLIP_ROAD_CROSSING_NEAR_M": RuleSource(
+        ("cz_361_2000_s35",),
+        "Nájezd na dálnici je součást dálnice; přejít jen na vyznačeném přechodu nebo semaforu. "
+        "Vzdálenost 40 m je náš úsudek.",
     ),
     "rules.RESTRICTED_COST_FACTOR": _own(
         "Čtyřnásobná cena: okruh tudy vede, jen když jinudy nejde."

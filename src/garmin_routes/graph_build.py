@@ -138,6 +138,8 @@ def _motor_rules(
     kinds: dict[tuple[int, int], set[str]] = defaultdict(set)
     where: dict[int, tuple[float, float]] = {}
     for m in features.motor_nodes:
+        if m.kind in rules.CROSSABLE_MOTOR_KINDS:
+            continue
         ends[(m.node_id, m.level)] += m.ends
         kinds[(m.node_id, m.level)].add(m.kind)
         where[m.node_id] = (m.lon, m.lat)
@@ -154,7 +156,7 @@ def _motor_rules(
         def near_crossing(node_id: int) -> bool:
             lon, lat = where[node_id]
             dist, _ = tree.query((lon * kx, lat * _LAT_M))
-            return bool(dist <= rules.TRUNK_CROSSING_NEAR_M)
+            return bool(dist <= rules.SLIP_ROAD_CROSSING_NEAR_M)
     else:
 
         def near_crossing(node_id: int) -> bool:
@@ -165,8 +167,8 @@ def _motor_rules(
     for (node_id, level), count in ends.items():
         marked = node_id in crossing_ids or near_crossing(node_id)
         if count >= 2:
-            # The carriageway runs through: a motorway is never crossed on the level, a trunk
-            # road or a slip road only at a marked crossing.
+            # The carriageway runs through: a motorway is never crossed on the level, a slip
+            # road only at a marked crossing. Other roads (trunk too) are crossed anywhere.
             if "motorway" in kinds[(node_id, level)] or not marked:
                 blocked[node_id].add(level)
         elif not marked:

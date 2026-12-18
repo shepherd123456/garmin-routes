@@ -89,10 +89,11 @@ likely unwelcome stays and costs four times as much (`restricted`).
   that continue each other, a way on another level gets its own copy of the node, so a loop
   never jumps between the levels. Steps and lifts join anywhere; boardwalks, building passages
   and culverts are ground level.
-- **Motor roads.** A way is cut where a motorway, a trunk road or one of their slip roads runs
-  through its node on the same level. A trunk road or slip road may be crossed at a marked
-  crossing or signals within 40 m, a motorway never; footbridges and underpasses stay. The
-  mouth of a slip road on an ordinary street is restricted.
+- **Motor roads.** Loops never run along a motorway, a trunk road or their slip roads. A way
+  is cut where a motorway runs through its node on the same level; a motorway slip road may be
+  crossed at a marked crossing or signals within 40 m; trunk roads are crossed anywhere (the
+  owner's decision). Footbridges and underpasses stay. The mouth of a motorway slip road on an
+  ordinary street is restricted.
 - **Small loops.** A small loop is a stretch after which the track comes back within 25 m of
   itself on the same level: always when shorter than 1 km, up to a quarter of the loop when it
   is thin (there and back along the same street or its other pavement). A bigger round lap

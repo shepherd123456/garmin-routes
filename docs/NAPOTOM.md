@@ -37,8 +37,10 @@ mostu a přechod dálnice v úrovni jsou vyloučené; malé smyčky se poznají 
 okruh s nimi se nabídne jen z nouze a s počtem (AC-51 až AC-53, pravidla v `docs/REFERENCE.md`).
 
 Zbývá k zvážení:
-- Majitel 18. 12.: přes silnici trasa vést může, auta si hlídá sám; přechod přes
-  trunk na zakresleném přechodu nebo semaforu proto zůstává. Dálnice dál jen mostem či podchodem.
+- Majitel 18. 12.: přebíhat se dá všechno kromě dálnice, auta si hlídá sám. Trunk (silnice pro
+  motorová vozidla) se proto přebíhá kdekoli; dálnice a její nájezdy dál jen mostem, podchodem
+  nebo na zakresleném přechodu. Dlaždice před pravidly v2 nerozlišují nájezd na dálnici a na
+  trunk (oba se přecházejí jen na přechodu), po příští přestavbě mapy už ano.
 - Majitel 18. 12.: okruh kolem něčeho rozeznatelného (rybník) nevadí, vadí malé smyčky po
   pěšinách (v parku), kde není poznat odchozí a příchozí cesta. Kolečko pod 1 km se teď počítá
   za malou smyčku vždy, i kolem rybníka; povolit je kolem vodní plochy by šlo doplnit.

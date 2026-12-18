@@ -403,13 +403,25 @@ def test_a_motorway_is_never_crossed_on_the_level() -> None:
     assert not _joined(_motor_crossing({"highway": "motorway"}, footway), 1, 2)
     # Not even where somebody mapped a crossing.
     assert not _joined(_motor_crossing({"highway": "motorway"}, footway, (0, 0)), 1, 2)
-    assert not _joined(_motor_crossing({"highway": "trunk"}, footway), 1, 2)
 
 
-def test_a_trunk_road_is_crossed_at_a_marked_crossing_only() -> None:
+def test_a_trunk_road_is_crossed_anywhere_but_never_run_along() -> None:
     footway = {"highway": "footway"}
-    assert _joined(_motor_crossing({"highway": "trunk"}, footway, (0, 0.2)), 1, 2)
-    assert not _joined(_motor_crossing({"highway": "trunk"}, footway, (0, 3)), 1, 2)  # too far
+    assert _joined(_motor_crossing({"highway": "trunk"}, footway), 1, 2)
+    assert _joined(_motor_crossing({"highway": "trunk_link"}, footway), 1, 2)
+    assert not rules.could_be_walkable({"highway": "trunk"})
+
+
+def test_a_motorway_slip_road_is_crossed_at_a_marked_crossing_only() -> None:
+    footway = {"highway": "footway"}
+    slip = {"highway": "motorway_link"}
+    assert _joined(_motor_crossing(slip, footway, (0, 0.2)), 1, 2)
+    assert not _joined(_motor_crossing(slip, footway, (0, 3)), 1, 2)  # too far
+    # Tiles from before rules version 2 say only "link".
+    road = ([_pt(10, 0, -2), _pt(11, 0, 0), _pt(12, 0, 2)], slip)
+    old = [replace(m, kind="link") for m in motor_nodes_of_way(*road)]
+    ways = [([_pt(1, -1, 0), _pt(11, 0, 0), _pt(2, 1, 0)], footway)]
+    assert not _joined(build_graph(ways, features=MapFeatures(motor_nodes=old)), 1, 2)
 
 
 def test_a_footbridge_over_a_motorway_stays() -> None:

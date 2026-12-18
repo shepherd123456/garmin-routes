@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 # Cost multiplier of a restricted edge (customers only, a cemetery, a garden with opening hours,
 # the mouth of a motorway slip road).
@@ -22,8 +22,8 @@ RESTRICTED_COST_FACTOR = 4.0
 # shrunk by AREA_INSET_M (outlines are often drawn along the middle of the street around them).
 AREA_INSIDE_SHARE = 0.5
 AREA_INSET_M = 5.0
-# A trunk road may be crossed on the level only at a marked crossing or signals this near.
-TRUNK_CROSSING_NEAR_M = 40.0
+# A motorway slip road may be crossed on the level only at a marked crossing or signals this near.
+SLIP_ROAD_CROSSING_NEAR_M = 40.0
 MAX_LEVEL = 15
 # Two pieces of a bridge or tunnel that meet at a node continue each other (the node is in the
 # middle of the structure) when they leave it this far apart: cosine of the angle at most this.
@@ -50,6 +50,8 @@ NON_WALKABLE_HIGHWAYS = frozenset(
 )
 MOTOR_ROADS = frozenset({"motorway", "motorway_link", "trunk", "trunk_link"})
 MOTOR_LINKS = frozenset({"motorway_link", "trunk_link"})
+# Motor roads a runner may cross on the level anywhere (never run along): all but the motorway.
+CROSSABLE_MOTOR_KINDS = frozenset({"trunk", "trunk_link"})
 # Public streets: an area's outline never closes them (it is drawn to the middle of the street,
 # or the street simply runs through).
 PUBLIC_STREETS = frozenset(
@@ -259,10 +261,11 @@ def joins_levels(tags: Mapping[str, Any]) -> bool:
 
 
 def motor_road_kind(tags: Mapping[str, Any]) -> str | None:
-    """'motorway', 'trunk' or 'link' for a road closed to walkers; None otherwise."""
+    """Its highway value for a road closed to walkers (MOTOR_ROADS); None otherwise.
+
+    Tiles written before rules version 2 hold "link" for either slip road.
+    """
     highway = tag(tags, "highway")
     if highway not in MOTOR_ROADS or tag(tags, "foot") in FOOT_ALLOWED:
         return None
-    if highway in MOTOR_LINKS:
-        return "link"
     return highway
