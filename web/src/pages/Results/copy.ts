@@ -98,6 +98,10 @@ export const RESULTS_COPY = {
     renameCancel: "Zrušit",
     renameFailed: "Název se nepodařilo uložit.",
     chooseFailed: "Trasu se nepodařilo označit jako vybranou.",
+    smallLoops: (count: number) =>
+      count === 1
+        ? "Pozor: na trase zůstala 1 malá smyčka (bez ní se okruh najít nepodařilo)"
+        : `Pozor: na trase zůstaly malé smyčky (${count}), bez nich se okruh najít nepodařilo`,
     expectedStop: (seconds: number) => `Odhad zdržení na křižovatkách: ${Math.round(seconds)} s`,
     learnedItems: (count: number) =>
       count === 1

@@ -37,8 +37,9 @@ mostu a přechod dálnice v úrovni jsou vyloučené; malé smyčky se poznají 
 okruh s nimi se nabídne jen z nouze a s počtem (AC-51 až AC-53, pravidla v `docs/REFERENCE.md`).
 
 Zbývá k zvážení:
-- Počet malých smyček (`small_loops`) je ve výstupu úlohy a v podkladech pro hodnocení, web ho
-  zatím neukazuje.
+- Majitel 18. 12.: okruh kolem něčeho rozeznatelného (rybník) nevadí, vadí malé smyčky po
+  pěšinách (v parku), kde není poznat odchozí a příchozí cesta. Kolečko pod 1 km se teď počítá
+  za malou smyčku vždy, i kolem rybníka; povolit je kolem vodní plochy by šlo doplnit.
 - Náhradní cesta přes Overpass (bez staženého výřezu) pravidla areálů, úrovní a dálnic nemá.
 - Naučená místa a starší plány drží čísla uzlů; uzel pod mostem má teď vlastní (záporné) číslo,
   naučené místo se dohledá podle souřadnic.

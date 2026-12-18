@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, Download } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, TriangleAlert } from "lucide-react"
 import { useMemo, useState, type KeyboardEvent } from "react"
 import { PROFILE_COLORS } from "@/components/map"
 import { Badge } from "@/components/ui/badge"
@@ -33,6 +33,7 @@ interface RouteRow {
   width_estimated_pct?: number | null
   turns_per_km?: number | null
   sharp_turns_per_km?: number | null
+  small_loops?: number | null
   ai_score?: number
 }
 
@@ -237,6 +238,17 @@ export function RoutesTable({
                         />
                         <span>{RESULTS_COPY.profiles[row.profile]}</span>
                       </Badge>
+                      {row.small_loops ? (
+                        <span
+                          className="ml-1.5 inline-flex align-middle text-amber-700 dark:text-amber-400"
+                          title={RESULTS_COPY.selected.smallLoops(row.small_loops)}
+                        >
+                          <TriangleAlert className="size-4" aria-hidden="true" />
+                          <span className="sr-only">
+                            {RESULTS_COPY.selected.smallLoops(row.small_loops)}
+                          </span>
+                        </span>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       <span className="font-mono font-medium tabular-nums">

@@ -61,6 +61,16 @@ describe("SelectedRouteBar", () => {
     expect(screen.getByText("Zohledněny 3 poznatky z dřívějších běhů")).toBeInTheDocument()
   })
 
+  it("warns about small loops only when the loop has some", () => {
+    renderBar()
+    expect(screen.queryByText(/malá smyčka|malé smyčky/)).not.toBeInTheDocument()
+    cleanup()
+    renderBar(undefined, { ...ROUTE, properties: { ...ROUTE.properties, small_loops: 1 } })
+    expect(
+      screen.getByText("Pozor: na trase zůstala 1 malá smyčka (bez ní se okruh najít nepodařilo)"),
+    ).toBeInTheDocument()
+  })
+
   it("leaves out the narrowest section and the turns when the loop has none", () => {
     renderBar()
     expect(screen.queryByText("Nejužší úsek")).not.toBeInTheDocument()
