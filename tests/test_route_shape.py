@@ -19,14 +19,14 @@ import scipy.sparse.csgraph
 import shapely
 from learning_support import lonlat, make_grid, nid
 
-from garmin_routes import route_check, rules
-from garmin_routes.config import LoopProfile
+from garmin_routes import osm, route_check, rules
+from garmin_routes.config import GREEN_TAGS, LoopProfile
+from garmin_routes.exceptions import OverpassError
 from garmin_routes.extract import OsmExtractReader, OsmTileStore
 from garmin_routes.graph_build import Area, MapFeatures, build_graph, motor_nodes_of_way
 from garmin_routes.learning.matcher import match_polyline
 from garmin_routes.loops import LoopPlanner, cut_spurs
 from garmin_routes.models import Coordinate
-from garmin_routes.osm import enrich_graph_attributes
 from garmin_routes.route_check import check_route, find_small_loops, hard_violations
 
 # ---------------------------------------------------------------- helpers
@@ -277,7 +277,7 @@ def test_loops_never_enter_a_zoo_but_run_around_it(tmp_path: Path) -> None:
     green = gpd.GeoDataFrame(
         {"geometry": [shapely.box(lon0, lat0, lon1, lat1)]}, geometry="geometry", crs="EPSG:4326"
     )
-    enrich_graph_attributes(graph, green)
+    osm.enrich_graph_attributes(graph, green)
     results = LoopPlanner(graph).build_loops(
         start, [2.0], [LoopProfile.NATURE, LoopProfile.MIXED], variants=2
     )
@@ -305,7 +305,7 @@ def test_restricted_areas_stay_but_cost_more() -> None:
     assert graph[2][3][0].get("restricted") is True
     assert "restricted" not in graph[4][5][0]
 
-    enrich_graph_attributes(graph, None)
+    osm.enrich_graph_attributes(graph, None)
     planner = LoopPlanner(graph)
     planner._prepare_for_area(_coord(0, 0), None)
     pg = planner._prepare_profile_graph(LoopProfile.FAR)
@@ -377,6 +377,83 @@ def test_a_boardwalk_keeps_its_side_paths() -> None:
         ([_pt(2, 0, 1), _pt(4, 1, 1)], {"highway": "path"}),
     ]
     assert build_graph(ways).has_edge(2, 4)
+
+
+
+class _Answer:
+    """What requests.post gives back: an OSM document with status 200."""
+
+    def __init__(self, body: str) -> None:
+        self.content = body.encode("utf-8")
+        self.status_code = 200
+
+    def raise_for_status(self) -> None:
+        return None
+
+
+def test_the_overpass_fallback_keeps_the_same_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without downloaded map data the loops come from Overpass, under the very same rules."""
+    sent: list[str] = []
+
+    def fake_post(url: str, data: dict, headers: dict, timeout: int) -> _Answer:
+        sent.append(data["data"])
+        return _Answer(_zoo_map())
+
+    monkeypatch.setattr(osm.requests, "post", fake_post)
+    client = osm.OverpassClient(endpoints=("https://overpass.invalid/api/interpreter",))
+    graph, _ = client.fetch_map(_coord(4.5, 4.5), 2000)
+    _check_zoo_graph(graph)
+    assert len(sent) == 1 and 'way["highway"]' in sent[0]
+
+
+def test_the_overpass_query_asks_for_everything_the_rules_close() -> None:
+    query = osm.overpass_map_query(_coord(0, 0), 1000, 90)
+    for value in (
+        *rules.CLOSED_TOURISM,
+        *rules.CLOSED_LEISURE,
+        *rules.CLOSED_LANDUSE,
+        *rules.ACCESS_CLOSED,
+        *rules.ACCESS_RESTRICTED,
+        "cemetery",
+        "grave_yard",
+        "garden",
+    ):
+        assert value in query, value
+    for values in GREEN_TAGS.values():
+        for value in values:
+            assert value in query, value
+    assert '["fee"="yes"]' in query
+    assert "(._;>;);" in query  # the nodes of every way, barrier tags included
+
+
+def test_an_overpass_error_inside_a_good_answer_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timed_out = (
+        '<?xml version="1.0"?><osm version="0.6"><remark> runtime error: Query timed out '
+        "</remark></osm>"
+    )
+    monkeypatch.setattr(osm.requests, "post", lambda *_a, **_k: _Answer(timed_out))
+    client = osm.OverpassClient(
+        endpoints=("https://overpass.invalid/api/interpreter",), max_attempts=1
+    )
+    with pytest.raises(OverpassError, match="timed out"):
+        client.fetch_map(_coord(4.5, 4.5), 2000)
+
+
+def test_a_cached_graph_keeps_what_the_checker_needs(tmp_path: Path) -> None:
+    osm_path = tmp_path / "zoo.osm"
+    osm_path.write_text(_zoo_map(), encoding="utf-8")
+    graph, _ = OsmExtractReader().load(osm_path, _coord(4.5, 4.5), radius_m=2000)
+    graph.graph["motor_blocked"] = {11: [0], 12: [0, 1]}
+    osm.save_graph(graph, tmp_path / "map.graphml")
+    assert isinstance(graph.graph["closed_areas"], list)  # the graph in memory is untouched
+
+    loaded = osm.load_graph(tmp_path / "map.graphml")
+    assert len(loaded.graph["closed_areas"]) == len(graph.graph["closed_areas"]) > 0
+    assert loaded.graph["closed_areas"][0].equals_exact(graph.graph["closed_areas"][0], 1e-9)
+    assert loaded.graph["motor_blocked"] == {11: [0], 12: [0, 1]}
+    assert loaded.graph["rules_version"] == rules.RULES_VERSION
 
 
 # ---------------------------------------------------------------- motorways
@@ -517,7 +594,7 @@ def test_the_planner_never_hands_out_a_loop_that_breaks_a_hard_rule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     graph = make_grid(8)
-    enrich_graph_attributes(graph, None)
+    osm.enrich_graph_attributes(graph, None)
     start = _coord(0, 0)
     assert LoopPlanner(graph).build_loops(start, [2.0], [LoopProfile.MIXED], variants=1)
     monkeypatch.setattr(LoopPlanner, "_passes_hard_rules", lambda self, cand: False)
@@ -630,7 +707,7 @@ def _grid_with_dead_end(size: int = 12) -> tuple[nx.MultiDiGraph, Coordinate, in
     graph.add_node(tip, x=lon, y=lat)
     for u, v in ((nid(5, size - 1), tip), (tip, nid(5, size - 1))):
         graph.add_edge(u, v, length=300.0, highway="residential", surface="asphalt", way_id=7)
-    enrich_graph_attributes(graph, None)
+    osm.enrich_graph_attributes(graph, None)
     return graph, _coord(0, 0), tip
 
 

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,8 +19,8 @@ import requests
 import shapely
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
 
+from garmin_routes import rules
 from garmin_routes.config import (
-    EXTRA_WAY_TAGS,
     GREEN_TAGS,
     OVERPASS_ENDPOINTS,
     UNPAVED_SURFACES,
@@ -36,15 +38,6 @@ ENRICHMENT_VERSION = 4  # Bump whenever enrich_graph_attributes or graph buildin
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
 _STATUS_CODE_RE = re.compile(r"\b(429|502|503|504)\b")
-
-
-def ensure_useful_way_tags() -> None:
-    """Ensure extra surface and trail tags are preserved by OSMnx."""
-    existing = list(ox.settings.useful_tags_way)
-    for tag in EXTRA_WAY_TAGS:
-        if tag not in existing:
-            existing.append(tag)
-    ox.settings.useful_tags_way = existing
 
 
 def normalize_overpass_url(endpoint: str) -> str:
@@ -89,7 +82,7 @@ def _short_error_line(exc: BaseException) -> str:
 
 
 class OverpassClient:
-    """Downloads walkable networks and green areas via OSMnx with retries and host fallback."""
+    """Downloads OSM data around a point via Overpass with retries and host fallback."""
 
     def __init__(
         self,
@@ -111,7 +104,6 @@ class OverpassClient:
         if not self._endpoints:
             raise OverpassError("No Overpass endpoints configured.")
 
-        ensure_useful_way_tags()
         prev_url = ox.settings.overpass_url
         prev_timeout = ox.settings.requests_timeout
         prev_user_agent = ox.settings.http_user_agent
@@ -157,53 +149,88 @@ class OverpassClient:
             "All Overpass endpoints failed:\n" + "\n".join(host_errors)
         ) from last_exc
 
-    def fetch_walkable_graph(
+    def fetch_map(
         self,
         center: Coordinate,
         radius_m: int,
         progress_cb: Callable[[str, float, str], None] | None = None,
-    ) -> nx.MultiDiGraph:
-        """Download a walkable OSMnx MultiDiGraph around center within radius_m meters."""
+    ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
+        """Download raw OSM data around center and build the graph under the routing rules.
+
+        The data goes through the same reader as a local extract (OsmExtractReader), so closed
+        areas, barriers, levels and motorways follow garmin_routes.rules exactly as with tiles.
+        """
+        from garmin_routes.extract import OsmExtractReader  # extract imports this module
+
         if progress_cb is not None:
             progress_cb(
-                "graph",
-                0.0,
-                f"Overpass fallback: fetching walkable network (radius {radius_m} m)...",
+                "graph", 0.0, f"Overpass fallback: fetching map data (radius {radius_m} m)..."
             )
-        graph = self._run_with_fallback(
-            ox.graph_from_point,
-            (center.lat, center.lon),
-            dist=radius_m,
-            network_type="walk",
-        )
-        if progress_cb is not None:
-            progress_cb("graph", 0.5, "Overpass fallback: walkable network downloaded")
-        return graph
-
-    def fetch_green_areas(
-        self,
-        center: Coordinate,
-        radius_m: int,
-        progress_cb: Callable[[str, float, str], None] | None = None,
-    ) -> gpd.GeoDataFrame:
-        """Download green-area polygons around center within radius_m meters."""
-        if progress_cb is not None:
-            progress_cb("graph", 0.55, "Overpass fallback: fetching green-area polygons...")
+        query = overpass_map_query(center, radius_m, self._timeout_s)
+        fd, name = tempfile.mkstemp(prefix="garmin-routes-overpass-", suffix=".osm")
+        os.close(fd)
+        path = Path(name)
         try:
-            gdf = self._run_with_fallback(
-                ox.features_from_point,
-                (center.lat, center.lon),
-                tags=GREEN_TAGS,
-                dist=radius_m,
-            )
-        except OverpassError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Failed to fetch green areas, continuing without polygons: %s", exc)
-            return empty_green_gdf()
+            self._run_with_fallback(_download_overpass, query, path, self._timeout_s)
+            if progress_cb is not None:
+                progress_cb("graph", 0.5, "Overpass fallback: map data downloaded")
+            graph, green_gdf = OsmExtractReader().load(path, center, radius_m)
+        finally:
+            path.unlink(missing_ok=True)
         if progress_cb is not None:
-            progress_cb("graph", 0.75, "Overpass fallback: green-area polygons downloaded")
-        return filter_polygon_gdf(gdf)
+            progress_cb("graph", 0.75, "Overpass fallback: map built under the routing rules")
+        return graph, green_gdf
+
+
+def _regex(values: Iterable[str]) -> str:
+    return "^(" + "|".join(sorted(re.escape(v) for v in values)) + ")$"
+
+
+def overpass_map_query(center: Coordinate, radius_m: int, timeout_s: int) -> str:
+    """Overpass QL for everything OsmExtractReader reads: ways, closed and green areas.
+
+    Highways come whole, motorways included (the rules need them to cut crossings). Areas:
+    what rules.area_access may close or restrict, and the green areas. Places such as museums
+    or pitches close only with fee=yes or a closed access, so those two tags fetch them.
+    The recursion (._;>;) adds every node of those ways, barrier tags included.
+    """
+    around = f"(around:{round(radius_m * 1.05)},{center.lat:.6f},{center.lon:.6f})"
+    tourism = rules.CLOSED_TOURISM
+    leisure = rules.CLOSED_LEISURE | {"garden"} | set(GREEN_TAGS.get("leisure", ()))
+    landuse = rules.CLOSED_LANDUSE | {"cemetery"} | set(GREEN_TAGS.get("landuse", ()))
+    filters = [
+        f'way["highway"]{around};',
+        f'wr["tourism"~"{_regex(tourism)}"]{around};',
+        f'wr["leisure"~"{_regex(leisure)}"]{around};',
+        f'wr["landuse"~"{_regex(landuse)}"]{around};',
+        f'wr["amenity"="grave_yard"]{around};',
+        f'wr["fee"="yes"]{around};',
+        f'wr["access"~"{_regex(rules.ACCESS_CLOSED | rules.ACCESS_RESTRICTED)}"]{around};',
+    ]
+    for key, values in GREEN_TAGS.items():
+        if key not in ("leisure", "landuse"):
+            filters.append(f'wr["{key}"~"{_regex(values)}"]{around};')
+    body = "\n  ".join(filters)
+    return f"[out:xml][timeout:{int(timeout_s)}];\n(\n  {body}\n);\n(._;>;);\nout body;\n"
+
+
+def _download_overpass(query: str, path: Path, timeout_s: int) -> None:
+    """POST the query to the current endpoint (ox.settings.overpass_url) into path."""
+    response = requests.post(
+        f"{ox.settings.overpass_url.rstrip('/')}/interpreter",
+        data={"data": query},
+        headers={"User-Agent": ox.settings.http_user_agent},
+        timeout=timeout_s,
+    )
+    response.raise_for_status()
+    body = response.content
+    # Overpass reports a timeout or memory limit inside a 200 response.
+    remark = re.search(rb"<remark>(.*?)</remark>", body[:4096] + body[-4096:], re.S)
+    if remark and b"error" in remark.group(1).lower():
+        raise OverpassError(remark.group(1).decode("utf-8", "replace").strip()[:200])
+    if b"<osm" not in body[:1024]:
+        raise OverpassError("Overpass did not return OSM data")
+    path.write_bytes(body)
 
 
 def empty_green_gdf() -> gpd.GeoDataFrame:
@@ -345,8 +372,53 @@ def enrich_graph_attributes(
         progress_cb("graph", 1.0, f"Surface & green enrichment: {elapsed:.1f}s")
 
 
+def save_graph(graph: nx.MultiDiGraph, path: Path) -> None:
+    """Save as GraphML, keeping what the route checker reads (closed areas, motor nodes)."""
+    keep = {k: graph.graph[k] for k in ("closed_areas", "motor_blocked") if k in graph.graph}
+    try:
+        if "closed_areas" in keep:
+            graph.graph["closed_areas"] = shapely.GeometryCollection(
+                list(keep["closed_areas"])
+            ).wkt
+        if "motor_blocked" in keep:
+            graph.graph["motor_blocked"] = json.dumps(
+                {str(k): list(v) for k, v in keep["motor_blocked"].items()}
+            )
+        ox.save_graphml(graph, filepath=path)
+    finally:
+        graph.graph.update(keep)
+
+
+def load_graph(path: Path) -> nx.MultiDiGraph:
+    """Load a graph saved by save_graph."""
+    return normalize_loaded_graph_types(ox.load_graphml(path))
+
+
+def _restore_graph_rules(graph: nx.MultiDiGraph) -> None:
+    areas = graph.graph.get("closed_areas")
+    if isinstance(areas, str):
+        try:
+            graph.graph["closed_areas"] = list(shapely.from_wkt(areas).geoms)
+        except (shapely.errors.ShapelyError, AttributeError):
+            graph.graph.pop("closed_areas")
+    blocked = graph.graph.get("motor_blocked")
+    if isinstance(blocked, str):
+        try:
+            graph.graph["motor_blocked"] = {
+                int(k): list(v) for k, v in json.loads(blocked).items()
+            }
+        except (ValueError, AttributeError):
+            graph.graph.pop("motor_blocked")
+    if "rules_version" in graph.graph:
+        try:
+            graph.graph["rules_version"] = int(graph.graph["rules_version"])
+        except (TypeError, ValueError):
+            graph.graph.pop("rules_version")
+
+
 def normalize_loaded_graph_types(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
-    """Normalize loaded GraphML edge attribute types (green_share, unpaved, width, length)."""
+    """Normalize loaded GraphML types (graph rules, green_share, unpaved, width, length)."""
+    _restore_graph_rules(graph)
     for _, _, _, data in graph.edges(keys=True, data=True):
         if "green_share" in data:
             try:
@@ -405,7 +477,7 @@ def load_green_geojson(path: Path) -> gpd.GeoDataFrame:
 
 
 class OsmGraphLoader:
-    """Loads walkable OSMnx graphs with local GraphML caching."""
+    """Loads the walkable graph (routing rules applied) with local GraphML caching."""
 
     def __init__(self, client: OverpassClient | None = None) -> None:
         self._client = client or OverpassClient()
@@ -423,15 +495,11 @@ class OsmGraphLoader:
             logger.info("Nacitam mapu z cache: %s", cache)
             if progress_cb is not None:
                 progress_cb("graph", 1.0, "Loaded cached map")
-            return ox.load_graphml(cache)
+            return load_graph(cache)
 
         logger.info("Stahuji pesi sit (okruh %d m), muze trvat az minutu...", radius_m)
-        graph = (
-            self._client.fetch_walkable_graph(center, radius_m, progress_cb=progress_cb)
-            if progress_cb is not None
-            else self._client.fetch_walkable_graph(center, radius_m)
-        )
+        graph, _ = self._client.fetch_map(center, radius_m, progress_cb=progress_cb)
         if cache:
             cache.parent.mkdir(parents=True, exist_ok=True)
-            ox.save_graphml(graph, filepath=cache)
+            save_graph(graph, cache)
         return graph

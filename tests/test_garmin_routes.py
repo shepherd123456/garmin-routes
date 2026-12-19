@@ -23,6 +23,17 @@ from garmin_routes.osm import OsmGraphLoader, OverpassClient, normalize_overpass
 from garmin_routes.routing import RoutePlanner
 
 
+def tiny_osm(at: Coordinate) -> str:
+    """One footpath from an invented point, as Overpass would send it."""
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="test">
+  <node id="1" lat="{at.lat}" lon="{at.lon}"/>
+  <node id="2" lat="{at.lat + 0.001}" lon="{at.lon}"/>
+  <way id="1"><nd ref="1"/><nd ref="2"/><tag k="highway" v="path"/></way>
+</osm>
+"""
+
+
 def _synthetic_walk_graph(
     n: int = 15,
     step: float = 0.0009,
@@ -132,7 +143,7 @@ class RoutePlannerTests(unittest.TestCase):
             client = OverpassClient(endpoints=("https://example.invalid/api/interpreter",))
 
             with patch.object(
-                client, "fetch_walkable_graph", return_value=self.graph
+                client, "fetch_map", return_value=(self.graph, None)
             ) as mock_fetch:
                 loader = OsmGraphLoader(client=client)
                 first = loader.load(self.pos(7, 7), 1000, cache_path=cache_file)
@@ -160,11 +171,11 @@ class RoutePlannerTests(unittest.TestCase):
         seen_urls: list[str] = []
         original_url = ox.settings.overpass_url
 
-        def fake_graph_from_point(center_point, dist, network_type):  # noqa: ANN001, ANN202
+        def fake_download(query: str, path: Path, timeout_s: int) -> None:
             seen_urls.append(ox.settings.overpass_url)
             if len(seen_urls) <= 2:
                 raise err_429
-            return self.graph
+            path.write_text(tiny_osm(self.pos(7, 7)), encoding="utf-8")
 
         client = OverpassClient(
             endpoints=(
@@ -176,10 +187,10 @@ class RoutePlannerTests(unittest.TestCase):
             backoff_max_s=0.0,
         )
 
-        with patch("garmin_routes.osm.ox.graph_from_point", side_effect=fake_graph_from_point):
-            loaded = client.fetch_walkable_graph(self.pos(7, 7), 1000)
+        with patch("garmin_routes.osm._download_overpass", side_effect=fake_download):
+            loaded, _ = client.fetch_map(self.pos(7, 7), 1000)
 
-        self.assertIs(loaded, self.graph)
+        self.assertEqual(loaded.number_of_edges(), 2)
         self.assertEqual(
             seen_urls,
             [
@@ -198,11 +209,11 @@ class RoutePlannerTests(unittest.TestCase):
             backoff_max_s=0.0,
         )
         with patch(
-            "garmin_routes.osm.ox.graph_from_point",
+            "garmin_routes.osm._download_overpass",
             side_effect=RuntimeError("Server returned status code 503"),
         ) as mock_gfp:
             with self.assertRaises(OverpassError):
-                client.fetch_walkable_graph(self.pos(7, 7), 1000)
+                client.fetch_map(self.pos(7, 7), 1000)
         self.assertEqual(mock_gfp.call_count, 2)
 
     def test_cli_validation_and_help(self) -> None:

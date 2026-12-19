@@ -248,7 +248,7 @@ class LoopsAndExtractTests(unittest.TestCase):
         seen_timeouts: list[object] = []
         seen_urls: list[str] = []
 
-        def fake_graph_from_point(center_point, dist, network_type):  # noqa: ANN001, ANN202
+        def fake_download(query: str, path: Path, timeout_s: int) -> None:
             seen_timeouts.append(ox.settings.requests_timeout)
             seen_urls.append(ox.settings.overpass_url)
             raise requests.exceptions.ReadTimeout("timed out")
@@ -262,9 +262,9 @@ class LoopsAndExtractTests(unittest.TestCase):
             backoff_min_s=0.0,
             backoff_max_s=0.0,
         )
-        with patch("garmin_routes.osm.ox.graph_from_point", side_effect=fake_graph_from_point):
+        with patch("garmin_routes.osm._download_overpass", side_effect=fake_download):
             with self.assertRaises(OverpassError) as ctx:
-                client.fetch_walkable_graph(self.start, 1000)
+                client.fetch_map(self.start, 1000)
 
         self.assertEqual(
             seen_urls,

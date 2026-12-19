@@ -21,7 +21,6 @@ from typing import Any, NamedTuple
 import geopandas as gpd
 import networkx as nx
 import osmium
-import osmnx as ox
 import platformdirs
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -67,9 +66,10 @@ from garmin_routes.osm import (
     enrich_graph_attributes,
     filter_polygon_gdf,
     get_cache_dir,
+    load_graph,
     load_green_geojson,
     make_cache_key,
-    normalize_loaded_graph_types,
+    save_graph,
     save_green_geojson,
 )
 
@@ -1509,13 +1509,14 @@ class LoopMapLoader:
         progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
         """Load and enrich graph + green areas according to the selected source strategy."""
-        key = make_cache_key(center, radius_m)
+        # Graphs built under older routing rules are never reused.
+        key = f"{make_cache_key(center, radius_m)}_r{rules.RULES_VERSION}"
         graph_cache = self._cache_dir / f"{key}.graphml"
         green_cache = self._cache_dir / f"{key}_green.geojson"
 
         if source == "auto" and not refresh_data and graph_cache.exists() and green_cache.exists():
             logger.info("Loading cached map: %s", graph_cache)
-            graph = normalize_loaded_graph_types(ox.load_graphml(graph_cache))
+            graph = load_graph(graph_cache)
             green_gdf = load_green_geojson(green_cache)
             if graph.number_of_edges() > 0:
                 sample_edge = next(iter(graph.edges(data=True)))[2]
@@ -1634,21 +1635,7 @@ class LoopMapLoader:
                 "Overpass fallback: fetching walkable network and green areas (radius %d m)...",
                 radius_m,
             )
-            if progress_cb is not None:
-                progress_cb(
-                    "graph",
-                    0.0,
-                    f"Overpass fallback: fetching walkable network (radius {radius_m} m)...",
-                )
-                graph = self._overpass.fetch_walkable_graph(
-                    center, radius_m, progress_cb=progress_cb
-                )
-                green_gdf = self._overpass.fetch_green_areas(
-                    center, radius_m, progress_cb=progress_cb
-                )
-            else:
-                graph = self._overpass.fetch_walkable_graph(center, radius_m)
-                green_gdf = self._overpass.fetch_green_areas(center, radius_m)
+            graph, green_gdf = self._overpass.fetch_map(center, radius_m, progress_cb=progress_cb)
 
         assert green_gdf is not None
         if progress_cb is not None:
@@ -1657,6 +1644,6 @@ class LoopMapLoader:
             enrich_graph_attributes(graph, green_gdf)
 
         self._cache_dir.mkdir(parents=True, exist_ok=True)
-        ox.save_graphml(graph, filepath=graph_cache)
+        save_graph(graph, graph_cache)
         save_green_geojson(green_gdf, green_cache)
         return graph, green_gdf

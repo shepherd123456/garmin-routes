@@ -64,16 +64,6 @@ QUIET_HIGHWAY_WEIGHTS: dict[str, float] = {
     "corridor": 1.5,
 }
 
-EXTRA_WAY_TAGS: tuple[str, ...] = (
-    "surface",
-    "tracktype",
-    "smoothness",
-    "sac_scale",
-    "width",
-    "est_width",
-    "footway",
-)
-
 UNPAVED_SURFACES: frozenset[str] = frozenset(
     {
         "unpaved",

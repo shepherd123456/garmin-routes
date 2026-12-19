@@ -539,10 +539,7 @@ def test_loop_map_loader_uses_existing_tiles_without_download_or_overpass(tmp_pa
             raise AssertionError("Downloader should not be called when tiles already exist")
 
     class _ForbidOverpass:
-        def fetch_walkable_graph(self, *_args: Any, **_kwargs: Any) -> nx.MultiDiGraph:
-            raise AssertionError("Overpass should not be called when tiles already exist")
-
-        def fetch_green_areas(self, *_args: Any, **_kwargs: Any) -> gpd.GeoDataFrame:
+        def fetch_map(self, *_args: Any, **_kwargs: Any) -> Any:
             raise AssertionError("Overpass should not be called when tiles already exist")
 
     loader = LoopMapLoader(
@@ -580,29 +577,19 @@ def test_loop_map_loader_uses_existing_tiles_without_download_or_overpass(tmp_pa
 
 def test_loop_map_loader_reports_overpass_fallback_when_no_local_data(tmp_path: Path) -> None:
     class _FakeOverpass:
-        def fetch_walkable_graph(
+        def fetch_map(
             self,
             center: Coordinate,
             radius_m: int,
             progress_cb: Any = None,
-        ) -> nx.MultiDiGraph:
+        ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
             if progress_cb is not None:
-                progress_cb("graph", 0.5, "Overpass fallback: walkable network downloaded")
+                progress_cb("graph", 0.5, "Overpass fallback: map data downloaded")
             graph = nx.MultiDiGraph(crs="epsg:4326")
             graph.add_node(1, x=center.lon, y=center.lat)
             graph.add_node(2, x=center.lon + 0.001, y=center.lat + 0.001)
             graph.add_edge(1, 2, length=100.0, highway="path")
-            return graph
-
-        def fetch_green_areas(
-            self,
-            _center: Coordinate,
-            _radius_m: int,
-            progress_cb: Any = None,
-        ) -> gpd.GeoDataFrame:
-            if progress_cb is not None:
-                progress_cb("graph", 0.75, "Overpass fallback: green-area polygons downloaded")
-            return gpd.GeoDataFrame({"geometry": []}, geometry="geometry", crs="EPSG:4326")
+            return graph, gpd.GeoDataFrame({"geometry": []}, geometry="geometry", crs="EPSG:4326")
 
     loader = LoopMapLoader(
         overpass_client=_FakeOverpass(),  # type: ignore[arg-type]
@@ -779,10 +766,7 @@ def test_second_job_different_start_and_max_km_in_same_tiles_skips_enrichment(
             raise AssertionError("Downloader should not be called when tiles already exist")
 
     class _ForbidOverpass:
-        def fetch_walkable_graph(self, *_args: Any, **_kwargs: Any) -> nx.MultiDiGraph:
-            raise AssertionError("Overpass should not be called when tiles already exist")
-
-        def fetch_green_areas(self, *_args: Any, **_kwargs: Any) -> gpd.GeoDataFrame:
+        def fetch_map(self, *_args: Any, **_kwargs: Any) -> Any:
             raise AssertionError("Overpass should not be called when tiles already exist")
 
     enrich_calls = {"count": 0}

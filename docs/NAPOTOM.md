@@ -44,7 +44,8 @@ Zbývá k zvážení:
 - Majitel 18. 12.: okruh kolem něčeho rozeznatelného (rybník) nevadí, vadí malé smyčky po
   pěšinách (v parku), kde není poznat odchozí a příchozí cesta. Kolečko pod 1 km se teď počítá
   za malou smyčku vždy, i kolem rybníka; povolit je kolem vodní plochy by šlo doplnit.
-- Náhradní cesta přes Overpass (bez staženého výřezu) pravidla areálů, úrovní a dálnic nemá.
+- ~~Náhradní cesta přes Overpass pravidla areálů, úrovní a dálnic nemá.~~ Hotovo 19. 12.: stáhne
+  syrová data OSM a čte je stejně jako stažený výřez, platí tedy stejná pravidla.
 - Naučená místa a starší plány drží čísla uzlů; uzel pod mostem má teď vlastní (záporné) číslo,
   naučené místo se dohledá podle souřadnic.
 - Zákaz otočit se na mezilehlém bodě se neosvědčil (nutí kolečko kolem bloku tam, kde by stačil

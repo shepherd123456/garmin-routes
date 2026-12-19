@@ -105,8 +105,10 @@ likely unwelcome stays and costs four times as much (`restricted`).
 - Every rule names its source (OSM Wiki, Act 361/2000 Coll., the owner's requirement) or is
   marked as our own judgement: `rule_sources.py`, table in `docs/RULE_SOURCES.md`.
 - These rules apply to the local extract and its tiles (format v6; an older tile cache is
-  rebuilt once, about 20 minutes for `cz`). The Overpass fallback relies on OSMnx's own walking
-  filter.
+  rebuilt once, about 20 minutes for `cz`) and to the Overpass fallback: it downloads raw OSM
+  data around the start (`osm.overpass_map_query`: highways, closed and green areas, every node
+  with its barrier tags) and reads it with the same `OsmExtractReader`. Its GraphML cache carries
+  the rules version in its name and keeps the closed areas and motor-road nodes for the checker.
 
 ## Web app
 
