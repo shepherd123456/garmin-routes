@@ -11,7 +11,10 @@ projekt nepoužívá (úkoly 11 až 15 byly zrušené dřív, viz níže).
 - 20. 12. večer: app-kit v0.4.0 (zápis souborů a zámek `jsonfile`, `AppSettings`; složka dat zůstala
   `%LOCALAPPDATA%\garmin-routes\garmin-routes`). Minimalistický frontend (rozhodl majitel): stránky Návod
   a Moje trasy zrušené, jsou sbalené oddíly „Jak to funguje“ a „Dřívější trasy“ na Generovat
-  (`?navod=1`, `?trasy=1`); Naučené a Data zůstávají v patičce. Zbývá veřejný režim a autority.
+  (`?navod=1`, `?trasy=1`); Naučené a Data zůstávají v patičce. Odpověď product_search 20. 12.: veřejný režim zůstává u nás
+  (do app-kit až o něj požádá druhý projekt, pak jen výměna importu); `rule_sources.py` nech beze změny, přijde
+  `app_kit.authorities` s postupem převodu; Overpass klient je doménový a zůstává (HTTP už jde přes polite-fetch,
+  aktuální verze knihovny v0.7.4). Nic nás neblokuje, zbývá jen záznam běhu od majitele.
 
 - Vše je commitnuté a pushnuté (eceea18), dlaždice ČR jsou ve formátu v7, server běží na 2242ace
   (poslední commit mění jen nastavení stahování, restart může počkat).
