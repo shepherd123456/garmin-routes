@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 
+from app_kit.authorities import check
+
 from garmin_routes import config, route_check, rules
-from garmin_routes.rule_sources import AUTHORITIES, RULE_SOURCES, as_markdown
+from garmin_routes.rule_sources import AUTHORITIES, ROLES, RULE_SOURCES, as_markdown
 
 # Names in rules.py that are bookkeeping, not rules.
 _NOT_RULES = {
@@ -41,27 +42,21 @@ _CONFIG_RULES = {
 }
 
 
-def test_every_rule_has_a_source() -> None:
-    expected = {
-        f"rules.{name}" for name in vars(rules) if name.isupper() and name not in _NOT_RULES
-    }
-    expected |= {f"route_check.{name}" for name in _CHECKER_RULES}
-    expected |= {f"config.{name}" for name in _CONFIG_RULES}
-    assert expected - set(RULE_SOURCES) == set(), "rules without a source"
+def _rules() -> set[str]:
+    names = {f"rules.{name}" for name in vars(rules) if name.isupper() and name not in _NOT_RULES}
+    names |= {f"route_check.{name}" for name in _CHECKER_RULES}
+    names |= {f"config.{name}" for name in _CONFIG_RULES}
+    return names
+
+
+def test_every_rule_names_a_known_authority_or_our_judgement() -> None:
+    assert check(sorted(_rules()), RULE_SOURCES, AUTHORITIES, roles=ROLES) == []
+
+
+def test_every_rule_names_something_that_exists() -> None:
     for key in RULE_SOURCES:
         module, name = key.split(".", 1)
         assert hasattr({"rules": rules, "route_check": route_check, "config": config}[module], name)
-
-
-def test_sources_name_known_authorities_and_say_why() -> None:
-    for key, source in RULE_SOURCES.items():
-        assert set(source.authorities) <= set(AUTHORITIES), key
-        assert source.note.strip(), key
-    for authority in AUTHORITIES.values():
-        assert authority.url and authority.why
-        assert authority.kind in {"map", "law", "institution", "owner"}
-        assert authority.licence.strip(), authority.name
-        assert date.fromisoformat(authority.verified) <= date.today(), authority.name
 
 
 def test_the_document_matches_the_code() -> None:

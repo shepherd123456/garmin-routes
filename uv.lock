@@ -55,8 +55,8 @@ wheels = [
 
 [[package]]
 name = "app-kit"
-version = "0.4.0"
-source = { git = "https://github.com/shepherd123456/app-kit.git?tag=v0.4.0#d52e2be0f16d0ca2cbb2bd783a0421c75a7433c6" }
+version = "0.7.0"
+source = { git = "https://github.com/shepherd123456/app-kit.git?tag=v0.7.0#d0433e1e00b1eab86fa5f491081a53e598d244e0" }
 
 [package.optional-dependencies]
 fastapi = [
@@ -538,7 +538,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "app-kit", extras = ["fastapi", "settings"], git = "https://github.com/shepherd123456/app-kit.git?tag=v0.4.0" },
+    { name = "app-kit", extras = ["fastapi", "settings"], git = "https://github.com/shepherd123456/app-kit.git?tag=v0.7.0" },
     { name = "click" },
     { name = "defusedxml" },
     { name = "fastapi", extras = ["standard"] },

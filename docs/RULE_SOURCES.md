@@ -21,7 +21,7 @@ Vygenerováno z `src/garmin_routes/rule_sources.py` (`uv run python -m garmin_ro
 | `rules.CLOSED_LANDUSE` | [OSM Wiki: Tag:landuse=military](https://wiki.openstreetmap.org/wiki/Tag:landuse%3Dmilitary) | Vojenský prostor je nepřístupný. |
 | `rules.PLACE_TOURISM` | [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access), [OSM Wiki: Key:fee](https://wiki.openstreetmap.org/wiki/Key:fee) | Atrakce a muzea: uzavřené jen s fee=yes nebo soukromým přístupem. Výběr druhů je náš. |
 | `rules.PLACE_LEISURE` | [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access), [OSM Wiki: Key:fee](https://wiki.openstreetmap.org/wiki/Key:fee) | Zahrady, sportoviště, koupaliště ...: uzavřené jen s fee=yes nebo soukromým přístupem. Výběr druhů je náš. |
-| `rules.PLACE_LANDUSE` | [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access) | Průmysl, stavby, železnice, lomy, zahrádky: uzavřené s access=private|no. Lesy, louky a chráněná území ne, tam access míří na vozidla (náš úsudek). |
+| `rules.PLACE_LANDUSE` | [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access) | Průmysl, stavby, železnice, lomy, zahrádky: uzavřené s access=private\|no. Lesy, louky a chráněná území ne, tam access míří na vozidla (náš úsudek). |
 | `rules.NEVER_AREA_AMENITY` | **vlastní úsudek** | Parkoviště nikdy: jejich fee a access platí pro auta, ne pro chodce. |
 | `rules.PUBLIC_STREETS` | **vlastní úsudek** | Obrys areálu bývá kreslen středem ulice kolem něj; veřejnou ulici (residential a výše) proto areál nikdy neuzavře. |
 | `rules.AREA_INSIDE_SHARE` | **vlastní úsudek** | Cesta je v areálu, když v něm leží víc než polovina její délky. |

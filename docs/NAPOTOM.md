@@ -15,6 +15,8 @@ projekt nepoužívá (úkoly 11 až 15 byly zrušené dřív, viz níže).
   (do app-kit až o něj požádá druhý projekt, pak jen výměna importu); `rule_sources.py` nech beze změny, přijde
   `app_kit.authorities` s postupem převodu; Overpass klient je doménový a zůstává (HTTP už jde přes polite-fetch,
   aktuální verze knihovny v0.7.4). Nic nás neblokuje, zbývá jen záznam běhu od majitele.
+- Večer 20. 12.: autority převedené na `app_kit.authorities` (app-kit v0.7.0): tvar záznamu, `check` v testu
+  (`ROLES`: map = komunita, law = normy) a tabulka `docs/RULE_SOURCES.md` z knihovny; polite-fetch v0.7.4.
 
 - Vše je commitnuté a pushnuté (eceea18), dlaždice ČR jsou ve formátu v7, server běží na 2242ace
   (poslední commit mění jen nastavení stahování, restart může počkat).

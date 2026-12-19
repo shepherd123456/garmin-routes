@@ -12,34 +12,17 @@ Where the page says less, `why` marks the rest as our reading. `licence` is that
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from app_kit.authorities import Authority, RuleSource, own, with_ids
+from app_kit.authorities import as_markdown as _as_markdown
 
-
-@dataclass(frozen=True, slots=True)
-class Authority:
-    name: str
-    url: str
-    kind: str  # "map" (tag meaning), "law", "institution" (KČT), "owner" (the runner's requirement)
-    why: str  # Czech: what the source says, and which part is only our reading of it
-    licence: str
-    verified: str  # ISO date the page was read; for the owner, the date of the decision
-
-
-@dataclass(frozen=True, slots=True)
-class RuleSource:
-    authorities: tuple[str, ...]  # keys of AUTHORITIES; empty: our own judgement
-    note: str  # Czech: what the source says, or why we decided so
-
-    @property
-    def own_judgement(self) -> bool:
-        return not self.authorities
-
+# How our kinds of authority rank among the shared roles (app_kit.authorities).
+ROLES = {"map": "community", "law": "standards"}
 
 _WIKI = "https://wiki.openstreetmap.org/wiki/"
 _WIKI_LICENCE = "CC BY-SA 2.0 (OSM Wiki)"
 _CHECKED = "2026-12-19"
 
-AUTHORITIES: dict[str, Authority] = {
+AUTHORITIES: dict[str, Authority] = with_ids({
     "osm_access": Authority(
         "OSM Wiki: Key:access",
         _WIKI + "Key:access",
@@ -281,11 +264,7 @@ AUTHORITIES: dict[str, Authority] = {
         "-",
         "2026-12-18",
     ),
-}
-
-def _own(note: str) -> RuleSource:
-    return RuleSource((), note)
-
+})
 
 RULE_SOURCES: dict[str, RuleSource] = {
     # ------------------------------------------------------------ rules.py: access
@@ -326,7 +305,7 @@ RULE_SOURCES: dict[str, RuleSource] = {
         "Nájezd na dálnici je součást dálnice a vstup na ni zákon zakazuje. Kde mapa u nájezdu "
         "ukazuje přechod nebo semafor (do 40 m), bereme ho jako přechod: obojí je náš úsudek.",
     ),
-    "rules.RESTRICTED_COST_FACTOR": _own(
+    "rules.RESTRICTED_COST_FACTOR": own(
         "Čtyřnásobná cena: okruh tudy vede, jen když jinudy nejde."
     ),
     # ------------------------------------------------------------ rules.py: areas
@@ -351,17 +330,17 @@ RULE_SOURCES: dict[str, RuleSource] = {
         "Průmysl, stavby, železnice, lomy, zahrádky: uzavřené s access=private|no. Lesy, louky "
         "a chráněná území ne, tam access míří na vozidla (náš úsudek).",
     ),
-    "rules.NEVER_AREA_AMENITY": _own(
+    "rules.NEVER_AREA_AMENITY": own(
         "Parkoviště nikdy: jejich fee a access platí pro auta, ne pro chodce."
     ),
-    "rules.PUBLIC_STREETS": _own(
+    "rules.PUBLIC_STREETS": own(
         "Obrys areálu bývá kreslen středem ulice kolem něj; veřejnou ulici (residential a "
         "výše) proto areál nikdy neuzavře."
     ),
-    "rules.AREA_INSIDE_SHARE": _own(
+    "rules.AREA_INSIDE_SHARE": own(
         "Cesta je v areálu, když v něm leží víc než polovina její délky."
     ),
-    "rules.AREA_INSET_M": _own("Obrys se zmenší o 5 m, aby cesta podél plotu nebyla uvnitř."),
+    "rules.AREA_INSET_M": own("Obrys se zmenší o 5 m, aby cesta podél plotu nebyla uvnitř."),
     "rules.BLOCKING_BARRIERS": RuleSource(
         ("osm_barrier", "osm_locked", "osm_access"),
         "Brány, turnikety, vchody, zdi a ploty zastaví chodce, když jsou zamčené, placené "
@@ -381,7 +360,7 @@ RULE_SOURCES: dict[str, RuleSource] = {
     "rules.MAX_LEVEL": RuleSource(
         ("osm_layer",), "layer má smysl od -5 do 5; větší hodnoty jsou chyby mapy a ořežou se."
     ),
-    "rules.THROUGH_MAX_COS": _own(
+    "rules.THROUGH_MAX_COS": own(
         "Dva kusy mostu se v uzlu navazují (uzel je uprostřed mostu), když z něj vedou "
         "aspoň o 120° od sebe; ostřejší úhel znamená dva mosty z jednoho předmostí."
     ),
@@ -415,13 +394,13 @@ RULE_SOURCES: dict[str, RuleSource] = {
         "Tenká smyčka (tam a zpět podél téže ulice) do čtvrtiny okruhu je chyba. Čtvrtina je "
         "náš úsudek.",
     ),
-    "route_check.THIN_ROUNDNESS": _own(
+    "route_check.THIN_ROUNDNESS": own(
         "Tenká smyčka: kruhovitost 4πA/L² pod 0,2 (kruh má 1, čtverec 0,79)."
     ),
-    "route_check.SELF_NEAR_M": _own(
+    "route_check.SELF_NEAR_M": own(
         "Stopa se vrací k sobě, když je do 25 m od místa, kudy už vedla (šířka ulice)."
     ),
-    "route_check.SELF_MIN_GAP_M": _own(
+    "route_check.SELF_MIN_GAP_M": own(
         "Návrat se počítá až po 150 m, aby se nepočítala obyčejná zatáčka."
     ),
     # ------------------------------------------------------------ config.py: suitability
@@ -464,38 +443,12 @@ RULE_SOURCES: dict[str, RuleSource] = {
 
 
 def as_markdown() -> str:
-    lines = [
-        "# Zdroje pravidel tras",
-        "",
-        "Vygenerováno z `src/garmin_routes/rule_sources.py` "
-        "(`uv run python -m garmin_routes.rule_sources`). Pravidlo bez zdroje je **vlastní "
-        "úsudek**.",
-        "",
-        "## Pravidla",
-        "",
-        "| Pravidlo | Zdroj | Poznámka |",
-        "|---|---|---|",
-    ]
-    for rule, source in RULE_SOURCES.items():
-        names = (
-            ", ".join(f"[{AUTHORITIES[a].name}]({AUTHORITIES[a].url})" for a in source.authorities)
-            or "**vlastní úsudek**"
-        )
-        lines.append(f"| `{rule}` | {names} | {source.note} |")
-    lines += [
-        "",
-        "## Autority",
-        "",
-        "Každá stránka byla přečtena v uvedený den; co z ní neplyne, je v textu označené jako "
-        "náš výklad.",
-        "",
-        "| Autorita | Druh | Co říká | Licence | Ověřeno |",
-        "|---|---|---|---|---|",
-    ]
-    for a in AUTHORITIES.values():
-        lines.append(f"| [{a.name}]({a.url}) | {a.kind} | {a.why} | {a.licence} | {a.verified} |")
-    lines.append("")
-    return "\n".join(lines)
+    return _as_markdown(
+        RULE_SOURCES,
+        AUTHORITIES,
+        "Zdroje pravidel tras",
+        "`src/garmin_routes/rule_sources.py` (`uv run python -m garmin_routes.rule_sources`)",
+    )
 
 
 if __name__ == "__main__":
