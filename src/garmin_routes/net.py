@@ -24,6 +24,13 @@ def _version() -> str:
         return _FALLBACK_VERSION
 
 
+# Official data sources, used by their own rules and not as web pages: robots.txt does not apply
+# (owner's decision of 19. 12. 2026, product_search/docs/STAHOVANI_NAVRH.md). Geofabrik disallows
+# *.osm.pbf for robots but offers it for download ("download responsibly": one file, ETag).
+# Overpass (Disallow: /api/) allows at most 10 000 queries and 1 GB a day (OSM wiki, Overpass API).
+ROBOTS_EXEMPT_HOSTS = ["download.geofabrik.de", "overpass-api.de", "overpass.private.coffee"]
+
+
 def make_config(*, http2: bool = True) -> FetchConfig:
     """Settings for the downloads of the app. No contact address or personal data in the agent."""
     return FetchConfig(
@@ -33,6 +40,7 @@ def make_config(*, http2: bool = True) -> FetchConfig:
         request_timeout_s=120.0,
         max_retries=1,
         http2=http2,
+        robots_exempt_hosts=list(ROBOTS_EXEMPT_HOSTS),
     )
 
 
