@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 from garmin_routes import config, route_check, rules
@@ -57,6 +58,8 @@ def test_sources_name_known_authorities_and_say_why() -> None:
         assert source.note.strip(), key
     for authority in AUTHORITIES.values():
         assert authority.url and authority.why and authority.kind in {"map", "law", "owner"}
+        assert authority.licence.strip(), authority.name
+        assert date.fromisoformat(authority.verified) <= date.today(), authority.name
 
 
 def test_the_document_matches_the_code() -> None:

@@ -10,13 +10,13 @@ Vygenerováno z `src/garmin_routes/rule_sources.py` (`uv run python -m garmin_ro
 | `rules.FOOT_CLOSED` | [OSM Wiki: Key:foot](https://wiki.openstreetmap.org/wiki/Key:foot) | foot=no a foot=private chodce nepouští. |
 | `rules.ACCESS_CLOSED` | [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access) | access=no, private, permit (jen s povolením) a military nikoho nepouští. |
 | `rules.ACCESS_RESTRICTED` | [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access) | customers a delivery: jen zákazníci a zásobování. Že je to jen dražší a ne zakázané, je náš úsudek: chodce tam obvykle nikdo nevyhodí. |
-| `rules.NON_WALKABLE_HIGHWAYS` | [Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35](https://www.zakonyprolidi.cz/cs/2000-361#p35), [OSM Wiki: Cs:Key:highway](https://wiki.openstreetmap.org/wiki/Cs:Key:highway), [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | Dálnice a silnice pro motorová vozidla (motorway, trunk a jejich nájezdy) chodcům zakazuje zákon; raceway, proposed, construction, abandoned, razed nejsou podle wiki cesty v provozu. |
-| `rules.MOTOR_ROADS` | [Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35](https://www.zakonyprolidi.cz/cs/2000-361#p35), [OSM Wiki: Cs:Key:highway](https://wiki.openstreetmap.org/wiki/Cs:Key:highway) | Silnice, které chodec nesmí přejít v úrovni ani po nich jít. |
+| `rules.NON_WALKABLE_HIGHWAYS` | [Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35 odst. 1 a § 38](https://www.zakonyprolidi.cz/cs/2000-361#p35), [OSM Wiki: Cs:Key:highway](https://wiki.openstreetmap.org/wiki/Cs:Key:highway), [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | Po dálnici a silnici pro motorová vozidla (motorway, trunk a jejich nájezdy) chodit zakazuje zákon; raceway je závodní dráha; proposed, construction, abandoned a razed jsou cesty mimo provoz (náš výklad). |
+| `rules.MOTOR_ROADS` | [Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35 odst. 1 a § 38](https://www.zakonyprolidi.cz/cs/2000-361#p35), [OSM Wiki: Cs:Key:highway](https://wiki.openstreetmap.org/wiki/Cs:Key:highway) | Silnice, které chodec nesmí přejít v úrovni ani po nich jít. |
 | `rules.MOTOR_LINKS` | [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | Nájezdy a sjezdy (motorway_link, trunk_link). |
 | `rules.CROSSABLE_MOTOR_KINDS` | [Rozhodnutí majitele (18. 12. 2026)](docs/NAPOTOM.md) | Trunk a jeho nájezdy smí trasa přeběhnout kdekoli (rozhodl majitel), podél nich nevede. Zákon (§ 35 zák. 361/2000 Sb.) chodce na silnici pro motorová vozidla nepouští; riziko nese běžec. Dálnici nikdy. |
-| `rules.SLIP_ROAD_CROSSING_NEAR_M` | [Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35](https://www.zakonyprolidi.cz/cs/2000-361#p35) | Nájezd na dálnici je součást dálnice; přejít jen na vyznačeném přechodu nebo semaforu. Vzdálenost 40 m je náš úsudek. |
+| `rules.SLIP_ROAD_CROSSING_NEAR_M` | [Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35 odst. 1 a § 38](https://www.zakonyprolidi.cz/cs/2000-361#p35) | Nájezd na dálnici je součást dálnice a vstup na ni zákon zakazuje. Kde mapa u nájezdu ukazuje přechod nebo semafor (do 40 m), bereme ho jako přechod: obojí je náš úsudek. |
 | `rules.RESTRICTED_COST_FACTOR` | **vlastní úsudek** | Čtyřnásobná cena: okruh tudy vede, jen když jinudy nejde. |
-| `rules.CLOSED_TOURISM` | [OSM Wiki: Tag:tourism=zoo](https://wiki.openstreetmap.org/wiki/Tag:tourism%3Dzoo), [OSM Wiki: Tag:tourism=theme_park](https://wiki.openstreetmap.org/wiki/Tag:tourism%3Dtheme_park), [OSM Wiki: Key:fee](https://wiki.openstreetmap.org/wiki/Key:fee), [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | ZOO, zábavní park a akvárium mají kontrolovaný placený vstup; uzavřené, pokud nemají fee=no nebo veřejný přístup. |
+| `rules.CLOSED_TOURISM` | [OSM Wiki: Tag:tourism=zoo](https://wiki.openstreetmap.org/wiki/Tag:tourism%3Dzoo), [OSM Wiki: Tag:tourism=theme_park](https://wiki.openstreetmap.org/wiki/Tag:tourism%3Dtheme_park), [OSM Wiki: Key:fee](https://wiki.openstreetmap.org/wiki/Key:fee), [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | ZOO, zábavní park a akvárium jsou uzavřené, pokud nemají fee=no nebo veřejný přístup. Placený vstup do ZOO je požadavek majitele; akvárium jsme přidali sami. |
 | `rules.CLOSED_LEISURE` | [OSM Wiki: Key:fee](https://wiki.openstreetmap.org/wiki/Key:fee), [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | Aquapark: placený vstup. |
 | `rules.CLOSED_LANDUSE` | [OSM Wiki: Tag:landuse=military](https://wiki.openstreetmap.org/wiki/Tag:landuse%3Dmilitary) | Vojenský prostor je nepřístupný. |
 | `rules.PLACE_TOURISM` | [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access), [OSM Wiki: Key:fee](https://wiki.openstreetmap.org/wiki/Key:fee) | Atrakce a muzea: uzavřené jen s fee=yes nebo soukromým přístupem. Výběr druhů je náš. |
@@ -44,36 +44,40 @@ Vygenerováno z `src/garmin_routes/rule_sources.py` (`uv run python -m garmin_ro
 | `config.UNPAVED_SURFACES` | [OSM Wiki: Key:surface](https://wiki.openstreetmap.org/wiki/Key:surface) | Nezpevněné povrchy podle wiki. |
 | `config.PAVED_SURFACES` | [OSM Wiki: Key:surface](https://wiki.openstreetmap.org/wiki/Key:surface) | Zpevněné povrchy podle wiki. |
 | `config.SOFT_SURFACES` | [OSM Wiki: Key:surface](https://wiki.openstreetmap.org/wiki/Key:surface) | Povrchy, které za mokra měknou (tráva, hlína, bláto, písek); výběr je náš. |
-| `config.GREEN_TAGS` | [OSM Wiki: Map features (leisure, landuse, natural)](https://wiki.openstreetmap.org/wiki/Map_features) | Co se počítá za zeleň. |
+| `config.GREEN_TAGS` | [OSM Wiki: Tag:leisure=park](https://wiki.openstreetmap.org/wiki/Tag:leisure%3Dpark), [OSM Wiki: Tag:landuse=forest](https://wiki.openstreetmap.org/wiki/Tag:landuse%3Dforest), [OSM Wiki: Tag:natural=wood](https://wiki.openstreetmap.org/wiki/Tag:natural%3Dwood) | Co se počítá za zeleň; výběr dalších druhů (zahrada, louka, křoviny) je náš. |
 | `config.PATH_WIDTH_ESTIMATES` | [OSM Wiki: Key:width](https://wiki.openstreetmap.org/wiki/Key:width), [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | Odhad šířky, když ji mapa nemá; čísla jsou náš úsudek. |
 | `config.TRACK_WIDTH_BY_TRACKTYPE` | [OSM Wiki: Key:tracktype](https://wiki.openstreetmap.org/wiki/Key:tracktype), [OSM Wiki: Key:width](https://wiki.openstreetmap.org/wiki/Key:width) | Odhad šířky polní cesty podle kvality; čísla jsou náš. |
 
 ## Autority
 
-| Autorita | Druh | Proč |
-|---|---|---|
-| [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access) | map | Význam hodnot přístupu (yes, no, private, permit, customers, delivery, destination, permissive, designated) a pravidlo, že konkrétní druh dopravy (foot) má přednost před obecným access. |
-| [OSM Wiki: Key:foot](https://wiki.openstreetmap.org/wiki/Key:foot) | map | Přístup pro chodce na cestě. |
-| [OSM Wiki: Key:fee](https://wiki.openstreetmap.org/wiki/Key:fee) | map | Vstup nebo užití za poplatek. |
-| [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | map | Druhy cest a silnic (motorway, trunk, footway, path, track, steps ...). |
-| [OSM Wiki: Cs:Key:highway](https://wiki.openstreetmap.org/wiki/Cs:Key:highway) | map | České použití druhů silnic: motorway = dálnice, trunk = silnice pro motorová vozidla. |
-| [OSM Wiki: Key:layer](https://wiki.openstreetmap.org/wiki/Key:layer) | map | Vzájemná výška křížících se objektů; cesty v různých vrstvách se nespojují. |
-| [OSM Wiki: Key:bridge](https://wiki.openstreetmap.org/wiki/Key:bridge) | map | Most; bridge=boardwalk je lávka (chodník na kůlech) v úrovni terénu. |
-| [OSM Wiki: Key:tunnel](https://wiki.openstreetmap.org/wiki/Key:tunnel) | map | Tunel a podchod; building_passage je průchod domem, culvert propustek. |
-| [OSM Wiki: Tag:highway=steps](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dsteps) | map | Schody spojují různé výšky, i most se zemí. |
-| [OSM Wiki: Key:barrier](https://wiki.openstreetmap.org/wiki/Key:barrier) | map | Druhy zábran: brána, turniket, závora (lift_gate), sloupek (bollard) ... |
-| [OSM Wiki: Key:locked](https://wiki.openstreetmap.org/wiki/Key:locked) | map | Zamčená brána nebo vstup. |
-| [OSM Wiki: Tag:tourism=zoo](https://wiki.openstreetmap.org/wiki/Tag:tourism%3Dzoo) | map | Zoologická zahrada; vstup do ní se obvykle platí (fee). |
-| [OSM Wiki: Tag:tourism=theme_park](https://wiki.openstreetmap.org/wiki/Tag:tourism%3Dtheme_park) | map | Zábavní park se vstupem. |
-| [OSM Wiki: Tag:landuse=military](https://wiki.openstreetmap.org/wiki/Tag:landuse%3Dmilitary) | map | Vojenský prostor. |
-| [OSM Wiki: Tag:landuse=cemetery](https://wiki.openstreetmap.org/wiki/Tag:landuse%3Dcemetery) | map | Hřbitov. |
-| [OSM Wiki: Key:surface](https://wiki.openstreetmap.org/wiki/Key:surface) | map | Povrch cesty. |
-| [OSM Wiki: Key:tracktype](https://wiki.openstreetmap.org/wiki/Key:tracktype) | map | Kvalita polní a lesní cesty (grade1 zpevněná až grade5 měkká). |
-| [OSM Wiki: Key:width](https://wiki.openstreetmap.org/wiki/Key:width) | map | Šířka cesty v metrech. |
-| [OSM Wiki: Map features (leisure, landuse, natural)](https://wiki.openstreetmap.org/wiki/Map_features) | map | Parky, lesy, louky a další zeleň. |
-| [Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35](https://www.zakonyprolidi.cz/cs/2000-361#p35) | law | Dálnici a silnici pro motorová vozidla smějí užívat jen motorová vozidla (s nejvyšší dovolenou rychlostí aspoň 80 km/h); chodci na ni nesmějí. |
-| [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | owner | Žádné malé smyčky po pěšinách (není poznat odchozí a příchozí cesta); okruh kolem rozeznatelného místa (rybník) je v pořádku; nikdy do placeného nebo zavřeného areálu; žádný skok mezi úrovněmi u mostu a dálnice. |
-| [Rozhodnutí majitele (18. 12. 2026)](docs/NAPOTOM.md) | owner | Přebíhat se dá všechno kromě dálnice, auta si běžec hlídá sám. |
+Každá stránka byla přečtena v uvedený den; co z ní neplyne, je v textu označené jako náš výklad.
+
+| Autorita | Druh | Co říká | Licence | Ověřeno |
+|---|---|---|---|---|
+| [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access) | map | Hodnoty přístupu (yes, no, private, permit, customers, delivery, destination, permissive, designated); obecné access mohou přebít značky pro konkrétní druh dopravy (foot). | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:foot](https://wiki.openstreetmap.org/wiki/Key:foot) | map | Právní omezení přístupu pro chodce na cestách. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:fee](https://wiki.openstreetmap.org/wiki/Key:fee) | map | fee=yes: za vstup nebo užití se obvykle platí. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | map | Druhy cest a silnic (motorway, trunk, footway, path, track, steps, raceway, construction). | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Cs:Key:highway](https://wiki.openstreetmap.org/wiki/Cs:Key:highway) | map | České použití: motorway = dálnice; trunk = silnice pro motorová vozidla (IP15a) nebo významná silnice. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:layer](https://wiki.openstreetmap.org/wiki/Key:layer) | map | Vzájemná výška křížících se objektů; cesty, které se kříží v jiné výšce, nemají sdílet uzel (zrušil by jejich pořadí). Že sdílený uzel uprostřed mostu je chyba mapy, je náš výklad. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:bridge](https://wiki.openstreetmap.org/wiki/Key:bridge) | map | Most; bridge=boardwalk je lávka z prken nízko nad terénem. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:tunnel](https://wiki.openstreetmap.org/wiki/Key:tunnel) | map | Tunel a podchod; culvert je propustek pod cestou, building_passage průchod domem (výjimka z pravidla layer=-1). | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:highway=steps](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dsteps) | map | Schody na chodnících a pěšinách se směrem stoupání (incline=up/down). Že spojují úrovně i u mostu, je náš výklad. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:barrier](https://wiki.openstreetmap.org/wiki/Key:barrier) | map | Druhy zábran: brána, turniket, závora (lift_gate), sloupek (bollard) ... | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:locked](https://wiki.openstreetmap.org/wiki/Key:locked) | map | locked=yes: brána nebo zábrana je obvykle zamčená a bez klíče se neotevře. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:tourism=zoo](https://wiki.openstreetmap.org/wiki/Tag:tourism%3Dzoo) | map | Zoologická zahrada; wiki doporučuje uvést fee=*. Že je vstup placený, říká požadavek majitele, ne wiki. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:tourism=theme_park](https://wiki.openstreetmap.org/wiki/Tag:tourism%3Dtheme_park) | map | Zábavní park s atrakcemi. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:landuse=military](https://wiki.openstreetmap.org/wiki/Tag:landuse%3Dmilitary) | map | Území k vojenským účelům. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:landuse=cemetery](https://wiki.openstreetmap.org/wiki/Tag:landuse%3Dcemetery) | map | Hřbitov. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:surface](https://wiki.openstreetmap.org/wiki/Key:surface) | map | Povrch cesty. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:tracktype](https://wiki.openstreetmap.org/wiki/Key:tracktype) | map | Kvalita polní a lesní cesty (grade1 pevná až grade5 měkká); wiki uvádí, že ověřitelnost klíče je sporná. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:width](https://wiki.openstreetmap.org/wiki/Key:width) | map | Šířka; bez jednotky v metrech. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:leisure=park](https://wiki.openstreetmap.org/wiki/Tag:leisure%3Dpark) | map | Park k odpočinku a rekreaci. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:landuse=forest](https://wiki.openstreetmap.org/wiki/Tag:landuse%3Dforest) | map | Les, i hospodářský. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:natural=wood](https://wiki.openstreetmap.org/wiki/Tag:natural%3Dwood) | map | Plocha porostlá stromy. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35 odst. 1 a § 38](https://www.zakonyprolidi.cz/cs/2000-361#p35) | law | Na dálnici jen motorová vozidla s konstrukční rychlostí aspoň 80 km/h; ostatním je vstup, chůze a jízda po dálnici zakázána (§ 35 odst. 1). Totéž platí na silnici pro motorová vozidla (§ 38). Znění 1. 1. 2026 (verze 63). | úřední dílo, autorskoprávně nechráněné (§ 3 písm. a) zák. 121/2000 Sb.) | 2026-12-19 |
+| [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | owner | Žádné malé smyčky po pěšinách (není poznat odchozí a příchozí cesta); okruh kolem rozeznatelného místa (rybník) je v pořádku; nikdy do placeného nebo zavřeného areálu; žádný skok mezi úrovněmi u mostu a dálnice. | - | 2026-12-16 |
+| [Rozhodnutí majitele (18. 12. 2026)](docs/NAPOTOM.md) | owner | Přebíhat se dá všechno kromě dálnice, auta si běžec hlídá sám. | - | 2026-12-18 |
 
 ## Zatím nevyužité
 

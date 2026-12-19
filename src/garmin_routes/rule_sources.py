@@ -4,6 +4,9 @@ Each rule constant (rules.py, route_check.py, the cost and width tables in confi
 entry in RULE_SOURCES. An entry without authorities is our own judgement and says why.
 tests/test_rule_sources.py fails when a rule has no entry or names an unknown authority.
 
+Every authority was read on the web (`verified`): the page exists and says what `why` claims.
+Where the page says less, `why` marks the rest as our reading. `licence` is that of the page.
+
 `uv run python -m garmin_routes.rule_sources` prints the table (Markdown) for docs/RULE_SOURCES.md.
 """
 
@@ -17,7 +20,9 @@ class Authority:
     name: str
     url: str
     kind: str  # "map" (tag meaning), "law" (traffic rules), "owner" (the runner's own requirement)
-    why: str
+    why: str  # Czech: what the source says, and which part is only our reading of it
+    licence: str
+    verified: str  # ISO date the page was read; for the owner, the date of the decision
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,132 +36,217 @@ class RuleSource:
 
 
 _WIKI = "https://wiki.openstreetmap.org/wiki/"
+_WIKI_LICENCE = "CC BY-SA 2.0 (OSM Wiki)"
+_CHECKED = "2026-12-19"
 
 AUTHORITIES: dict[str, Authority] = {
     "osm_access": Authority(
         "OSM Wiki: Key:access",
         _WIKI + "Key:access",
         "map",
-        "Význam hodnot přístupu (yes, no, private, permit, customers, delivery, destination, "
-        "permissive, designated) a pravidlo, že konkrétní druh dopravy (foot) má přednost "
-        "před obecným access.",
+        "Hodnoty přístupu (yes, no, private, permit, customers, delivery, destination, "
+        "permissive, designated); obecné access mohou přebít značky pro konkrétní druh "
+        "dopravy (foot).",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_foot": Authority(
-        "OSM Wiki: Key:foot", _WIKI + "Key:foot", "map", "Přístup pro chodce na cestě."
+        "OSM Wiki: Key:foot",
+        _WIKI + "Key:foot",
+        "map",
+        "Právní omezení přístupu pro chodce na cestách.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_fee": Authority(
-        "OSM Wiki: Key:fee", _WIKI + "Key:fee", "map", "Vstup nebo užití za poplatek."
+        "OSM Wiki: Key:fee",
+        _WIKI + "Key:fee",
+        "map",
+        "fee=yes: za vstup nebo užití se obvykle platí.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_highway": Authority(
         "OSM Wiki: Key:highway",
         _WIKI + "Key:highway",
         "map",
-        "Druhy cest a silnic (motorway, trunk, footway, path, track, steps ...).",
+        "Druhy cest a silnic (motorway, trunk, footway, path, track, steps, raceway, "
+        "construction).",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_cz_highway": Authority(
         "OSM Wiki: Cs:Key:highway",
         _WIKI + "Cs:Key:highway",
         "map",
-        "České použití druhů silnic: motorway = dálnice, trunk = silnice pro motorová vozidla.",
+        "České použití: motorway = dálnice; trunk = silnice pro motorová vozidla (IP15a) nebo"
+        " významná silnice.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_layer": Authority(
         "OSM Wiki: Key:layer",
         _WIKI + "Key:layer",
         "map",
-        "Vzájemná výška křížících se objektů; cesty v různých vrstvách se nespojují.",
+        "Vzájemná výška křížících se objektů; cesty, které se kříží v jiné výšce, nemají "
+        "sdílet uzel (zrušil by jejich pořadí). Že sdílený uzel uprostřed mostu je chyba "
+        "mapy, je náš výklad.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_bridge": Authority(
         "OSM Wiki: Key:bridge",
         _WIKI + "Key:bridge",
         "map",
-        "Most; bridge=boardwalk je lávka (chodník na kůlech) v úrovni terénu.",
+        "Most; bridge=boardwalk je lávka z prken nízko nad terénem.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_tunnel": Authority(
         "OSM Wiki: Key:tunnel",
         _WIKI + "Key:tunnel",
         "map",
-        "Tunel a podchod; building_passage je průchod domem, culvert propustek.",
+        "Tunel a podchod; culvert je propustek pod cestou, building_passage průchod domem "
+        "(výjimka z pravidla layer=-1).",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_steps": Authority(
         "OSM Wiki: Tag:highway=steps",
         _WIKI + "Tag:highway%3Dsteps",
         "map",
-        "Schody spojují různé výšky, i most se zemí.",
+        "Schody na chodnících a pěšinách se směrem stoupání (incline=up/down). Že spojují "
+        "úrovně i u mostu, je náš výklad.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_barrier": Authority(
         "OSM Wiki: Key:barrier",
         _WIKI + "Key:barrier",
         "map",
         "Druhy zábran: brána, turniket, závora (lift_gate), sloupek (bollard) ...",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_locked": Authority(
-        "OSM Wiki: Key:locked", _WIKI + "Key:locked", "map", "Zamčená brána nebo vstup."
+        "OSM Wiki: Key:locked",
+        _WIKI + "Key:locked",
+        "map",
+        "locked=yes: brána nebo zábrana je obvykle zamčená a bez klíče se neotevře.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_zoo": Authority(
         "OSM Wiki: Tag:tourism=zoo",
         _WIKI + "Tag:tourism%3Dzoo",
         "map",
-        "Zoologická zahrada; vstup do ní se obvykle platí (fee).",
+        "Zoologická zahrada; wiki doporučuje uvést fee=*. Že je vstup placený, říká požadavek"
+        " majitele, ne wiki.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_theme_park": Authority(
         "OSM Wiki: Tag:tourism=theme_park",
         _WIKI + "Tag:tourism%3Dtheme_park",
         "map",
-        "Zábavní park se vstupem.",
+        "Zábavní park s atrakcemi.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_military": Authority(
         "OSM Wiki: Tag:landuse=military",
         _WIKI + "Tag:landuse%3Dmilitary",
         "map",
-        "Vojenský prostor.",
+        "Území k vojenským účelům.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_cemetery": Authority(
         "OSM Wiki: Tag:landuse=cemetery",
         _WIKI + "Tag:landuse%3Dcemetery",
         "map",
         "Hřbitov.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_surface": Authority(
-        "OSM Wiki: Key:surface", _WIKI + "Key:surface", "map", "Povrch cesty."
+        "OSM Wiki: Key:surface",
+        _WIKI + "Key:surface",
+        "map",
+        "Povrch cesty.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_tracktype": Authority(
         "OSM Wiki: Key:tracktype",
         _WIKI + "Key:tracktype",
         "map",
-        "Kvalita polní a lesní cesty (grade1 zpevněná až grade5 měkká).",
+        "Kvalita polní a lesní cesty (grade1 pevná až grade5 měkká); wiki uvádí, že "
+        "ověřitelnost klíče je sporná.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "osm_width": Authority(
-        "OSM Wiki: Key:width", _WIKI + "Key:width", "map", "Šířka cesty v metrech."
-    ),
-    "osm_green": Authority(
-        "OSM Wiki: Map features (leisure, landuse, natural)",
-        _WIKI + "Map_features",
+        "OSM Wiki: Key:width",
+        _WIKI + "Key:width",
         "map",
-        "Parky, lesy, louky a další zeleň.",
+        "Šířka; bez jednotky v metrech.",
+        _WIKI_LICENCE,
+        _CHECKED,
+    ),
+    "osm_park": Authority(
+        "OSM Wiki: Tag:leisure=park",
+        _WIKI + "Tag:leisure%3Dpark",
+        "map",
+        "Park k odpočinku a rekreaci.",
+        _WIKI_LICENCE,
+        _CHECKED,
+    ),
+    "osm_forest": Authority(
+        "OSM Wiki: Tag:landuse=forest",
+        _WIKI + "Tag:landuse%3Dforest",
+        "map",
+        "Les, i hospodářský.",
+        _WIKI_LICENCE,
+        _CHECKED,
+    ),
+    "osm_wood": Authority(
+        "OSM Wiki: Tag:natural=wood",
+        _WIKI + "Tag:natural%3Dwood",
+        "map",
+        "Plocha porostlá stromy.",
+        _WIKI_LICENCE,
+        _CHECKED,
     ),
     "cz_361_2000_s35": Authority(
-        "Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35",
+        "Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35 odst. 1 a § 38",
         "https://www.zakonyprolidi.cz/cs/2000-361#p35",
         "law",
-        "Dálnici a silnici pro motorová vozidla smějí užívat jen motorová vozidla (s nejvyšší "
-        "dovolenou rychlostí aspoň 80 km/h); chodci na ni nesmějí.",
+        "Na dálnici jen motorová vozidla s konstrukční rychlostí aspoň 80 km/h; ostatním je "
+        "vstup, chůze a jízda po dálnici zakázána (§ 35 odst. 1). Totéž platí na silnici pro "
+        "motorová vozidla (§ 38). Znění 1. 1. 2026 (verze 63).",
+        "úřední dílo, autorskoprávně nechráněné (§ 3 písm. a) zák. 121/2000 Sb.)",
+        _CHECKED,
     ),
     "owner_2026_12_16": Authority(
         "Požadavek majitele (16. 12. 2026)",
         "docs/NAPOTOM.md",
         "owner",
         "Žádné malé smyčky po pěšinách (není poznat odchozí a příchozí cesta); okruh kolem "
-        "rozeznatelného místa (rybník) je v pořádku; nikdy do placeného nebo zavřeného areálu; "
-        "žádný skok mezi úrovněmi u mostu a dálnice.",
+        "rozeznatelného místa (rybník) je v pořádku; nikdy do placeného nebo zavřeného "
+        "areálu; žádný skok mezi úrovněmi u mostu a dálnice.",
+        "-",
+        "2026-12-16",
     ),
     "owner_2026_12_18": Authority(
         "Rozhodnutí majitele (18. 12. 2026)",
         "docs/NAPOTOM.md",
         "owner",
         "Přebíhat se dá všechno kromě dálnice, auta si běžec hlídá sám.",
+        "-",
+        "2026-12-18",
     ),
 }
-
 
 def _own(note: str) -> RuleSource:
     return RuleSource((), note)
@@ -179,9 +269,9 @@ RULE_SOURCES: dict[str, RuleSource] = {
     ),
     "rules.NON_WALKABLE_HIGHWAYS": RuleSource(
         ("cz_361_2000_s35", "osm_cz_highway", "osm_highway"),
-        "Dálnice a silnice pro motorová vozidla (motorway, trunk a jejich nájezdy) chodcům "
-        "zakazuje zákon; raceway, proposed, construction, abandoned, razed nejsou podle wiki "
-        "cesty v provozu.",
+        "Po dálnici a silnici pro motorová vozidla (motorway, trunk a jejich nájezdy) chodit "
+        "zakazuje zákon; raceway je závodní dráha; proposed, construction, abandoned a razed "
+        "jsou cesty mimo provoz (náš výklad).",
     ),
     "rules.MOTOR_ROADS": RuleSource(
         ("cz_361_2000_s35", "osm_cz_highway"),
@@ -198,8 +288,8 @@ RULE_SOURCES: dict[str, RuleSource] = {
     ),
     "rules.SLIP_ROAD_CROSSING_NEAR_M": RuleSource(
         ("cz_361_2000_s35",),
-        "Nájezd na dálnici je součást dálnice; přejít jen na vyznačeném přechodu nebo semaforu. "
-        "Vzdálenost 40 m je náš úsudek.",
+        "Nájezd na dálnici je součást dálnice a vstup na ni zákon zakazuje. Kde mapa u nájezdu "
+        "ukazuje přechod nebo semafor (do 40 m), bereme ho jako přechod: obojí je náš úsudek.",
     ),
     "rules.RESTRICTED_COST_FACTOR": _own(
         "Čtyřnásobná cena: okruh tudy vede, jen když jinudy nejde."
@@ -207,8 +297,8 @@ RULE_SOURCES: dict[str, RuleSource] = {
     # ------------------------------------------------------------ rules.py: areas
     "rules.CLOSED_TOURISM": RuleSource(
         ("osm_zoo", "osm_theme_park", "osm_fee", "owner_2026_12_16"),
-        "ZOO, zábavní park a akvárium mají kontrolovaný placený vstup; uzavřené, pokud nemají "
-        "fee=no nebo veřejný přístup.",
+        "ZOO, zábavní park a akvárium jsou uzavřené, pokud nemají fee=no nebo veřejný přístup. "
+        "Placený vstup do ZOO je požadavek majitele; akvárium jsme přidali sami.",
     ),
     "rules.CLOSED_LEISURE": RuleSource(("osm_fee", "owner_2026_12_16"), "Aquapark: placený vstup."),
     "rules.CLOSED_LANDUSE": RuleSource(("osm_military",), "Vojenský prostor je nepřístupný."),
@@ -299,7 +389,10 @@ RULE_SOURCES: dict[str, RuleSource] = {
         ("osm_surface",),
         "Povrchy, které za mokra měknou (tráva, hlína, bláto, písek); výběr je náš.",
     ),
-    "config.GREEN_TAGS": RuleSource(("osm_green",), "Co se počítá za zeleň."),
+    "config.GREEN_TAGS": RuleSource(
+        ("osm_park", "osm_forest", "osm_wood"),
+        "Co se počítá za zeleň; výběr dalších druhů (zahrada, louka, křoviny) je náš.",
+    ),
     "config.PATH_WIDTH_ESTIMATES": RuleSource(
         ("osm_width", "osm_highway"),
         "Odhad šířky, když ji mapa nemá; čísla jsou náš úsudek.",
@@ -329,11 +422,18 @@ def as_markdown() -> str:
             or "**vlastní úsudek**"
         )
         lines.append(f"| `{rule}` | {names} | {source.note} |")
-    lines += ["", "## Autority", "", "| Autorita | Druh | Proč |", "|---|---|---|"]
-    for authority in AUTHORITIES.values():
-        lines.append(
-            f"| [{authority.name}]({authority.url}) | {authority.kind} | {authority.why} |"
-        )
+    lines += [
+        "",
+        "## Autority",
+        "",
+        "Každá stránka byla přečtena v uvedený den; co z ní neplyne, je v textu označené jako "
+        "náš výklad.",
+        "",
+        "| Autorita | Druh | Co říká | Licence | Ověřeno |",
+        "|---|---|---|---|---|",
+    ]
+    for a in AUTHORITIES.values():
+        lines.append(f"| [{a.name}]({a.url}) | {a.kind} | {a.why} | {a.licence} | {a.verified} |")
     lines += [
         "",
         "## Zatím nevyužité",
