@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from garmin_routes.ai.gate import Gate, GateError
+from garmin_routes.ai.gate import BadRequest, Gate, GateError
 from garmin_routes.learning.models import PERMANENCE, RELABELS
 
 DEADLINE_S = 30.0
@@ -126,8 +126,15 @@ class GateAdvisor:
                 deadline_s=LOCAL_DEADLINE_S if self.local_only else DEADLINE_S,
                 max_output_tokens=300,
                 temperature=0.1,
-                only_providers=[LOCAL_PROVIDER] if self.local_only else None,
+                background=False,
+                only_providers=[LOCAL_PROVIDER] if self.local_only else (),
             )
+        except BadRequest as exc:
+            if self.local_only and exc.reason == "unknown_provider":
+                raise AdvisorError(
+                    "AI brána nezná model na tomto počítači; poznámka proto zůstala bez návrhu."
+                ) from exc
+            raise AdvisorError(exc.message) from exc
         except GateError as exc:
             raise AdvisorError(exc.message) from exc
         return suggestion_from_data(answer.data)

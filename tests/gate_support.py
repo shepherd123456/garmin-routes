@@ -1,26 +1,33 @@
-"""A fake HTTP session standing in for the AI gate: no test ever reaches the network."""
+"""The AI gate in tests: gate-client's FakeGate behind the small helpers the tests use.
+
+No test ever reaches the network: every question gets the next queued reply, in order.
+"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import requests
+from gate_client.testing import FakeGate, json_response
+from gate_client.transport import ConnectFailed, ReadTimedOut, Response, TransportError
 
-from garmin_routes.ai.gate import Gate
+from garmin_routes.ai.gate import DEFAULT_URL, Gate
+
+# Both complete-json and its batch start with this: one queue keeps the replies in order.
+_QUESTIONS = "/api/ai/complete-json"
 
 
+@dataclass
 class FakeResponse:
-    def __init__(
-        self, payload: Any, status_code: int = 200, headers: dict[str, str] | None = None
-    ) -> None:
-        self._payload = payload
-        self.status_code = status_code
-        self.headers = headers or {}
+    """What the gate answers: a JSON payload with a status."""
+
+    payload: Any
+    status_code: int = 200
+    headers: dict[str, str] | None = None
 
     def json(self) -> Any:
-        if isinstance(self._payload, Exception):
-            raise self._payload
-        return self._payload
+        return self.payload
 
 
 def answer(data: dict[str, Any], model: str = "gemini/gemini-x") -> FakeResponse:
@@ -36,42 +43,47 @@ def batch(*answers: FakeResponse, failed: list[dict[str, Any]] | None = None) ->
     )
 
 
-class FakeGateSession:
-    """Answers POSTs from a queue (a response or an exception) and GETs from a path map."""
+def _reply(item: FakeResponse | Exception) -> Response | TransportError:
+    if isinstance(item, requests.Timeout):
+        return ReadTimedOut("read timeout")
+    if isinstance(item, Exception):
+        return ConnectFailed("ConnectionRefusedError")
+    return json_response(item.status_code, item.payload, item.headers)
 
-    def __init__(
-        self,
-        *posts: FakeResponse | Exception,
-        gets: dict[str, FakeResponse | Exception] | None = None,
-    ) -> None:
-        self.posts = list(posts)
-        self.gets = gets or {}
-        self.calls: list[tuple[str, str, dict[str, Any]]] = []
 
-    def post(self, url: str, **kwargs: Any) -> FakeResponse:
-        self.calls.append(("POST", url, kwargs))
-        if not self.posts:
-            raise AssertionError("unexpected question to the gate")
-        item = self.posts.pop(0)
-        if isinstance(item, Exception):
-            raise item
-        return item
+class GateSession:
+    """What the program sent to the fake gate."""
 
-    def get(self, url: str, **kwargs: Any) -> FakeResponse:
-        self.calls.append(("GET", url, kwargs))
-        for path, item in self.gets.items():
-            if url.endswith(path):
-                if isinstance(item, Exception):
-                    raise item
-                return item
-        raise requests.ConnectionError("nothing here")
+    def __init__(self, fake: FakeGate) -> None:
+        self.fake = fake
+
+    @property
+    def calls(self) -> list[tuple[str, str, dict[str, Any]]]:
+        return [
+            (s.method, f"{DEFAULT_URL}{s.path}", {"json": s.body, "read_s": s.read_s})
+            for s in self.fake.requests
+        ]
 
     @property
     def bodies(self) -> list[dict[str, Any]]:
-        return [kwargs["json"] for method, _, kwargs in self.calls if method == "POST"]
+        return [s.body for s in self.fake.requests if s.method == "POST"]
 
 
-def fake_gate(*posts: FakeResponse | Exception, **kwargs: Any) -> tuple[Gate, FakeGateSession]:
-    gets = kwargs.pop("gets", None)
-    session = FakeGateSession(*posts, gets=gets)
-    return Gate("http://127.0.0.1:8000", session=session, **kwargs), session
+def fake_gate(
+    *posts: FakeResponse | Exception,
+    gets: dict[str, FakeResponse | Exception] | None = None,
+    **kwargs: Any,
+) -> tuple[Gate, GateSession]:
+    """A Gate whose questions get `posts` in order; health and economy come from `gets` or fail."""
+    fake = FakeGate()
+    for item in posts:
+        fake.queue(_QUESTIONS, _reply(item))
+    given = gets or {}
+
+    def read(path: str) -> dict[str, Any] | None:
+        item = given.get(path)
+        return item.json() if isinstance(item, FakeResponse) else None
+
+    fake.health = read("/api/ai/health")
+    fake.economy = read("/api/ai/economy")
+    return Gate(DEFAULT_URL, transport=fake, **kwargs), GateSession(fake)

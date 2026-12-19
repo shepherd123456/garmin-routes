@@ -1,7 +1,7 @@
 # Co garmin-routes potřebuje od AI brány
 
 garmin-routes (port 8004) je nový klient brány: `client: "garmin-routes"`, jen bezplatné modely,
-pokud uživatel nezapne `GARMIN_ROUTES_AI_ALLOW_PAID`. Klient je `src/garmin_routes/ai/gate.py`.
+pokud uživatel nezapne `GARMIN_ROUTES_AI_ALLOW_PAID`. Klient je `src/garmin_routes/ai/gate.py`, od 19. 12. 2026 tenká vrstva nad knihovnou gate-client.
 
 ## Co dnes volá
 

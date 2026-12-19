@@ -1,4 +1,7 @@
-"""The AI gate client: request fields, error mapping and spending (all offline)."""
+"""Our side of the AI gate: the program's name, no paid models by default, our spending.
+
+How the gate's answers and errors are read is gate-client's job and tested there.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +11,6 @@ from gate_support import FakeResponse, answer, fake_gate
 
 from garmin_routes.ai.gate import (
     Gate,
-    GateFailed,
     GateUnavailable,
     NotLocalError,
     available_models,
@@ -20,30 +22,27 @@ SCHEMA = {"type": "object"}
 
 def test_a_question_names_the_client_and_never_asks_for_paid_models_by_default() -> None:
     gate, session = fake_gate(answer({"ok": 1}, model="groq/m1"))
-    result = gate.ask("sys", "usr", SCHEMA, deadline_s=40)
+    result = gate.ask("sys", "usr", SCHEMA, deadline_s=40, background=False)
     assert result.data == {"ok": 1} and result.model == "groq/m1" and result.provider == "groq"
     body = session.bodies[0]
-    assert body == {
-        "system": "sys",
-        "user": "usr",
-        "schema": SCHEMA,
-        "client": "garmin-routes",
-        "deadline_s": 40,
-        "background": False,
-    }
+    assert body["client"] == "garmin-routes" and body["allow_paid"] is False
+    assert body["deadline_s"] == 40 and body["background"] is False
     # The HTTP timeout leaves room for the gate's own deadline error.
-    assert session.calls[0][2]["timeout"][1] > 40
+    assert session.calls[0][2]["read_s"] > 40
 
 
-def test_paid_models_only_when_switched_on_and_options_pass_through() -> None:
+def test_paid_models_only_when_switched_on() -> None:
     gate, session = fake_gate(answer({}), allow_paid=True)
-    gate.ask("s", "u", SCHEMA, quality="best", wait_s=5000, avoid_models=["a/b"],
-             prefer_other_provider=True, max_output_tokens=500, temperature=0.1)
+    gate.ask("s", "u", SCHEMA, quality="best")
     body = session.bodies[0]
     assert body["allow_paid"] is True and body["quality"] == "best"
-    assert body["wait_s"] == 1800  # the gate's maximum
-    assert body["avoid_models"] == ["a/b"] and body["prefer_other_provider"] is True
-    assert body["max_output_tokens"] == 500 and body["temperature"] == 0.1
+
+
+def test_a_dead_gate_says_how_to_start_it() -> None:
+    gate, _ = fake_gate(requests.ConnectionError("down"))
+    with pytest.raises(GateUnavailable) as caught:
+        gate.ask("s", "u", SCHEMA)
+    assert "ai-gate serve" in caught.value.message
 
 
 def test_busy_models_say_when_to_try_again() -> None:
@@ -53,33 +52,7 @@ def test_busy_models_say_when_to_try_again() -> None:
     gate, _ = fake_gate(busy)
     with pytest.raises(GateUnavailable) as caught:
         gate.ask("s", "u", SCHEMA)
-    assert caught.value.retry_after_s == 42 and caught.value.reason == "rate_limit"
-    assert "42 s" in caught.value.message
-
-
-def test_retry_after_header_is_a_fallback() -> None:
-    busy = FakeResponse({"detail": {"kind": "unavailable"}}, 503, headers={"Retry-After": "600"})
-    gate, _ = fake_gate(busy)
-    with pytest.raises(GateUnavailable) as caught:
-        gate.ask("s", "u", SCHEMA)
-    assert caught.value.retry_after_s == 600 and "10 min" in caught.value.message
-
-
-@pytest.mark.parametrize(
-    ("response", "error"),
-    [
-        (requests.ConnectionError("down"), GateUnavailable),
-        (FakeResponse({"detail": {"kind": "timeout", "reason": "deadline"}}, 502), GateUnavailable),
-        (FakeResponse({"detail": {"kind": "failed"}}, 502), GateFailed),
-        (FakeResponse({"detail": {"kind": "too_large", "max_request_tokens": 9}}, 413), GateFailed),
-        (FakeResponse(ValueError("html"), 500), GateFailed),
-        (FakeResponse({"data": "not an object"}), GateFailed),
-    ],
-)
-def test_errors_are_mapped(response: object, error: type[Exception]) -> None:
-    gate, _ = fake_gate(response)  # type: ignore[arg-type]
-    with pytest.raises(error):
-        gate.ask("s", "u", SCHEMA)
+    assert caught.value.retry_after_s == 42 and "42 s" in caught.value.message
 
 
 def test_only_this_computer_without_a_token() -> None:

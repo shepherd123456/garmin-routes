@@ -471,7 +471,7 @@ class RouteReviewer:
                 return {**cached, "cached": True}
             # Asking again means the runner wants a more thorough opinion: the strongest models.
             quality = "best" if fresh else "any"
-            answers, failed = self._gate.opinions(
+            result = self._gate.opinions(
                 SYSTEM_PROMPT,
                 user,
                 _review_schema(list(by_letter)),
@@ -482,6 +482,7 @@ class RouteReviewer:
                 temperature=0.2,
                 background=False,
             )
+            answers, failed = result.answers, result.failed
             opinions = []
             for answer in answers:
                 try:

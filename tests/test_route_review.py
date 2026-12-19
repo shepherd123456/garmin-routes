@@ -122,7 +122,7 @@ def test_two_providers_answer_at_once_and_their_scores_are_averaged(tmp_path: Pa
     body = session.bodies[0]
     assert session.calls[0][1].endswith("/api/ai/complete-json/batch")
     assert body["opinions"] == 2 and body["background"] is False
-    assert body["client"] == "garmin-routes" and "allow_paid" not in body
+    assert body["client"] == "garmin-routes" and body["allow_paid"] is False
     assert len(body["items"]) == 1 and body["items"][0]["schema"]["required"]
     by_id = {r["route_id"]: r for r in review["routes"]}
     assert by_id["job1-far-1"]["score"] == 7.5 and by_id["job1-far-1"]["scores"] == [9, 6]

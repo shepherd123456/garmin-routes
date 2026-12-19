@@ -17,7 +17,9 @@ base-ui, Tailwind 4) ve `web/`.
 
 ## AI
 - Jediná cesta k jazykovým modelům je AI brána `..\ai_gate` přes `src/garmin_routes/ai/gate.py`
-  (`client: "garmin-routes"`). Žádné vlastní klíče ani SDK poskytovatelů (hlídá
+  (`client: "garmin-routes"`), tenkou vrstvu nad sdílenou knihovnou gate-client (správce ai_gate,
+  tag v `pyproject.toml`). Co v knihovně chybí, jde žádostí do ai_gate, nekopíruje se. Testy:
+  `tests/gate_support.py` nad `gate_client.testing.FakeGate`. Žádné vlastní klíče ani SDK poskytovatelů (hlídá
   `tests/test_no_own_ai.py`). Pravidla pro klienty: `..\ai_gate\docs\AI_ECONOMY.md`.
 - `allow_paid` jen s `GARMIN_ROUTES_AI_ALLOW_PAID`; nikdy výchozí.
 - Modelu nikdy neposílej souřadnice, adresu startu, názvy míst ani souborů. Co model smí vidět:

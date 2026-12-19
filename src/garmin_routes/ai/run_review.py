@@ -196,7 +196,7 @@ class RunReviewer:
             # Answers to the questions change the facts, and so the fingerprint.
             if cached is not None and cached.get("fingerprint") == key and not fresh:
                 return {**cached, "cached": True}
-            avoid = [cached["model"]] if fresh and cached and cached.get("model") else None
+            avoid = [cached["model"]] if fresh and cached and cached.get("model") else []
             answer = self._gate.ask(
                 SYSTEM_PROMPT,
                 user,

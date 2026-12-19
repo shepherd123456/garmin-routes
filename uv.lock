@@ -486,6 +486,7 @@ dependencies = [
     { name = "fastapi", extra = ["standard"] },
     { name = "fitdecode" },
     { name = "folium" },
+    { name = "gate-client" },
     { name = "geopandas" },
     { name = "geopy" },
     { name = "gpxpy" },
@@ -521,6 +522,7 @@ requires-dist = [
     { name = "fastapi", extras = ["standard"] },
     { name = "fitdecode", specifier = ">=0.11.0" },
     { name = "folium" },
+    { name = "gate-client", git = "https://github.com/shepherd123456/gate-client?tag=v0.2.0" },
     { name = "geopandas" },
     { name = "geopy" },
     { name = "gpxpy" },
@@ -548,6 +550,11 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+
+[[package]]
+name = "gate-client"
+version = "0.2.0"
+source = { git = "https://github.com/shepherd123456/gate-client?tag=v0.2.0#bdb3aa7c1b4285c6b79490a8cf7a6bbe0f548de6" }
 
 [[package]]
 name = "geographiclib"

@@ -73,7 +73,7 @@ def test_the_advisor_asks_the_gate_with_the_note_and_facts_but_no_place() -> Non
     assert url == "http://127.0.0.1:8000/api/ai/complete-json"
     body = kwargs["json"]
     assert body["client"] == "garmin-routes" and body["background"] is False
-    assert "allow_paid" not in body
+    assert body["allow_paid"] is False
     assert body["schema"]["properties"]["label"]["enum"]
     assert "Stál tu vlak" in body["user"] and "240" in body["user"]
     assert "lat" not in body["user"] and "lon" not in body["user"]

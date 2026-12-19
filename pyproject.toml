@@ -13,6 +13,7 @@ dependencies = [
     "fastapi[standard]",
     "fitdecode>=0.11.0",
     "folium",
+    "gate-client",
     "geopandas",
     "geopy",
     "gpxpy",
@@ -49,6 +50,10 @@ grdev = "grdev.tool:main"
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv.sources]
+# The AI gate's client, maintained by ai_gate (owner's decision 19. 12. 2026, SPOLUPRACE.md).
+gate-client = { git = "https://github.com/shepherd123456/gate-client", tag = "v0.2.0" }
 
 [tool.uv.build-backend]
 module-name = ["garmin_routes", "grdev"]
