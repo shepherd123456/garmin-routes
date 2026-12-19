@@ -6,13 +6,18 @@ místa ani běhy uživatele, žádná síť v testech.
 Od 18. 12. 2026 dělá změny kódu jen Claude Code; fronta API pracanta v ai_gate se pro tento
 projekt nepoužívá (úkoly 11 až 15 byly zrušené dřív, viz níže).
 
-## Kde navázat (stav 20. 12. 2026 ráno)
+## Kde navázat (stav 20. 12. 2026 odpoledne)
 
-- Vše je commitnuté a pushnuté (5bfa76d), dlaždice ČR jsou ve formátu v7, server běží na této verzi.
-- Čeká se na majitele: odběhnout novou trasu a nahrát záznam; podle něj doladit pravidla (sleva
+- Vše je commitnuté a pushnuté (eceea18), dlaždice ČR jsou ve formátu v7, server běží na 2242ace
+  (poslední commit mění jen nastavení stahování, restart může počkat).
+- Sdílené knihovny převedené: gate-client v0.2.0, devtool v0.1.2, web-kit v0.3.0 (komponenty, AppShell,
+  StarRating), app-kit v0.1.1 (stránka, LocalOnly, spuštění, keep_awake), polite-fetch v0.7.2 (výšky,
+  Geofabrik, Overpass; robots.txt vynechán jen u oficiálních zdrojů, `net.py`).
+- Čeká na knihovny: nastavení a atomický zápis souborů (app-kit v0.2), autority (app-kit v0.2 nebo v0.3),
+  veřejný režim (až ho bude chtít druhý projekt). FriendlyErrorCard zůstává u nás.
+- Čeká na majitele: odběhnout novou trasu a nahrát záznam; podle něj doladit pravidla (sleva
   značených tras, malé smyčky, rybníky).
-- Sdílené knihovny: gate-client v0.2.0 převedený. Web se převádí až na web-kit v0.2 (přidá naše
-  dialog, popover, select, slider, tabs a FriendlyErrorCard); dá vědět domácí session.
+- Pravidlo: mechanickou práci s jasným zadáním dávat podagentovi Sonnet, selže-li dvakrát, Opus.
 
 ## Z revize (zbývá)
 
