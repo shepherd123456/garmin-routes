@@ -46,7 +46,7 @@ def test_private_files_stay_out(rel: str) -> None:
         "uv.lock",
         "src/garmin_routes/routing/loops.py",
         "src/garmin_routes/api/routers/routes.py",
-        "web/src/pages/Routes/index.tsx",
+        "web/src/pages/Routes/RoutesList.tsx",
         "web/package-lock.json",
         "tests/test_grdev.py",
         "docs/REFERENCE.md",

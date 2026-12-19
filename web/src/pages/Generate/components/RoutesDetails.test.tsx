@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as api from "@/lib/api"
-import { RoutesPage } from "./index"
+import { RoutesDetails } from "./RoutesDetails"
 
 vi.mock("@/components/map", async () => {
   const actual = await vi.importActual<typeof import("@/components/map")>("@/components/map")
@@ -41,13 +41,15 @@ function route(overrides: Partial<api.RouteSummary>): api.RouteSummary {
   }
 }
 
-function renderRoutesPage() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderRoutesDetails() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/routes"]}>
+      <MemoryRouter initialEntries={["/?trasy=1"]}>
         <Routes>
-          <Route path="/routes" element={<RoutesPage />} />
+          <Route path="/" element={<RoutesDetails />} />
           <Route path="/upload" element={<div>Upload Page</div>} />
         </Routes>
       </MemoryRouter>
@@ -55,7 +57,7 @@ function renderRoutesPage() {
   )
 }
 
-describe("RoutesPage", () => {
+describe("RoutesDetails", () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     vi.spyOn(api, "fetchJobRoutes").mockResolvedValue({
@@ -78,10 +80,15 @@ describe("RoutesPage", () => {
         profile: "mixed",
         status: "chosen",
       }),
-      route({ route_id: "job1-far-3", code: "OL-FAR-15C", profile: "far", status: "learned" }),
+      route({
+        route_id: "job1-far-3",
+        code: "OL-FAR-15C",
+        profile: "far",
+        status: "learned",
+      }),
     ])
 
-    renderRoutesPage()
+    renderRoutesDetails()
 
     expect(await screen.findByText("Čeká na záznam: 2 tras")).toBeInTheDocument()
     // The status chip sits on the card; the same words also label a filter button.
@@ -102,10 +109,14 @@ describe("RoutesPage", () => {
     const user = userEvent.setup()
     vi.spyOn(api, "fetchRoutes").mockResolvedValue([
       route({ route_id: "job1-nature-1", status: "proposed" }),
-      route({ route_id: "job1-mixed-2", display_title: "Podél řeky 12 km", status: "learned" }),
+      route({
+        route_id: "job1-mixed-2",
+        display_title: "Podél řeky 12 km",
+        status: "learned",
+      }),
     ])
 
-    renderRoutesPage()
+    renderRoutesDetails()
 
     expect(await screen.findByTestId("route-card-job1-nature-1")).toBeInTheDocument()
     expect(screen.getByTestId("route-card-job1-mixed-2")).toBeInTheDocument()
@@ -148,19 +159,40 @@ describe("RoutesPage", () => {
     })
     vi.spyOn(api, "fetchRoutes").mockResolvedValue([
       route({ route_id: "job1-nature-1" }),
-      route({ route_id: "job1-mixed-2", display_title: "Podél řeky 12 km", profile: "mixed" }),
+      route({
+        route_id: "job1-mixed-2",
+        display_title: "Podél řeky 12 km",
+        profile: "mixed",
+      }),
     ])
 
-    renderRoutesPage()
+    renderRoutesDetails()
 
     expect(await screen.findByText("Stoupání 123 m")).toBeInTheDocument()
     expect(screen.getByTestId("route-card-job1-nature-1")).toHaveTextContent("Stoupání 123 m")
     expect(screen.getByTestId("route-card-job1-mixed-2")).not.toHaveTextContent("Stoupání")
   })
 
+  it("stays closed and fetches nothing without ?trasy=1", async () => {
+    const spy = vi.spyOn(api, "fetchRoutes").mockResolvedValue([])
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <RoutesDetails />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText("Dřívější trasy")).toBeInTheDocument()
+    expect(screen.getByTestId("routes-details")).not.toHaveAttribute("open")
+    expect(spy).not.toHaveBeenCalled()
+  })
+
   it("shows no banner and an empty state without any routes", async () => {
     vi.spyOn(api, "fetchRoutes").mockResolvedValue([])
-    renderRoutesPage()
+    renderRoutesDetails()
 
     expect(await screen.findByText("Zatím tu nic není")).toBeInTheDocument()
     expect(screen.queryByText(/čeká na záznam/i)).not.toBeInTheDocument()

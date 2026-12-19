@@ -1,30 +1,42 @@
 import { render, screen, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router"
 import { describe, expect, it } from "vitest"
-import { GuidePage } from "./index"
+import { GuideDetails } from "./GuideDetails"
 
-function renderGuide() {
+function renderGuide(entry = "/?navod=1") {
   return render(
-    <MemoryRouter>
-      <GuidePage />
+    <MemoryRouter initialEntries={[entry]}>
+      <GuideDetails />
     </MemoryRouter>,
   )
 }
 
-describe("GuidePage", () => {
+describe("GuideDetails", () => {
+  it("is closed by default and open with ?navod=1", () => {
+    renderGuide("/")
+    expect(screen.getByTestId("guide-details")).not.toHaveAttribute("open")
+    expect(screen.getByText("Jak to funguje")).toBeInTheDocument()
+    expect(screen.queryByTestId("guide-step")).not.toBeInTheDocument()
+  })
+
   it("shows the four parts of the whole process", () => {
     renderGuide()
+    expect(screen.getByTestId("guide-details")).toHaveAttribute("open")
     expect(screen.getByRole("heading", { name: "Celý postup ve 4 krocích" })).toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "1. Vygeneruj trasu" })).toBeInTheDocument()
     expect(
-      screen.getByRole("heading", { name: "4. Aplikace se učí a příště trasu vylepší" }),
+      screen.getByRole("heading", {
+        name: "4. Aplikace se učí a příště trasu vylepší",
+      }),
     ).toBeInTheDocument()
   })
 
   it("renders the five steps from the watch to the app", () => {
     renderGuide()
     const steps = within(
-      screen.getByRole("list", { name: "Jak dostanu běh z hodinek do aplikace" }),
+      screen.getByRole("list", {
+        name: "Jak dostanu běh z hodinek do aplikace",
+      }),
     ).getAllByTestId("guide-step")
     expect(steps).toHaveLength(5)
     expect(steps[3]).toHaveTextContent("Exportovat originál")

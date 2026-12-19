@@ -1,28 +1,24 @@
-"""Application settings loaded via pydantic-settings."""
+"""Application settings: the shared base (app_kit.settings) plus the garmin-routes fields."""
 from __future__ import annotations
 
 from pathlib import Path
 
+from app_kit.settings import AppSettings, settings_config
 from platformdirs import user_data_dir
 from pydantic import AliasChoices, Field, SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 def _default_data_dir() -> Path:
+    # Kept as it was (%LOCALAPPDATA%\garmin-routes\garmin-routes): the data folder is not moved.
     return Path(user_data_dir("garmin-routes"))
 
 
-class Settings(BaseSettings):
+class Settings(AppSettings):
     """Runtime configuration for the garmin-routes web API."""
 
-    model_config = SettingsConfigDict(
-        env_prefix="GARMIN_ROUTES_",
-        env_file=".env",
-        extra="ignore",
-        populate_by_name=True,
-    )
+    model_config = settings_config("GARMIN_ROUTES_")
+    app_name = "garmin-routes"
 
-    host: str = "127.0.0.1"
     # Default 8004; the AI gateway (ai_gate) listens on 8000.
     port: int = 8004
     data_dir: Path = Field(default_factory=_default_data_dir)

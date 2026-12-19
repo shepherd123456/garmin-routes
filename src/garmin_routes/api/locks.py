@@ -1,69 +1,18 @@
-"""Per-country tile-cache locks and Geofabrik region resolution helpers."""
+"""Per-country tile-cache lock and Geofabrik region resolution helpers."""
 from __future__ import annotations
 
-import os
 import re
-import threading
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from app_kit import jsonfile
+
 from garmin_routes.config import GEOFABRIK_REGIONS
 
 _REGION_PATH_RE = re.compile(r"^[a-z0-9_-]+(?:/[a-z0-9_-]+)+$")
-_IN_PROCESS_GUARD = threading.Lock()
-_IN_PROCESS_LOCKS: dict[str, threading.Lock] = {}
-
-
-def _get_thread_lock(key: str) -> threading.Lock:
-    with _IN_PROCESS_GUARD:
-        lock = _IN_PROCESS_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _IN_PROCESS_LOCKS[key] = lock
-        return lock
-
-
-def _acquire_file_lock(handle: object, blocking: bool) -> bool:
-    fd = handle.fileno()  # type: ignore[attr-defined]
-    if os.name == "nt":
-        import msvcrt
-
-        mode = msvcrt.LK_NBLCK
-        while True:
-            try:
-                msvcrt.locking(fd, mode, 1)
-                return True
-            except OSError:
-                if not blocking:
-                    return False
-                time.sleep(0.25)
-    else:
-        import fcntl
-
-        flags = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
-        try:
-            fcntl.flock(fd, flags)
-            return True
-        except BlockingIOError:
-            return False
-
-
-def _release_file_lock(handle: object) -> None:
-    fd = handle.fileno()  # type: ignore[attr-defined]
-    if os.name == "nt":
-        import msvcrt
-
-        try:
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-        except OSError:
-            pass
-    else:
-        import fcntl
-
-        fcntl.flock(fd, fcntl.LOCK_UN)
+# A build may take tens of minutes; a blocked caller waits for the one before it.
+_BUILD_WAIT_S = 4 * 3600.0
 
 
 @contextmanager
@@ -72,27 +21,14 @@ def country_build_lock(
     country_slug: str,
     blocking: bool = True,
 ) -> Iterator[bool]:
-    """Serialize tile-cache builds per country across threads and processes."""
-    tiles_dir.mkdir(parents=True, exist_ok=True)
-    lock_path = tiles_dir / f".{country_slug}.build.lock"
-    thread_lock = _get_thread_lock(str(lock_path.resolve()))
+    """Serialize tile-cache builds per country across threads and processes.
 
-    if not thread_lock.acquire(blocking=blocking):
-        yield False
-        return
-
-    handle = None
-    locked = False
-    try:
-        handle = lock_path.open("a+b")
-        locked = _acquire_file_lock(handle, blocking=blocking)
-        yield locked
-    finally:
-        if handle is not None:
-            if locked:
-                _release_file_lock(handle)
-            handle.close()
-        thread_lock.release()
+    Yields True when held; with `blocking=False` yields False if someone else builds.
+    """
+    with jsonfile.locked(
+        tiles_dir / f"{country_slug}.build", wait_s=_BUILD_WAIT_S if blocking else None
+    ) as held:
+        yield held
 
 
 def resolve_country_region(country: str) -> tuple[str, str, str]:

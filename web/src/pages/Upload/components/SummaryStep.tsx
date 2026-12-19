@@ -56,7 +56,7 @@ export function SummaryStep({ run, result, saving, saveFailed, onAnother }: Summ
           <Link to="/learned" className={buttonVariants()}>
             {copy.toLearned}
           </Link>
-          <Link to="/routes" className={buttonVariants({ variant: "outline" })}>
+          <Link to="/?trasy=1" className={buttonVariants({ variant: "outline" })}>
             {copy.toRoutes}
           </Link>
           <Link to={`/runs/${run.id}`} className={buttonVariants({ variant: "outline" })}>

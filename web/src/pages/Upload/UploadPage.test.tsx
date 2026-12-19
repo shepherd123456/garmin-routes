@@ -182,7 +182,7 @@ describe("UploadPage", () => {
       "target",
       "_blank",
     )
-    expect(screen.getByRole("link", { name: "Celý návod" })).toHaveAttribute("href", "/guide")
+    expect(screen.getByRole("link", { name: "Celý návod" })).toHaveAttribute("href", "/?navod=1")
   })
 
   it("explains a refused upload in plain words with a retry and the guide", async () => {
@@ -198,7 +198,7 @@ describe("UploadPage", () => {
     expect(alert).toHaveTextContent("export do GPX")
     expect(alert).not.toHaveTextContent("413")
     expect(screen.getByRole("button", { name: "Zkusit znovu" })).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Otevřít návod" })).toHaveAttribute("href", "/guide")
+    expect(screen.getByRole("link", { name: "Otevřít návod" })).toHaveAttribute("href", "/?navod=1")
   })
 
   it("says when the app cannot be reached", async () => {
@@ -331,7 +331,7 @@ describe("UploadPage", () => {
       expect(learnSpy).toHaveBeenCalledWith("run1")
     })
     expect(screen.getByRole("link", { name: "Co se naučilo" })).toHaveAttribute("href", "/learned")
-    expect(screen.getByRole("link", { name: "Moje trasy" })).toHaveAttribute("href", "/routes")
+    expect(screen.getByRole("link", { name: "Moje trasy" })).toHaveAttribute("href", "/?trasy=1")
   })
 
   it("explains why it asks, and says where and when each question is about", async () => {

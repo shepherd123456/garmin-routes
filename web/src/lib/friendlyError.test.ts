@@ -45,7 +45,7 @@ describe("friendlyError", () => {
     expect(card.action.length).toBeGreaterThan(0)
     expect(card.retryLabel).toBe("Zkusit znovu")
     expect(card.guideLabel).toBe("Otevřít návod")
-    expect(card.guideHref).toBe("/guide")
+    expect(card.guideHref).toBe("/?navod=1")
     const text = visibleText(card)
     expect(text).not.toContain("undefined")
     expect(text).not.toContain("{")

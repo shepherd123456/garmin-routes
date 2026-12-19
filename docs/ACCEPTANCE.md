@@ -23,7 +23,7 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-14 | Zpráva počítá jen zapnuté poznatky a hlásí vypnuté. | tests/test_acceptance.py::test_switched_off_items_leave_the_report |
 | AC-15 | Veřejný režim vypíná osobní a drahé koncové body. | tests/test_public_mode.py::test_personal_and_costly_endpoints_are_disabled |
 | AC-16 | Veřejné úlohy nikdy nepoužijí osobní učení. | tests/test_public_mode.py::test_public_jobs_never_use_personal_learning |
-| AC-17 | Seznam tras ukazuje jen stavy, které existují. | web/src/pages/Routes/RoutesPage.test.tsx::filters the cards by status |
+| AC-17 | Seznam tras ukazuje jen stavy, které existují. | web/src/pages/Generate/components/RoutesDetails.test.tsx::filters the cards by status |
 | AC-18 | AI hodnocení tras posílá jen čísla o trasách a přání běžce, nikdy polohu, adresu, názvy míst ani souborů. | tests/test_route_review.py::test_the_question_carries_measures_and_wishes_but_nothing_that_locates_the_runner |
 | AC-19 | Stejné trasy se modelu nepošlou dvakrát; „Důkladnější názor" se ptá jen nejsilnějších modelů. | tests/test_route_review.py::test_the_review_is_kept_and_not_asked_twice |
 | AC-20 | Veškerá AI jde přes AI bránu: projekt nemá vlastní klíče ani SDK poskytovatelů. | tests/test_no_own_ai.py::test_the_project_has_no_ai_provider_of_its_own |
@@ -51,7 +51,7 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-42 | Na stránce běhu jde místo označit kliknutím do mapy a značku zase smazat. | web/src/pages/Runs/RunPage.test.tsx::marks a place on the map and deletes the mark again |
 | AC-43 | Formulář nabízí šířku cest, vyhnutí se měkkým povrchům a plynulost; nedotčený posílá výchozí hodnoty plánovače. | web/src/pages/Generate/GeneratePage.test.tsx::sends the planner's defaults for width, surface and turns when left untouched |
 | AC-44 | Vybraná trasa ukáže nejužší úsek (i že je odhadnutý) a zatáčky na km, jen když je trasa má. | web/src/pages/Results/SelectedRouteBar.test.tsx::shows the narrowest section, whether it is estimated, and the turns |
-| AC-45 | Stránka „Jak to funguje“ provede pěti kroky od hodinek do aplikace a Garmin Connect otevře bezpečně v novém okně. | web/src/pages/Guide/GuidePage.test.tsx::opens Garmin Connect in a new window, safely |
+| AC-45 | Sbalený oddíl „Jak to funguje“ na hlavní stránce provede pěti kroky od hodinek do aplikace a Garmin Connect otevře bezpečně v novém okně. | web/src/pages/Generate/components/GuideDetails.test.tsx::opens Garmin Connect in a new window, safely |
 | AC-46 | Nahrávání běhu má návod krok za krokem v okně. | web/src/pages/Upload/UploadPage.test.tsx::opens the step-by-step guide in a dialog |
 | AC-47 | Chyba nahrávání se vysvětlí česky, s tlačítky „Zkusit znovu“ a „Otevřít návod“, bez JSON a kódů. | web/src/pages/Upload/UploadPage.test.tsx::explains a refused upload in plain words with a retry and the guide |
 | AC-48 | Pruh „4 kroky“ zvýrazní krok podle stavu dat a po skrytí zůstane skrytý. | web/src/components/HowItWorksStrip.test.tsx::stays hidden after dismissal, also after a re-render |

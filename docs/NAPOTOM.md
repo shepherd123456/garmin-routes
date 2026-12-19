@@ -8,6 +8,11 @@ projekt nepoužívá (úkoly 11 až 15 byly zrušené dřív, viz níže).
 
 ## Kde navázat (stav 20. 12. 2026 odpoledne)
 
+- 20. 12. večer: app-kit v0.4.0 (zápis souborů a zámek `jsonfile`, `AppSettings`; složka dat zůstala
+  `%LOCALAPPDATA%\garmin-routes\garmin-routes`). Minimalistický frontend (rozhodl majitel): stránky Návod
+  a Moje trasy zrušené, jsou sbalené oddíly „Jak to funguje“ a „Dřívější trasy“ na Generovat
+  (`?navod=1`, `?trasy=1`); Naučené a Data zůstávají v patičce. Zbývá veřejný režim a autority.
+
 - Vše je commitnuté a pushnuté (eceea18), dlaždice ČR jsou ve formátu v7, server běží na 2242ace
   (poslední commit mění jen nastavení stahování, restart může počkat).
 - Sdílené knihovny převedené: gate-client v0.2.0, devtool v0.1.2, web-kit v0.3.0 (komponenty, AppShell,

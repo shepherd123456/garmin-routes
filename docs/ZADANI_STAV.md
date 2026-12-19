@@ -54,7 +54,7 @@ Pozor na číslování: čísla etap v commitech nesedí s čísly souborů v `d
 
 **Etapa 10: tok v rozhraní**
 - Lišta vybrané trasy: název, kód, přejmenování tužkou, „Poběžím tuto trasu“ se třemi kroky, odhad zdržení: `SelectedRouteBar.tsx`, `SelectedRouteBar.test.tsx`.
-- „Moje trasy“: karty, stavové štítky s tooltipem, minimapa, filtr, „Nahrát běh“, banner „Čeká na záznam“: `pages/Routes/*`, `RoutesPage.test.tsx`.
+- Sbalený oddíl „Dřívější trasy“ na hlavní stránce: karty, stavové štítky s tooltipem, minimapa, filtr, „Nahrát běh“, banner „Čeká na záznam“: `pages/Routes/RoutesList.tsx`.
 - „Nahrát běh“ jako průvodce o 5 krocích, návrh trasy, 10 kandidátů, „Běžel jsem bez plánu“, otázky po jedné s „Přeskočit“, odkaz `/upload?route=`: `pages/Upload/*`, `UploadPage.test.tsx`.
 - `/runs/:runId`: karty plán × skutečnost, mapa (plán modře čárkovaně), seznam událostí, „Uložit poučení“: `pages/Runs/*`. `/learned`: mapa, tabulka, Vypnout / Smazat, obecný přepínač učení: `pages/Learned/*`.
 

@@ -71,7 +71,7 @@ export function HowItWorksStrip({ className }: HowItWorksStripProps) {
       </ol>
       <div className="flex flex-wrap justify-end gap-2">
         <Link
-          to="/guide"
+          to="/?navod=1"
           className={cn(buttonVariants({ variant: "outline" }), "h-11 px-4 text-base")}
         >
           {text.guideLink}

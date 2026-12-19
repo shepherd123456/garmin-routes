@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react"
 import { Plus, Upload } from "lucide-react"
 import { Link } from "react-router"
-import { HowItWorksStrip } from "@/components/HowItWorksStrip"
 import { Button, buttonVariants, Card, CardContent } from "@ui"
 import type { RouteStatus, RoutesGeoJson } from "@/lib/api"
 import { useJobRoutesQueries, useRoutesQuery } from "@/lib/queries"
@@ -10,7 +9,7 @@ import { RouteCard } from "./components/RouteCard"
 
 const STATUS_ORDER: RouteStatus[] = ["proposed", "chosen", "ran", "learned"]
 
-export function RoutesPage() {
+export function RoutesList() {
   const [statusFilter, setStatusFilter] = useState<RouteStatus | null>(null)
   const routesQuery = useRoutesQuery()
   const allRoutes = useMemo(() => routesQuery.data ?? [], [routesQuery.data])
@@ -38,18 +37,27 @@ export function RoutesPage() {
   )
   const countByStatus = useMemo(() => {
     const counts = new Map<RouteStatus, number>()
-    for (const route of allRoutes) counts.set(route.status, (counts.get(route.status) ?? 0) + 1)
+    for (const route of allRoutes)
+      counts.set(route.status, (counts.get(route.status) ?? 0) + 1)
     return counts
   }, [allRoutes])
-  const usedStatuses = STATUS_ORDER.filter((status) => countByStatus.has(status))
-  const waitingCount = allRoutes.filter((route) => route.status === "chosen").length
+  const usedStatuses = STATUS_ORDER.filter((status) =>
+    countByStatus.has(status),
+  )
+  const waitingCount = allRoutes.filter(
+    (route) => route.status === "chosen",
+  ).length
 
   /** One route's own line, so a card's mini map shows just that route. */
-  const geoJsonForRoute = (jobId: string, routeId: string): RoutesGeoJson | null => {
+  const geoJsonForRoute = (
+    jobId: string,
+    routeId: string,
+  ): RoutesGeoJson | null => {
     const jobGeoJson = geoJsonByJob.get(jobId)
     if (!jobGeoJson) return null
     const features = jobGeoJson.features.filter(
-      (feature) => !("id" in feature.properties) || feature.properties.id === routeId,
+      (feature) =>
+        !("id" in feature.properties) || feature.properties.id === routeId,
     )
     return { type: "FeatureCollection", features }
   }
@@ -59,7 +67,10 @@ export function RoutesPage() {
       return (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {[0, 1, 2].map((key) => (
-            <div key={key} className="h-72 animate-pulse rounded-xl border bg-muted/40" />
+            <div
+              key={key}
+              className="h-72 animate-pulse rounded-xl border bg-muted/40"
+            />
           ))}
         </div>
       )
@@ -70,7 +81,11 @@ export function RoutesPage() {
         <Card>
           <CardContent className="space-y-3 pt-6 text-sm">
             <p>{ROUTES_COPY.loadFailed}</p>
-            <Button type="button" variant="outline" onClick={() => void routesQuery.refetch()}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void routesQuery.refetch()}
+            >
               Zkusit znovu
             </Button>
           </CardContent>
@@ -83,8 +98,13 @@ export function RoutesPage() {
         <Card>
           <CardContent className="space-y-2 pt-6">
             <p className="font-semibold">{ROUTES_COPY.empty.title}</p>
-            <p className="text-sm text-muted-foreground">{ROUTES_COPY.empty.body}</p>
-            <Link to="/" className={buttonVariants({ variant: "default", size: "sm" })}>
+            <p className="text-sm text-muted-foreground">
+              {ROUTES_COPY.empty.body}
+            </p>
+            <Link
+              to="/"
+              className={buttonVariants({ variant: "default", size: "sm" })}
+            >
               <Plus className="size-4" aria-hidden="true" />
               <span>{ROUTES_COPY.newRouteButton}</span>
             </Link>
@@ -108,26 +128,18 @@ export function RoutesPage() {
 
   return (
     <div className="space-y-6">
-      {routesQuery.data?.length === 0 ? <HowItWorksStrip /> : null}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{ROUTES_COPY.pageTitle}</h1>
-          <p className="text-sm text-muted-foreground">{ROUTES_COPY.subtitle}</p>
-        </div>
-        <Link to="/" className={buttonVariants({ variant: "outline" })}>
-          <Plus className="size-4" aria-hidden="true" />
-          <span>{ROUTES_COPY.newRouteButton}</span>
-        </Link>
-      </div>
-
       {waitingCount > 0 ? (
         <div
           role="status"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/40 bg-primary/5 p-4"
         >
           <div>
-            <p className="font-semibold">{ROUTES_COPY.waitingBanner(waitingCount)}</p>
-            <p className="text-sm text-muted-foreground">{ROUTES_COPY.waitingBannerHint}</p>
+            <p className="font-semibold">
+              {ROUTES_COPY.waitingBanner(waitingCount)}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {ROUTES_COPY.waitingBannerHint}
+            </p>
           </div>
           <Link to="/upload" className={buttonVariants({ size: "sm" })}>
             <Upload className="size-4" aria-hidden="true" />
@@ -138,7 +150,9 @@ export function RoutesPage() {
 
       {usedStatuses.length > 1 ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted-foreground">{ROUTES_COPY.filter.label}</span>
+          <span className="text-muted-foreground">
+            {ROUTES_COPY.filter.label}
+          </span>
           <Button
             type="button"
             size="sm"
@@ -165,5 +179,3 @@ export function RoutesPage() {
     </div>
   )
 }
-
-export default RoutesPage

@@ -34,7 +34,7 @@ export interface FriendlyErrorOptions {
   notFound?: string
 }
 
-const GUIDE_HREF = "/guide"
+const GUIDE_HREF = "/?navod=1"
 const EMPTY_FILE_DETAIL = "Soubor je prázdný."
 
 function card(

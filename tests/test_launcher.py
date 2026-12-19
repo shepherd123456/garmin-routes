@@ -21,5 +21,5 @@ def test_start_ps1_keeps_czech_text_and_the_server_port_setting() -> None:
     assert "Toto okno nezavírej" in text
     assert "GARMIN_ROUTES_PORT" in text
     settings = (ROOT / "src/garmin_routes/api/settings.py").read_text(encoding="utf-8")
-    assert 'env_prefix="GARMIN_ROUTES_"' in settings.replace("'", '"').replace(" ", "")
+    assert 'settings_config("GARMIN_ROUTES_")' in settings.replace("'", '"').replace(" ", "")
     assert "port:" in settings

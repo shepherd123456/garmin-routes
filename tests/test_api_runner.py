@@ -627,7 +627,7 @@ def test_execute_job_retries_replace_on_permission_error_with_concurrent_reader(
                 raise PermissionError(13, "Access is denied")
         real_replace(src, dst)
 
-    monkeypatch.setattr("garmin_routes.api.storage.os.replace", flaky_replace)
+    monkeypatch.setattr("app_kit.jsonfile.os.replace", flaky_replace)
 
     stop_reader = threading.Event()
     reader_errors: list[Exception] = []
@@ -686,12 +686,11 @@ def test_execute_job_ignores_failing_progress_writes(
     def failing_progress_write(
         target_dir: Path,
         job_status: JobStatus,
-        max_wait_s: float | None = None,
     ) -> None:
         if job_status.state == "running":
             progress_attempts["count"] += 1
             raise PermissionError(13, "Locked during progress")
-        real_write_status(target_dir, job_status, max_wait_s=max_wait_s)
+        real_write_status(target_dir, job_status)
 
     monkeypatch.setattr("garmin_routes.api.worker.write_status", failing_progress_write)
 
@@ -801,10 +800,9 @@ def test_second_job_different_start_and_max_km_in_same_tiles_skips_enrichment(
         def spy_write_status(
             target_dir: Path,
             job_status: JobStatus,
-            max_wait_s: float | None = None,
         ) -> None:
             recorded_messages[job_id].append((job_status.phase, job_status.message))
-            real_write_status(target_dir, job_status, max_wait_s=max_wait_s)
+            real_write_status(target_dir, job_status)
 
         monkeypatch.setattr("garmin_routes.api.worker.write_status", spy_write_status)
         req = JobCreateRequest(

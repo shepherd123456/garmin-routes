@@ -500,7 +500,6 @@ def execute_job(
                     progress=1.0,
                     message=f"Generated {len(results)} loop(s)",
                 ),
-                max_wait_s=5.0,
             )
         except Exception:  # noqa: BLE001
             logger.exception("Failed to write final done status for job %s", job_id)
@@ -517,7 +516,6 @@ def execute_job(
                     message="Route generation failed",
                     error=str(exc),
                 ),
-                max_wait_s=5.0,
             )
         except Exception:  # noqa: BLE001
             logger.exception("Failed to write final error status for job %s", job_id)

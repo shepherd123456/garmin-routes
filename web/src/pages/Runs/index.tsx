@@ -115,7 +115,7 @@ export function RunPage() {
   }
 
   const backLink = (
-    <Link to="/routes" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+    <Link to="/?trasy=1" className={buttonVariants({ variant: "ghost", size: "sm" })}>
       <ArrowLeft className="size-4" aria-hidden="true" />
       <span>{RUN_COPY.back}</span>
     </Link>

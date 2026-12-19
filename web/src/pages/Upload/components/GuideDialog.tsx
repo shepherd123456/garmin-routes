@@ -28,7 +28,7 @@ export function GuideDialog() {
         <GuideSteps />
         <DialogFooter>
           <Link
-            to="/guide"
+            to="/?navod=1"
             className={cn(buttonVariants({ variant: "outline" }), "h-11 px-4 text-base")}
           >
             {copy.fullGuide}

@@ -8,7 +8,9 @@ import { useUiStore } from "@/stores/ui"
 import Layout from "./index"
 
 function renderLayout() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/"]}>
@@ -43,18 +45,17 @@ describe("Layout", () => {
 
     expect(screen.getByText("garmin-routes")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: /generovat/i })).toHaveAttribute("href", "/")
-    expect(screen.getByRole("link", { name: /moje trasy/i })).toHaveAttribute("href", "/routes")
+    expect(screen.queryByRole("link", { name: /moje trasy/i })).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: /nahrát běh/i })).toHaveAttribute("href", "/upload")
     expect(screen.getByRole("link", { name: /co se naučilo/i })).toHaveAttribute("href", "/learned")
     expect(screen.getByRole("link", { name: /mapová data/i })).toHaveAttribute("href", "/data")
-    // The guide: a round "?" in the header and a footer link, both to /guide.
-    const guideLinks = await screen.findAllByRole("link", { name: "Jak to funguje" })
-    expect(guideLinks).toHaveLength(2)
-    for (const link of guideLinks) expect(link).toHaveAttribute("href", "/guide")
-    expect(guideLinks[0]).toHaveTextContent("?")
+    // The guide lives on the Generate page now, not in the header or footer.
+    expect(screen.queryByRole("link", { name: "Jak to funguje" })).not.toBeInTheDocument()
     expect(screen.getByText("Generate Home")).toBeInTheDocument()
 
-    const toggle = screen.getByRole("button", { name: /přepnout na tmavý režim/i })
+    const toggle = screen.getByRole("button", {
+      name: /přepnout na tmavý režim/i,
+    })
     await user.click(toggle)
 
     expect(useUiStore.getState().theme).toBe("dark")
@@ -71,9 +72,8 @@ describe("Layout", () => {
     })
     renderLayout()
     await waitFor(() =>
-      expect(screen.queryByRole("link", { name: /moje trasy/i })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("link", { name: /nahrát běh/i })).not.toBeInTheDocument(),
     )
-    expect(screen.queryByRole("link", { name: /nahrát běh/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: /co se naučilo/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: "Jak to funguje" })).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: /generovat/i })).toBeInTheDocument()

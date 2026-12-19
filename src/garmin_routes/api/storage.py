@@ -3,16 +3,15 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import re
 import shutil
-import tempfile
 import time
 import unicodedata
 import zipfile
 from collections.abc import Collection
 from pathlib import Path
 
+from app_kit import jsonfile
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 
@@ -130,57 +129,9 @@ def resolve_job_dir(jobs_dir: Path, job_id: str) -> Path:
 _LAST_KNOWN_STATUS: dict[Path, JobStatus] = {}
 
 
-def _atomic_write_text(
-    target: Path,
-    content: str,
-    prefix: str,
-    max_retries: int = 15,
-    max_wait_s: float | None = None,
-) -> None:
-    """Atomically write `content` to `target` with Windows-safe os.replace retries."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=target.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        deadline = time.monotonic() + max_wait_s if max_wait_s is not None else None
-        attempt = 0
-        while True:
-            try:
-                os.replace(tmp_name, target)
-                return
-            except (PermissionError, OSError):
-                if deadline is not None:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise
-                    delay = min(0.1, 0.02 * (attempt + 1), remaining)
-                else:
-                    if attempt >= max_retries:
-                        raise
-                    delay = min(0.1, 0.02 * (attempt + 1))
-                attempt += 1
-                time.sleep(delay)
-    finally:
-        if os.path.exists(tmp_name):
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-
-
-def write_status(
-    job_dir: Path,
-    job_status: JobStatus,
-    max_wait_s: float | None = None,
-) -> None:
+def write_status(job_dir: Path, job_status: JobStatus) -> None:
     """Atomically write `status.json` in `job_dir`."""
-    _atomic_write_text(
-        target=job_dir / "status.json",
-        content=job_status.model_dump_json(indent=2),
-        prefix=".status-",
-        max_wait_s=max_wait_s,
-    )
+    jsonfile.write_text(job_dir / "status.json", job_status.model_dump_json(indent=2))
 
 
 def read_status(job_dir: Path, last_known: JobStatus | None = None) -> JobStatus:
@@ -282,11 +233,7 @@ def load_or_build_routes_zip(job_dir: Path) -> bytes:
 
 def write_routes_geojson(job_dir: Path, geojson: RoutesGeoJson) -> None:
     """Atomically write `routes.geojson` in `job_dir`."""
-    _atomic_write_text(
-        target=job_dir / "routes.geojson",
-        content=geojson.model_dump_json(indent=2),
-        prefix=".routes-",
-    )
+    jsonfile.write_text(job_dir / "routes.geojson", geojson.model_dump_json(indent=2))
 
 
 def write_tile_status(
@@ -298,11 +245,7 @@ def write_tile_status(
     """Atomically write `<country_slug>.status.json` inside `tiles_dir`."""
     safe_slug = validate_safe_id(country_slug, kind="country")
     payload = {"state": state, "message": message}
-    _atomic_write_text(
-        target=tiles_dir / f"{safe_slug}.status.json",
-        content=json.dumps(payload, indent=2),
-        prefix=".tile-status-",
-    )
+    jsonfile.write(tiles_dir / f"{safe_slug}.status.json", payload, indent=2)
 
 
 def cleanup_old_jobs(
