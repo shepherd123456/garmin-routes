@@ -192,7 +192,8 @@ def overpass_map_query(center: Coordinate, radius_m: int, timeout_s: int) -> str
     Highways come whole, motorways included (the rules need them to cut crossings). Areas:
     what rules.area_access may close or restrict, and the green areas. Places such as museums
     or pitches close only with fee=yes or a closed access, so those two tags fetch them.
-    The recursion (._;>;) adds every node of those ways, barrier tags included.
+    The recursion (._;>;) adds every node of those ways, barrier tags included. Ponds and lakes
+    let a small loop go around them; marked trail relations make their ways cheaper.
     """
     around = f"(around:{round(radius_m * 1.05)},{center.lat:.6f},{center.lon:.6f})"
     tourism = rules.CLOSED_TOURISM
@@ -204,6 +205,8 @@ def overpass_map_query(center: Coordinate, radius_m: int, timeout_s: int) -> str
         f'wr["leisure"~"{_regex(leisure)}"]{around};',
         f'wr["landuse"~"{_regex(landuse)}"]{around};',
         f'wr["amenity"="grave_yard"]{around};',
+        f'wr["natural"="water"]{around};',
+        f'wr["landuse"~"{_regex(rules.WATER_LANDUSE)}"]{around};',
         f'wr["fee"="yes"]{around};',
         f'wr["access"~"{_regex(rules.ACCESS_CLOSED | rules.ACCESS_RESTRICTED)}"]{around};',
     ]
@@ -211,7 +214,12 @@ def overpass_map_query(center: Coordinate, radius_m: int, timeout_s: int) -> str
         if key not in ("leisure", "landuse"):
             filters.append(f'wr["{key}"~"{_regex(values)}"]{around};')
     body = "\n  ".join(filters)
-    return f"[out:xml][timeout:{int(timeout_s)}];\n(\n  {body}\n);\n(._;>;);\nout body;\n"
+    # Trail relations come without their members: only which ways they hold matters.
+    trails = f'rel["route"~"{_regex(rules.TRAIL_ROUTES)}"]{around};'
+    return (
+        f"[out:xml][timeout:{int(timeout_s)}];\n(\n  {body}\n);\n(._;>;);\nout body;\n"
+        f"{trails}\nout body;\n"
+    )
 
 
 def _download_overpass(query: str, path: Path, timeout_s: int) -> None:
@@ -372,14 +380,16 @@ def enrich_graph_attributes(
         progress_cb("graph", 1.0, f"Surface & green enrichment: {elapsed:.1f}s")
 
 
+_GRAPH_AREAS = ("closed_areas", "water_areas")
+
+
 def save_graph(graph: nx.MultiDiGraph, path: Path) -> None:
-    """Save as GraphML, keeping what the route checker reads (closed areas, motor nodes)."""
-    keep = {k: graph.graph[k] for k in ("closed_areas", "motor_blocked") if k in graph.graph}
+    """Save as GraphML, keeping what the route checker reads (areas, motor nodes)."""
+    keep = {k: graph.graph[k] for k in (*_GRAPH_AREAS, "motor_blocked") if k in graph.graph}
     try:
-        if "closed_areas" in keep:
-            graph.graph["closed_areas"] = shapely.GeometryCollection(
-                list(keep["closed_areas"])
-            ).wkt
+        for key in _GRAPH_AREAS:
+            if key in keep:
+                graph.graph[key] = shapely.GeometryCollection(list(keep[key])).wkt
         if "motor_blocked" in keep:
             graph.graph["motor_blocked"] = json.dumps(
                 {str(k): list(v) for k, v in keep["motor_blocked"].items()}
@@ -395,12 +405,13 @@ def load_graph(path: Path) -> nx.MultiDiGraph:
 
 
 def _restore_graph_rules(graph: nx.MultiDiGraph) -> None:
-    areas = graph.graph.get("closed_areas")
-    if isinstance(areas, str):
-        try:
-            graph.graph["closed_areas"] = list(shapely.from_wkt(areas).geoms)
-        except (shapely.errors.ShapelyError, AttributeError):
-            graph.graph.pop("closed_areas")
+    for key in _GRAPH_AREAS:
+        areas = graph.graph.get(key)
+        if isinstance(areas, str):
+            try:
+                graph.graph[key] = list(shapely.from_wkt(areas).geoms)
+            except (shapely.errors.ShapelyError, AttributeError):
+                graph.graph.pop(key)
     blocked = graph.graph.get("motor_blocked")
     if isinstance(blocked, str):
         try:

@@ -19,6 +19,7 @@ import scipy.spatial
 from sklearn.cluster import DBSCAN, KMeans
 
 from garmin_routes.config import (
+    MARKED_TRAIL_COST_FACTOR,
     MAX_MIN_PATH_WIDTH_M,
     LoopProfile,
     edge_cost_features,
@@ -53,6 +54,7 @@ from garmin_routes.route_check import (
     find_small_loops,
     hard_violations,
     route_shape,
+    water_index,
 )
 from garmin_routes.rules import RESTRICTED_COST_FACTOR
 from garmin_routes.turns import compute_turn_metrics
@@ -815,6 +817,7 @@ class LoopPlanner:
         learned_by_pair: dict[tuple[int, int], LearnedEdge] = {}
 
         table = self._area_edge_table()
+        trail_factor = MARKED_TRAIL_COST_FACTOR.get(profile, 1.0)
         base = np.array(
             [profile_base_weight(hw, bare, profile) for hw, bare in table.keys], dtype=np.float64
         )
@@ -832,6 +835,8 @@ class LoopPlanner:
         ):
             if _truthy(data.get("restricted")):
                 cost *= RESTRICTED_COST_FACTOR
+            if trail_factor != 1.0 and data.get("marked_trail") == "yes":
+                cost *= trail_factor
             if learned is not None:
                 u, v = node_ids[u_idx], node_ids[v_idx]
                 entry = learned.edge_entry(u, v, _edge_way_id(data)) or edge_hits.get(
@@ -1278,7 +1283,12 @@ class LoopPlanner:
         if abs(length_m / (target_km * 1000.0) - 1.0) <= _SHAPE_CHECK_TOLERANCE:
             xy, levels = route_shape(self._graph, route_node_ids)
             small_loops = len(
-                find_small_loops(xy, allow_out_and_back=profile == LoopProfile.FAR, levels=levels)
+                find_small_loops(
+                    xy,
+                    allow_out_and_back=profile == LoopProfile.FAR,
+                    levels=levels,
+                    water=water_index(self._graph),
+                )
             )
             score -= _SMALL_LOOP_SCORE * small_loops
 

@@ -6,8 +6,8 @@ Ways join only at shared OSM nodes. On top of that:
 - a walkable way is cut where a motorway or trunk road runs through its node on the same level;
 - restricted ways and areas stay, marked `restricted` (the planner makes them expensive).
 
-The graph remembers what the route checker needs: graph.graph["closed_areas"] and
-graph.graph["motor_blocked"].
+The graph remembers what the route checker needs: graph.graph["closed_areas"],
+graph.graph["motor_blocked"] and graph.graph["water_areas"] (ponds a small loop may go around).
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ KEEP_WAY_KEYS: tuple[str, ...] = (
     "name",
     "width",
     "est_width",
+    "marked_trail",  # "yes" on a way of a marked trail (rules.is_trail_relation)
     *rules.WAY_RULE_KEYS,
 )
 _LAT_M = 110_540.0
@@ -285,6 +286,7 @@ def build_graph(
 
     graph = nx.MultiDiGraph(crs="epsg:4326")
     graph.graph["closed_areas"] = closed_polys
+    graph.graph["water_areas"] = [a.geom for a in features.areas if rules.is_water_area(a.tags)]
     graph.graph["motor_blocked"] = {nid: sorted(levels) for nid, levels in motor_blocked.items()}
     graph.graph["rules_version"] = rules.RULES_VERSION
     for k, (seg, edge_attrs, _) in enumerate(segments):

@@ -32,11 +32,17 @@ Vygenerováno z `src/garmin_routes/rule_sources.py` (`uv run python -m garmin_ro
 | `rules.GROUND_TUNNELS` | [OSM Wiki: Key:tunnel](https://wiki.openstreetmap.org/wiki/Key:tunnel) | building_passage (průchod domem), culvert, covered a flooded jsou v úrovni terénu. |
 | `rules.MAX_LEVEL` | [OSM Wiki: Key:layer](https://wiki.openstreetmap.org/wiki/Key:layer) | layer má smysl od -5 do 5; větší hodnoty jsou chyby mapy a ořežou se. |
 | `rules.THROUGH_MAX_COS` | **vlastní úsudek** | Dva kusy mostu se v uzlu navazují (uzel je uprostřed mostu), když z něj vedou aspoň o 120° od sebe; ostřejší úhel znamená dva mosty z jednoho předmostí. |
+| `rules.WATER_LOOP_SHARE` | [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | Malé kolečko kolem rybníka nevadí, běžec ho pozná. Že voda musí krýt aspoň 30 % plochy uvnitř kolečka, je náš úsudek. |
+| `rules.WATER_NATURAL` | [OSM Wiki: Tag:natural=water](https://wiki.openstreetmap.org/wiki/Tag:natural%3Dwater) | Stojatá voda, kterou běžec pozná ze břehu. |
+| `rules.WATER_LANDUSE` | [OSM Wiki: Key:water](https://wiki.openstreetmap.org/wiki/Key:water) | Nádrže (reservoir, basin) jsou také stojatá voda; výběr je náš. |
+| `rules.FLOWING_WATER` | [OSM Wiki: Key:water](https://wiki.openstreetmap.org/wiki/Key:water) | Řeky, potoky a kanály nejsou rybník: kolečko přes dva mosty se kolem vody nepočítá (náš úsudek). |
+| `rules.TRAIL_ROUTES` | [OSM Wiki: Tag:route=hiking](https://wiki.openstreetmap.org/wiki/Tag:route%3Dhiking), [Klub českých turistů (KČT)](https://www.kct.cz/) | Značené pěší trasy jsou relace route=hiking a route=foot; v Česku je značí KČT. |
 | `route_check.SMALL_LOOP_MIN_M` | [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | Malá smyčka je kolečko kratší než 1 km. Hranice 1 km je náš úsudek k požadavku majitele. |
 | `route_check.SMALL_LOOP_SHARE` | [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | Tenká smyčka (tam a zpět podél téže ulice) do čtvrtiny okruhu je chyba. Čtvrtina je náš úsudek. |
 | `route_check.THIN_ROUNDNESS` | **vlastní úsudek** | Tenká smyčka: kruhovitost 4πA/L² pod 0,2 (kruh má 1, čtverec 0,79). |
 | `route_check.SELF_NEAR_M` | **vlastní úsudek** | Stopa se vrací k sobě, když je do 25 m od místa, kudy už vedla (šířka ulice). |
 | `route_check.SELF_MIN_GAP_M` | **vlastní úsudek** | Návrat se počítá až po 150 m, aby se nepočítala obyčejná zatáčka. |
+| `config.MARKED_TRAIL_COST_FACTOR` | [Klub českých turistů (KČT)](https://www.kct.cz/), [OSM Wiki: Tag:route=hiking](https://wiki.openstreetmap.org/wiki/Tag:route%3Dhiking) | Cesty značené trasy jsou v profilu příroda o 20 % a ve smíšeném o 10 % levnější: běžec se drží značek. Výše slev je náš úsudek. |
 | `config.QUIET_HIGHWAY_WEIGHTS` | [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | Druhy cest podle wiki; váhy (pěšina levnější, hlavní silnice dražší) jsou náš úsudek. |
 | `config._NATURE_HIGHWAY_WEIGHTS` | [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | Profil příroda: váhy jsou náš úsudek. |
 | `config._MIXED_HIGHWAY_WEIGHTS` | [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | Profil smíšený: váhy jsou náš úsudek. |
@@ -75,10 +81,10 @@ Každá stránka byla přečtena v uvedený den; co z ní neplyne, je v textu oz
 | [OSM Wiki: Tag:leisure=park](https://wiki.openstreetmap.org/wiki/Tag:leisure%3Dpark) | map | Park k odpočinku a rekreaci. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
 | [OSM Wiki: Tag:landuse=forest](https://wiki.openstreetmap.org/wiki/Tag:landuse%3Dforest) | map | Les, i hospodářský. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
 | [OSM Wiki: Tag:natural=wood](https://wiki.openstreetmap.org/wiki/Tag:natural%3Dwood) | map | Plocha porostlá stromy. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:route=hiking](https://wiki.openstreetmap.org/wiki/Tag:route%3Dhiking) | map | Turistická trasa je relace route=hiking (nebo foot), jejímiž členy jsou všechny cesty trasy. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Tag:natural=water](https://wiki.openstreetmap.org/wiki/Tag:natural%3Dwater) | map | Jakákoli vnitrozemská vodní plocha, od jezera a rybníka po kanál; druh upřesní water=*. | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [OSM Wiki: Key:water](https://wiki.openstreetmap.org/wiki/Key:water) | map | Druh vodní plochy: water=pond (rybník, nádrž menší než jezero), lake, reservoir, river, canal ... | CC BY-SA 2.0 (OSM Wiki) | 2026-12-19 |
+| [Klub českých turistů (KČT)](https://www.kct.cz/) | institution | KČT značí turistické trasy všech typů (úvodní stránka: „značíme turistické trasy všech typů“). | licence neuvedena; citován jen fakt | 2026-12-19 |
 | [Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35 odst. 1 a § 38](https://www.zakonyprolidi.cz/cs/2000-361#p35) | law | Na dálnici jen motorová vozidla s konstrukční rychlostí aspoň 80 km/h; ostatním je vstup, chůze a jízda po dálnici zakázána (§ 35 odst. 1). Totéž platí na silnici pro motorová vozidla (§ 38). Znění 1. 1. 2026 (verze 63). | úřední dílo, autorskoprávně nechráněné (§ 3 písm. a) zák. 121/2000 Sb.) | 2026-12-19 |
 | [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | owner | Žádné malé smyčky po pěšinách (není poznat odchozí a příchozí cesta); okruh kolem rozeznatelného místa (rybník) je v pořádku; nikdy do placeného nebo zavřeného areálu; žádný skok mezi úrovněmi u mostu a dálnice. | - | 2026-12-16 |
 | [Rozhodnutí majitele (18. 12. 2026)](docs/NAPOTOM.md) | owner | Přebíhat se dá všechno kromě dálnice, auta si běžec hlídá sám. | - | 2026-12-18 |
-
-## Zatím nevyužité
-
-- Značení KČT (Klub českých turistů, https://kct.cz): značené turistické trasy jsou v OSM jako relace `route=hiking` s `osmc:symbol`. Plánovač je zatím nepoužívá; mohly by zlevnit značené cesty v profilu příroda.

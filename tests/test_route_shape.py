@@ -782,3 +782,100 @@ def test_the_run_matcher_handles_nodes_with_negative_ids() -> None:
     lons, lats = zip(*(lonlat(0, j / 4) for j in range(21)), strict=True)
     _, path = match_polyline(graph, np.array(lats), np.array(lons))
     assert len([e for e in path if e[0] < 0 and e[1] < 0]) >= 4
+
+
+# ---------------------------------------------------------------- ponds and marked trails
+
+
+def _circle(center: tuple[float, float], radius_m: float, start_deg: float = 0.0) -> list:
+    """Points (lon, lat) on a circle around the grid position center, from start_deg round."""
+    lon0, lat0 = lonlat(*center)
+    kx = 111_320.0 * math.cos(math.radians(lat0))
+    return [
+        (
+            lon0 + radius_m * math.cos(math.radians(start_deg + a)) / kx,
+            lat0 + radius_m * math.sin(math.radians(start_deg + a)) / 110_540.0,
+        )
+        for a in range(0, 361, 10)
+    ]
+
+
+def _loop_with_lobe(lobe: list) -> list[Coordinate]:
+    """A 2 km square loop that runs a lobe (lon, lat points) at its first corner."""
+    corners = [(0, 0), (0, 5), (5, 5), (5, 0), (0, 0)]
+    track = [_coord(*corners[0])]
+    track += [Coordinate(lat=lat, lon=lon) for lon, lat in lobe]
+    for a, b in zip(corners, corners[1:], strict=False):
+        track += [_coord(a[0] + (b[0] - a[0]) * t / 10, a[1] + (b[1] - a[1]) * t / 10)
+                  for t in range(1, 11)]
+    return track
+
+
+def test_a_small_loop_around_a_pond_is_fine_one_in_a_park_is_not() -> None:
+    # The lobe: a circle of 80 m radius touching the corner (its centre 80 m south-west).
+    center = (-0.8 / math.sqrt(2), -0.8 / math.sqrt(2))
+    lobe = _circle(center, 80.0, start_deg=45.0)
+    xy = route_check.track_xy(_loop_with_lobe(lobe))
+    assert len(find_small_loops(xy)) == 1
+
+    lon, lat = lonlat(*center)
+    pond = shapely.Point(lon, lat).buffer(0.0006)  # about 65 m across in latitude
+    assert len(find_small_loops(xy, water=route_check.WaterIndex([pond]))) == 0
+    # A puddle in the middle of a park is no pond to run around.
+    puddle = shapely.Point(lon, lat).buffer(0.0001)
+    assert len(find_small_loops(xy, water=route_check.WaterIndex([puddle]))) == 1
+
+
+def test_ponds_are_read_from_the_map_and_rivers_are_not() -> None:
+    assert rules.is_water_area({"natural": "water", "water": "pond"})
+    assert rules.is_water_area({"natural": "water"})
+    assert rules.is_water_area({"landuse": "reservoir"})
+    assert not rules.is_water_area({"natural": "water", "water": "river"})
+    pond = Area(shapely.Point(lonlat(5, 5)).buffer(0.0005), {"natural": "water"})
+    ways = [([_pt(1, 0, 0), _pt(2, 0, 1)], {"highway": "path"})]
+    graph = build_graph(ways, features=MapFeatures(areas=[pond]))
+    assert len(graph.graph["water_areas"]) == 1
+    assert route_check.water_index(graph) is not None
+
+
+def _trail_map() -> str:
+    """Two parallel paths between the same corners; a hiking relation holds the first."""
+    nodes = {1: (0, 0), 2: (0, 5), 3: (1, 0), 4: (1, 5)}
+    ways = [
+        (1, [1, 2], {"highway": "path"}),
+        (2, [3, 4], {"highway": "path"}),
+        (3, [1, 3], {"highway": "path"}),
+        (4, [2, 4], {"highway": "path"}),
+    ]
+    relation = (
+        '  <relation id="1">\n    <member type="way" ref="1" role=""/>\n'
+        '    <tag k="type" v="route"/>\n    <tag k="route" v="hiking"/>\n'
+        '    <tag k="osmc:symbol" v="red:white:red_bar"/>\n  </relation>\n</osm>'
+    )
+    return _osm(nodes, ways).replace("</osm>", relation)
+
+
+def test_marked_trails_reach_the_graph_and_cost_less(tmp_path: Path) -> None:
+    osm_path = tmp_path / "trail.osm"
+    osm_path.write_text(_trail_map(), encoding="utf-8")
+    center = _coord(0.5, 2.5)
+    graph, _ = OsmExtractReader().load(osm_path, center, radius_m=1000)
+    store = OsmTileStore(data_dir=tmp_path / "data")
+    tiled, _ = store.load_tiles_from_dir(store.build(osm_path, tmp_path / "tiles"), center, 1000)
+    for g in (graph, tiled):
+        assert g[1][2][0].get("marked_trail") == "yes"
+        assert g[3][4][0].get("marked_trail") is None
+
+    osm.enrich_graph_attributes(graph, None)
+    planner = LoopPlanner(graph)
+    planner._prepare_for_area(center, None)
+    index = planner._node_to_idx
+
+    def per_m(pg, u: int, v: int) -> float:
+        k = pg.edge_idx_map[(index[u], index[v])]
+        return float(pg.edge_cost_arc[k] / pg.edge_length[k])
+
+    nature = planner._prepare_profile_graph(LoopProfile.NATURE)
+    assert per_m(nature, 1, 2) < per_m(nature, 3, 4)
+    far = planner._prepare_profile_graph(LoopProfile.FAR)
+    assert per_m(far, 1, 2) == pytest.approx(per_m(far, 3, 4))

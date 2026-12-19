@@ -37,6 +37,7 @@ _CONFIG_RULES = {
     "GREEN_TAGS",
     "PATH_WIDTH_ESTIMATES",
     "TRACK_WIDTH_BY_TRACKTYPE",
+    "MARKED_TRAIL_COST_FACTOR",
 }
 
 
@@ -57,7 +58,8 @@ def test_sources_name_known_authorities_and_say_why() -> None:
         assert set(source.authorities) <= set(AUTHORITIES), key
         assert source.note.strip(), key
     for authority in AUTHORITIES.values():
-        assert authority.url and authority.why and authority.kind in {"map", "law", "owner"}
+        assert authority.url and authority.why
+        assert authority.kind in {"map", "law", "institution", "owner"}
         assert authority.licence.strip(), authority.name
         assert date.fromisoformat(authority.verified) <= date.today(), authority.name
 

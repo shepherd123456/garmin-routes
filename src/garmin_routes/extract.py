@@ -76,8 +76,9 @@ from garmin_routes.osm import (
 logger = logging.getLogger(__name__)
 
 TILE_DEG = 0.25
-_TILE_CACHE_VERSION = 6  # v2: width tags; v3: context points; v4: named landmarks;
-# v5-6: raw access and level tags, tagged areas, barriers and motor-road nodes for rules.py.
+_TILE_CACHE_VERSION = 7  # v2: width tags; v3: context points; v4: named landmarks;
+# v5-6: raw access and level tags, tagged areas, barriers and motor-road nodes for rules.py;
+# v7: marked trails on ways, ponds and lakes among the areas.
 # Cached graphs depend on how they are enriched and on the rules they were built under.
 _GRAPH_VERSION = ENRICHMENT_VERSION * 1000 + rules.RULES_VERSION
 _AREA_BUFFER_LIMIT = 20_000
@@ -115,6 +116,7 @@ _WAYS_ARROW_SCHEMA = pa.schema(
         pa.field("bridge", pa.string()),
         pa.field("tunnel", pa.string()),
         pa.field("layer", pa.string()),
+        pa.field("marked_trail", pa.string()),
     ]
 )
 _TAGGED_POLYGON_SCHEMA = pa.schema(
@@ -260,6 +262,20 @@ def _is_green_tags(tags: dict[str, str]) -> bool:
         if val and any(token in allowed for token in normalize_tag_values(val)):
             return True
     return False
+
+
+def _trail_way_ids(osm_path: Path) -> set[int]:
+    """Ids of the ways of marked hiking and walking trails (route relations) in the file."""
+    found: set[int] = set()
+    relations = (
+        osmium.FileProcessor(str(osm_path))
+        .with_filter(osmium.filter.EntityFilter(osmium.osm.RELATION))
+        .with_filter(osmium.filter.KeyFilter("route"))
+    )
+    for relation in relations:
+        if rules.is_trail_relation({t.k: t.v for t in relation.tags}):
+            found.update(int(m.ref) for m in relation.members if m.type == "w")
+    return found
 
 
 class ContextPoint(NamedTuple):
@@ -668,6 +684,7 @@ class OsmTileStore:
             TimeElapsedColumn(),
             console=console,
         ) as progress:
+            trail_ways = _trail_way_ids(osm_path)
             ways_task = progress.add_task("1/3 Scanning walkable ways (0)...", total=None)
             # Node locations of a whole country take gigabytes: keep them in a file, not in RAM.
             # The reader of areas keeps its file open until the program ends (Windows will not
@@ -734,6 +751,7 @@ class OsmTileStore:
                     "bridge": tags.get("bridge"),
                     "tunnel": tags.get("tunnel"),
                     "layer": tags.get("layer"),
+                    "marked_trail": "yes" if way_id in trail_ways else None,
                 }
                 for tile in touched_tiles:
                     way_buffers[tile].append(row)
@@ -1276,6 +1294,7 @@ class OsmExtractReader:
 
         features = MapFeatures()
         ways: list[tuple[list[tuple[int, float, float]], dict[str, str]]] = []
+        trail_ways = _trail_way_ids(path)
         way_proc = (
             osmium.FileProcessor(str(path))
             .with_locations()
@@ -1298,6 +1317,8 @@ class OsmExtractReader:
             if walkable and any(
                 min_lon <= lon <= max_lon and min_lat <= lat <= max_lat for _, lon, lat in nodes
             ):
+                if int(w.id) in trail_ways:
+                    tags["marked_trail"] = "yes"
                 ways.append((nodes, {**tags, "way_id": str(int(w.id))}))
 
         node_proc = (

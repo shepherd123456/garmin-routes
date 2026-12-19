@@ -314,6 +314,14 @@ _MIXED_HIGHWAY_WEIGHTS: dict[str, float] = {
 }
 
 
+# Ways of a marked trail (rules.TRAIL_ROUTES; KČT in Czechia) cost this much less: the runner
+# follows the waymarks instead of the watch. Applied by the planner next to the restricted factor.
+MARKED_TRAIL_COST_FACTOR: dict[LoopProfile, float] = {
+    LoopProfile.NATURE: 0.8,
+    LoopProfile.MIXED: 0.9,
+}
+
+
 def edge_cost_features(edge_data: Mapping[str, Any]) -> tuple[tuple[str, ...], bool, float, bool]:
     """The profile-independent inputs of the edge cost: highways, sidewalk, green share, unpaved."""
     highways = tuple(normalize_tag_values(edge_data.get("highway")))

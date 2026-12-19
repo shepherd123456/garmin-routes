@@ -42,8 +42,10 @@ Zbývá k zvážení:
   nebo na zakresleném přechodu. Dlaždice před pravidly v2 nerozlišují nájezd na dálnici a na
   trunk (oba se přecházejí jen na přechodu), po příští přestavbě mapy už ano.
 - Majitel 18. 12.: okruh kolem něčeho rozeznatelného (rybník) nevadí, vadí malé smyčky po
-  pěšinách (v parku), kde není poznat odchozí a příchozí cesta. Kolečko pod 1 km se teď počítá
-  za malou smyčku vždy, i kolem rybníka; povolit je kolem vodní plochy by šlo doplnit.
+  pěšinách (v parku), kde není poznat odchozí a příchozí cesta. Hotovo 19. 12.: kolečko kolem
+  rybníka nebo jezera (voda kryje aspoň 30 % plochy uvnitř) se za malou smyčku nepočítá.
+- Hotovo 19. 12.: cesty značených turistických tras (KČT, v OSM relace route=hiking) jsou
+  v profilu příroda o 20 % a ve smíšeném o 10 % levnější. Dlaždice formátu v7.
 - ~~Náhradní cesta přes Overpass pravidla areálů, úrovní a dálnic nemá.~~ Hotovo 19. 12.: stáhne
   syrová data OSM a čte je stejně jako stažený výřez, platí tedy stejná pravidla.
 - Naučená místa a starší plány drží čísla uzlů; uzel pod mostem má teď vlastní (záporné) číslo,

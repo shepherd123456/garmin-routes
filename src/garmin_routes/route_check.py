@@ -9,6 +9,7 @@ acceptance criteria and every generated job can rely on one judge.
 from __future__ import annotations
 
 import math
+import weakref
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from typing import Any
 
 import networkx as nx
 import numpy as np
+import shapely
 from scipy.spatial import cKDTree
 
 from garmin_routes import rules
@@ -99,8 +101,46 @@ def route_shape(
     return xy, np.array(levels, dtype=np.int64)
 
 
+class WaterIndex:
+    """Ponds and lakes of a graph (graph.graph["water_areas"], lon/lat) for find_small_loops."""
+
+    def __init__(self, polygons: Sequence[Any]) -> None:
+        self._polygons = np.asarray(
+            [p for p in polygons if p is not None and not p.is_empty], dtype=object
+        )
+        self._tree = shapely.STRtree(self._polygons) if len(self._polygons) else None
+
+    def share(self, outline: Any) -> float:
+        """Share of the outline's area covered by water."""
+        if self._tree is None or outline.is_empty or outline.area <= 0.0:
+            return 0.0
+        near = self._tree.query(outline, predicate="intersects")
+        if not len(near):
+            return 0.0
+        water = shapely.union_all(shapely.intersection(self._polygons[near], outline))
+        return float(water.area / outline.area)
+
+
+_WATER_INDEXES: weakref.WeakKeyDictionary[Any, WaterIndex] = weakref.WeakKeyDictionary()
+
+
+def water_index(graph: nx.MultiDiGraph | nx.Graph) -> WaterIndex | None:
+    """The graph's ponds and lakes, indexed once per graph; None when it has none."""
+    polygons = graph.graph.get("water_areas")
+    if not polygons or isinstance(polygons, str):
+        return None
+    index = _WATER_INDEXES.get(graph)
+    if index is None:
+        index = WaterIndex(polygons)
+        _WATER_INDEXES[graph] = index
+    return index
+
+
 def find_small_loops(
-    xy: np.ndarray, allow_out_and_back: bool = False, levels: np.ndarray | None = None
+    xy: np.ndarray,
+    allow_out_and_back: bool = False,
+    levels: np.ndarray | None = None,
+    water: WaterIndex | None = None,
 ) -> list[SmallLoop]:
     """Small loops of a closed track given as planar metres.
 
@@ -110,6 +150,8 @@ def find_small_loops(
     allow_out_and_back (far loops) thin lobes are what the loop is made of and do not count.
     The way out of the start and back into it may run together: that is no lobe. With levels
     (one per point of xy), passing under a bridge the track crossed before closes no lobe.
+    With water, a round lobe around a pond (rules.WATER_LOOP_SHARE of it is water) is fine:
+    the runner recognises it.
     """
     if len(xy) < 3:
         return []
@@ -157,9 +199,19 @@ def find_small_loops(
         thin = 4.0 * math.pi * area / max(length * length, 1.0) < THIN_ROUNDNESS
         if thin and allow_out_and_back:
             continue
+        if not thin and water is not None and _around_water(x, y, water):
+            continue
         if length < SMALL_LOOP_MIN_M or thin:
             found.append(SmallLoop(at_m=float(s[i]), length_m=length, thin=thin))
     return found
+
+
+def _around_water(x: np.ndarray, y: np.ndarray, water: WaterIndex) -> bool:
+    """True when the lobe (planar metres as from route_shape or track_xy) encloses a pond."""
+    lat = y / _LAT_M
+    kx = _LON_M * max(0.01, math.cos(math.radians(float(lat[0]))))
+    outline = shapely.make_valid(shapely.Polygon(np.column_stack((x / kx, lat))))
+    return water.share(outline) >= rules.WATER_LOOP_SHARE
 
 
 def _best_edge(graph: nx.MultiDiGraph | nx.Graph, u: int, v: int) -> dict[str, Any] | None:
@@ -222,7 +274,9 @@ def check_route(
             xy, levels = track_xy(track or ()), None
         else:
             xy, levels = route_shape(graph, node_ids)
-        loops = find_small_loops(xy, allow_out_and_back=allow_out_and_back, levels=levels)
+        loops = find_small_loops(
+            xy, allow_out_and_back=allow_out_and_back, levels=levels, water=water_index(graph)
+        )
         if loops:
             found[SMALL_LOOP] = len(loops)
             metres[SMALL_LOOP] = sum(loop.length_m for loop in loops)

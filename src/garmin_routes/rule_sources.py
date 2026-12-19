@@ -19,7 +19,7 @@ from dataclasses import dataclass
 class Authority:
     name: str
     url: str
-    kind: str  # "map" (tag meaning), "law" (traffic rules), "owner" (the runner's own requirement)
+    kind: str  # "map" (tag meaning), "law", "institution" (KČT), "owner" (the runner's requirement)
     why: str  # Czech: what the source says, and which part is only our reading of it
     licence: str
     verified: str  # ISO date the page was read; for the owner, the date of the decision
@@ -218,6 +218,41 @@ AUTHORITIES: dict[str, Authority] = {
         _WIKI_LICENCE,
         _CHECKED,
     ),
+    "osm_route_hiking": Authority(
+        "OSM Wiki: Tag:route=hiking",
+        _WIKI + "Tag:route%3Dhiking",
+        "map",
+        "Turistická trasa je relace route=hiking (nebo foot), jejímiž členy jsou všechny cesty "
+        "trasy.",
+        _WIKI_LICENCE,
+        _CHECKED,
+    ),
+    "osm_natural_water": Authority(
+        "OSM Wiki: Tag:natural=water",
+        _WIKI + "Tag:natural%3Dwater",
+        "map",
+        "Jakákoli vnitrozemská vodní plocha, od jezera a rybníka po kanál; druh upřesní water=*.",
+        _WIKI_LICENCE,
+        _CHECKED,
+    ),
+    "osm_water": Authority(
+        "OSM Wiki: Key:water",
+        _WIKI + "Key:water",
+        "map",
+        "Druh vodní plochy: water=pond (rybník, nádrž menší než jezero), lake, reservoir, "
+        "river, canal ...",
+        _WIKI_LICENCE,
+        _CHECKED,
+    ),
+    "kct": Authority(
+        "Klub českých turistů (KČT)",
+        "https://www.kct.cz/",
+        "institution",
+        "KČT značí turistické trasy všech typů (úvodní stránka: „značíme turistické trasy "
+        "všech typů“).",
+        "licence neuvedena; citován jen fakt",
+        _CHECKED,
+    ),
     "cz_361_2000_s35": Authority(
         "Zákon č. 361/2000 Sb., o provozu na pozemních komunikacích, § 35 odst. 1 a § 38",
         "https://www.zakonyprolidi.cz/cs/2000-361#p35",
@@ -350,6 +385,26 @@ RULE_SOURCES: dict[str, RuleSource] = {
         "Dva kusy mostu se v uzlu navazují (uzel je uprostřed mostu), když z něj vedou "
         "aspoň o 120° od sebe; ostřejší úhel znamená dva mosty z jednoho předmostí."
     ),
+    "rules.WATER_LOOP_SHARE": RuleSource(
+        ("owner_2026_12_16",),
+        "Malé kolečko kolem rybníka nevadí, běžec ho pozná. Že voda musí krýt aspoň 30 % "
+        "plochy uvnitř kolečka, je náš úsudek.",
+    ),
+    "rules.WATER_NATURAL": RuleSource(
+        ("osm_natural_water",), "Stojatá voda, kterou běžec pozná ze břehu."
+    ),
+    "rules.WATER_LANDUSE": RuleSource(
+        ("osm_water",), "Nádrže (reservoir, basin) jsou také stojatá voda; výběr je náš."
+    ),
+    "rules.FLOWING_WATER": RuleSource(
+        ("osm_water",),
+        "Řeky, potoky a kanály nejsou rybník: kolečko přes dva mosty se kolem vody nepočítá "
+        "(náš úsudek).",
+    ),
+    "rules.TRAIL_ROUTES": RuleSource(
+        ("osm_route_hiking", "kct"),
+        "Značené pěší trasy jsou relace route=hiking a route=foot; v Česku je značí KČT.",
+    ),
     # ------------------------------------------------------------ route_check.py: small loops
     "route_check.SMALL_LOOP_MIN_M": RuleSource(
         ("owner_2026_12_16",),
@@ -370,6 +425,11 @@ RULE_SOURCES: dict[str, RuleSource] = {
         "Návrat se počítá až po 150 m, aby se nepočítala obyčejná zatáčka."
     ),
     # ------------------------------------------------------------ config.py: suitability
+    "config.MARKED_TRAIL_COST_FACTOR": RuleSource(
+        ("kct", "osm_route_hiking"),
+        "Cesty značené trasy jsou v profilu příroda o 20 % a ve smíšeném o 10 % levnější: "
+        "běžec se drží značek. Výše slev je náš úsudek.",
+    ),
     "config.QUIET_HIGHWAY_WEIGHTS": RuleSource(
         ("osm_highway",),
         "Druhy cest podle wiki; váhy (pěšina levnější, hlavní silnice dražší) jsou náš úsudek.",
@@ -434,15 +494,7 @@ def as_markdown() -> str:
     ]
     for a in AUTHORITIES.values():
         lines.append(f"| [{a.name}]({a.url}) | {a.kind} | {a.why} | {a.licence} | {a.verified} |")
-    lines += [
-        "",
-        "## Zatím nevyužité",
-        "",
-        "- Značení KČT (Klub českých turistů, https://kct.cz): značené turistické trasy jsou v "
-        "OSM jako relace `route=hiking` s `osmc:symbol`. Plánovač je zatím nepoužívá; mohly by "
-        "zlevnit značené cesty v profilu příroda.",
-        "",
-    ]
+    lines.append("")
     return "\n".join(lines)
 
 

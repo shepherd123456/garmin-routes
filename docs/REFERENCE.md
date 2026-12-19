@@ -101,12 +101,17 @@ likely unwelcome stays and costs four times as much (`restricted`).
   only where a loop can pass through (never into a dead end), makes later legs pay for running
   alongside earlier ones, and cuts out spurs there and back. Each small loop left costs score;
   loops with any are offered only when there are not enough without, and say how many
-  (`small_loops`).
+  (`small_loops`). A round small loop around a pond or lake (water covers at least 30 % of what
+  it encloses; `graph.graph["water_areas"]`, rivers excluded) is no small loop: the runner
+  recognises it.
+- **Marked trails.** Ways of `route=hiking|foot` relations (the KČT trails in Czechia) carry
+  `marked_trail=yes` and cost 20 % less in `nature`, 10 % less in `mixed`
+  (`config.MARKED_TRAIL_COST_FACTOR`).
 - Every rule names its source (OSM Wiki, Act 361/2000 Coll., the owner's requirement) or is
   marked as our own judgement: `rule_sources.py`, table in `docs/RULE_SOURCES.md`.
-- These rules apply to the local extract and its tiles (format v6; an older tile cache is
-  rebuilt once, about 20 minutes for `cz`) and to the Overpass fallback: it downloads raw OSM
-  data around the start (`osm.overpass_map_query`: highways, closed and green areas, every node
+- These rules apply to the local extract and its tiles (format v7 with marked trails and
+  ponds; an older tile cache is rebuilt once, about 20 minutes for `cz`) and to the Overpass
+  fallback: it downloads raw OSM data around the start (`osm.overpass_map_query`: highways, closed and green areas, every node
   with its barrier tags) and reads it with the same `OsmExtractReader`. Its GraphML cache carries
   the rules version in its name and keeps the closed areas and motor-road nodes for the checker.
 

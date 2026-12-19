@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 # Cost multiplier of a restricted edge (customers only, a cemetery, a garden with opening hours,
 # the mouth of a motorway slip road).
@@ -29,6 +29,17 @@ MAX_LEVEL = 15
 # middle of the structure) when they leave it this far apart: cosine of the angle at most this.
 # Pieces that leave side by side fork from one abutment, and the ground joins them there.
 THROUGH_MAX_COS = -0.5
+
+# A small loop around a pond is fine: the runner recognises it (owner, 18. 12. 2026). It is
+# around the water when water covers at least this share of the area the loop encloses.
+WATER_LOOP_SHARE = 0.3
+# Standing water a runner recognises: natural=water, unless water=* says it flows.
+WATER_NATURAL = frozenset({"water"})
+WATER_LANDUSE = frozenset({"reservoir", "basin"})
+FLOWING_WATER = frozenset({"river", "stream", "canal", "ditch", "drain", "wastewater", "rapids"})
+# Marked trails (in Czechia the trails of KČT) are route relations; their ways are cheaper in
+# the nature and mixed profiles (factors in config.MARKED_TRAIL_COST_FACTOR).
+TRAIL_ROUTES = frozenset({"hiking", "foot"})
 
 FOOT_ALLOWED = frozenset({"yes", "designated", "permissive", "official", "destination"})
 FOOT_CLOSED = frozenset({"no", "private"})
@@ -107,6 +118,8 @@ BLOCKING_BARRIERS = frozenset(
 # Tags kept in the tiles: of ways (besides what costs and names need), areas and barrier nodes.
 WAY_RULE_KEYS: tuple[str, ...] = ("access", "foot", "fee", "bridge", "tunnel", "layer")
 AREA_RULE_KEYS: tuple[str, ...] = (
+    "natural",
+    "water",
     "tourism",
     "leisure",
     "landuse",
@@ -118,7 +131,15 @@ AREA_RULE_KEYS: tuple[str, ...] = (
     "opening_hours",
 )
 BARRIER_RULE_KEYS: tuple[str, ...] = ("barrier", "access", "foot", "fee", "locked")
-AREA_FILTER_KEYS: tuple[str, ...] = ("tourism", "leisure", "landuse", "amenity", "fee", "access")
+AREA_FILTER_KEYS: tuple[str, ...] = (
+    "natural",
+    "tourism",
+    "leisure",
+    "landuse",
+    "amenity",
+    "fee",
+    "access",
+)
 
 OPEN, RESTRICTED, CLOSED = "open", "restricted", "closed"
 
@@ -169,7 +190,19 @@ def area_candidate(tags: Mapping[str, Any]) -> bool:
         return False
     if tag(tags, "amenity") in NEVER_AREA_AMENITY:
         return False
-    return area_access(tags) != OPEN
+    return is_water_area(tags) or area_access(tags) != OPEN
+
+
+def is_water_area(tags: Mapping[str, Any]) -> bool:
+    """A pond, lake or reservoir: standing water a runner recognises from the shore."""
+    if tag(tags, "water") in FLOWING_WATER:
+        return False
+    return tag(tags, "natural") in WATER_NATURAL or tag(tags, "landuse") in WATER_LANDUSE
+
+
+def is_trail_relation(tags: Mapping[str, Any]) -> bool:
+    """A route relation of a marked hiking or walking trail."""
+    return tag(tags, "type") == "route" and tag(tags, "route") in TRAIL_ROUTES
 
 
 def area_access(tags: Mapping[str, Any]) -> str:
