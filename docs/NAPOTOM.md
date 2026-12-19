@@ -6,6 +6,14 @@ místa ani běhy uživatele, žádná síť v testech.
 Od 18. 12. 2026 dělá změny kódu jen Claude Code; fronta API pracanta v ai_gate se pro tento
 projekt nepoužívá (úkoly 11 až 15 byly zrušené dřív, viz níže).
 
+## Kde navázat (stav 20. 12. 2026 ráno)
+
+- Vše je commitnuté a pushnuté (5bfa76d), dlaždice ČR jsou ve formátu v7, server běží na této verzi.
+- Čeká se na majitele: odběhnout novou trasu a nahrát záznam; podle něj doladit pravidla (sleva
+  značených tras, malé smyčky, rybníky).
+- Sdílené knihovny: gate-client v0.2.0 převedený. Web se převádí až na web-kit v0.2 (přidá naše
+  dialog, popover, select, slider, tabs a FriendlyErrorCard); dá vědět domácí session.
+
 ## Z revize (zbývá)
 
 1. ~~Seznam tras čte při každém dotazu všechny úlohy znovu.~~ Hotovo: známé úlohy se přeskočí a úlohy
