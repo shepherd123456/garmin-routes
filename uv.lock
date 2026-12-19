@@ -55,8 +55,8 @@ wheels = [
 
 [[package]]
 name = "app-kit"
-version = "0.1.0"
-source = { git = "https://github.com/shepherd123456/app-kit.git?tag=v0.1.0#13f251a6070c266d8dac4720f941448639ee9eed" }
+version = "0.1.1"
+source = { git = "https://github.com/shepherd123456/app-kit.git?tag=v0.1.1#16109bbc23244ff4f4ae60999ff4d735aa53eb61" }
 
 [package.optional-dependencies]
 fastapi = [
@@ -263,8 +263,8 @@ wheels = [
 
 [[package]]
 name = "devtool"
-version = "0.1.1"
-source = { git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.1#dbca6a8e9ac9017c67d80ff7f7f6ba991a061234" }
+version = "0.1.2"
+source = { git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.2#97fa2dff49badd382aa453f48ce0c8fc98b81015" }
 
 [[package]]
 name = "dnspython"
@@ -535,7 +535,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "app-kit", extras = ["fastapi"], git = "https://github.com/shepherd123456/app-kit.git?tag=v0.1.0" },
+    { name = "app-kit", extras = ["fastapi"], git = "https://github.com/shepherd123456/app-kit.git?tag=v0.1.1" },
     { name = "click" },
     { name = "defusedxml" },
     { name = "fastapi", extras = ["standard"] },
@@ -565,7 +565,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "devtool", git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.1" },
+    { name = "devtool", git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.2" },
     { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },

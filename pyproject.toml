@@ -54,9 +54,9 @@ build-backend = "uv_build"
 # The AI gate's client, maintained by ai_gate (owner's decision 19. 12. 2026, SPOLUPRACE.md).
 gate-client = { git = "https://github.com/shepherd123456/gate-client", tag = "v0.2.0" }
 # The shared server parts (maintained by product_search).
-app-kit = { git = "https://github.com/shepherd123456/app-kit.git", tag = "v0.1.0" }
+app-kit = { git = "https://github.com/shepherd123456/app-kit.git", tag = "v0.1.1" }
 # The developer tool shared by the projects on this computer (maintained by product_search).
-devtool = { git = "https://github.com/shepherd123456/devtool.git", tag = "v0.1.1" }
+devtool = { git = "https://github.com/shepherd123456/devtool.git", tag = "v0.1.2" }
 
 [tool.uv.build-backend]
 module-name = ["garmin_routes"]
