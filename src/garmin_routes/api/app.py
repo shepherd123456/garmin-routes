@@ -6,13 +6,10 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from app_kit.web import LocalOnly, mount_spa
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.staticfiles import StaticFiles
-from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import HTMLResponse, JSONResponse, Response
-from starlette.types import Scope
+from starlette.responses import JSONResponse
 
 from garmin_routes.ai.gate import Gate, NotLocalError
 from garmin_routes.ai.review import RouteReviewer
@@ -34,30 +31,6 @@ from garmin_routes.api.settings import Settings
 from garmin_routes.learning.advisor import GateAdvisor
 
 logger = logging.getLogger(__name__)
-
-MISSING_FRONTEND_HTML = (
-    "<!doctype html><meta charset='utf-8'><title>garmin-routes</title>"
-    "<body style='font-family:sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem'>"
-    "<h1>Webové rozhraní není sestavené</h1>"
-    "<p>Server běží, ale chybí složka <code>web/dist</code>. V PowerShellu spusť:</p>"
-    "<pre>cd web\nnpm install\nnpm run build\ncd ..</pre>"
-    "<p>Pak server restartuj (Ctrl+C a znovu <code>uv run garmin-routes-web</code>).</p></body>"
-)
-
-
-class SPAStaticFiles(StaticFiles):
-    """StaticFiles handler that falls back to index.html for client-side SPA routes."""
-
-    async def get_response(self, path: str, scope: Scope) -> Response:
-        try:
-            return await super().get_response(path, scope)
-        except StarletteHTTPException as exc:
-            normalized = path.replace("\\", "/").lstrip("/")
-            is_api = normalized == "api" or normalized.startswith("api/")
-            if exc.status_code == 404 and not is_api:
-                return await super().get_response("index.html", scope)
-            raise
-
 
 def _default_gate(settings: Settings) -> Gate | None:
     """The AI gate client, or None without an address (and always in public mode)."""
@@ -166,9 +139,9 @@ def create_app(
         allow_headers=["*"],
     )
 
-    trusted = _trusted_hosts(resolved_settings)
-    if trusted is not None:
-        app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted)
+    if not resolved_settings.public:
+        # Host and Origin must be this computer (DNS rebinding, foreign pages posting to localhost).
+        app.add_middleware(LocalOnly)
 
     if resolved_settings.public:
         assert resolved_settings.public_password is not None
@@ -213,24 +186,6 @@ def create_app(
     app.include_router(runs.router)
     app.include_router(ai.router)
 
-    web_dist = resolved_settings.resolve_web_dist_dir()
-    if web_dist is not None:
-        app.mount("/", SPAStaticFiles(directory=web_dist, html=True), name="spa")
-    else:
-        logger.warning("Frontend is not built (web/dist is missing); run: cd web; npm run build")
-
-        @app.get("/", include_in_schema=False)
-        def frontend_missing() -> HTMLResponse:
-            return HTMLResponse(MISSING_FRONTEND_HTML, status_code=503)
+    mount_spa(app, resolved_settings.resolve_web_dist_dir(), name="garmin-routes")
 
     return app
-
-
-def _trusted_hosts(settings: Settings) -> list[str] | None:
-    """Host names the private app answers to, or None for no check (public mode, any address)."""
-    if settings.public or "*" in settings.allowed_hosts or settings.host in ("0.0.0.0", "::"):
-        return None
-    hosts = list(settings.allowed_hosts)
-    if settings.host not in hosts:
-        hosts.append(settings.host)
-    return hosts

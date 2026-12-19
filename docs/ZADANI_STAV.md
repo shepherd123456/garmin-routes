@@ -23,7 +23,7 @@ Pozor na číslování: čísla etap v commitech nesedí s čísly souborů v `d
 - Endpointy s Pydantic v2, tagy a operation_id: `/api/health`, `/api/geocode`, `/api/jobs` (+ status, SSE `events`, `routes` GeoJSON se startovním bodem, `routes.zip`), `/api/routes/{id}.gpx`, `/api/data/status`, `/api/data/build`: `api/routers/*.py`, `api/schemas.py`; testy `tests/test_api_jobs.py` (validace, životní cyklus, GPX a ZIP, první SSE událost, path traversal).
 - Geokódování: zámek, 1 dotaz/s, cache, hledání až na odeslání: `api/routers/geocode.py`, `tests/test_api_geocode_data.py`.
 - Úlohy v `ProcessPoolExecutor(max_workers=1)`, `status.json`, SSE po 500 ms, mazání úloh po 7 dnech, zámek stavby dlaždic, průběh s hláškou o jednorázových 20 minutách: `api/runner.py`, `api/storage.py::cleanup_old_jobs`, `api/locks.py`; `tests/test_api_runner.py`.
-- `web/dist` přes `SPAStaticFiles` s fallbackem na `index.html`; bez sestavení stránka vysvětlí, co udělat: `api/app.py`, `tests/test_api_runner.py::test_spa_static_files_and_fallback`, `tests/test_missing_frontend.py`.
+- `web/dist` přes `app_kit.web.mount_spa` s fallbackem na `index.html`; bez sestavení stránka vysvětlí, co udělat: `api/app.py`, `tests/test_api_runner.py::test_spa_static_files_and_fallback`, `tests/test_missing_frontend.py`.
 - Ruff v `pyproject.toml`; testy offline (`tests/conftest.py` vypíná AI i výšky).
 
 **Základ frontendu a stránky (SPEC části B a C)**
@@ -44,7 +44,7 @@ Pozor na číslování: čísla etap v commitech nesedí s čísly souborů v `d
 - CLI `--min-width`, `--avoid-soft-surfaces`, `--straightness` existují (`uv run garmin-loops --help`).
 
 **Etapa 05: `garmin-tools`**
-- `clean` (výchozí, `--outputs`, `--data` s dvojím potvrzením, `--dry-run`, `--yes`), `clean --zip` i `zip` (`--with-git`, `--no-dist`, `--build`), hledání tajemství před zabalením, závěrečná hláška: `tools/clean.py`, `tools/archive.py`, `tests/test_tools.py`. Sekce v README se přesunula, viz „Už neplatí“.
+- `garmin-tools clean` (jen `--outputs`, `--data` s dvojím potvrzením, `--dry-run`, `--yes`): `tools/clean.py`, `tests/test_tools.py`. Cache, sestavení a zip dělá sdílený `uv run devtool clean` / `devtool zip` (dřívější `garmin-tools zip` a `clean --zip` zanikly). Sekce v README se přesunula, viz „Už neplatí“.
 
 **Etapy 06–09: analýza běhu, registr tras, nahrání, učení plánovače**
 - Import GPX/FIT (fitdecode), limit 20 MB, map matching (leuvenmapmatching) s restartem za mezerou v mapě, události stop / skipped_segment / detour / reversed / slow_segment, metriky, SQLite s migracemi, `/api/runs` (+ PATCH událostí, DELETE), `garmin-tools learn`: `learning/*`, `tests/test_learning.py` (49 testů).

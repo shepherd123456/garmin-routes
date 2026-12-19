@@ -8,6 +8,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from app_kit.awake import keep_awake
+
 from garmin_routes.api.locks import country_build_lock
 from garmin_routes.api.schemas import (
     JobCreateRequest,
@@ -531,15 +533,20 @@ def run_job_task(
     """Picklable ProcessPoolExecutor entrypoint for a route generation job."""
     request = JobCreateRequest.model_validate(request_dict)
     data_dir = Path(data_dir_str)
-    # Map tiles come from the same data folder the data builds and /api/data/status use.
-    execute_job(
-        job_id,
-        request,
-        Path(job_dir_str),
-        data_dir,
-        map_data_dir=data_dir,
-        register_routes=not public,
-    )
+    # The computer must not fall asleep while the job runs (the flag is per thread: set it here).
+    keep_awake(True)
+    try:
+        # Map tiles come from the same data folder the data builds and /api/data/status use.
+        execute_job(
+            job_id,
+            request,
+            Path(job_dir_str),
+            data_dir,
+            map_data_dir=data_dir,
+            register_routes=not public,
+        )
+    finally:
+        keep_awake(False)
 
 
 def execute_data_build(
@@ -601,13 +608,17 @@ def run_data_build_task(
     tiles_dir_str: str,
 ) -> None:
     """Picklable ProcessPoolExecutor entrypoint for a country tile-cache build."""
-    execute_data_build(
-        country_slug=country_slug,
-        region_path=region_path,
-        approx_size=approx_size,
-        data_dir=Path(data_dir_str),
-        tiles_dir=Path(tiles_dir_str),
-    )
+    keep_awake(True)
+    try:
+        execute_data_build(
+            country_slug=country_slug,
+            region_path=region_path,
+            approx_size=approx_size,
+            data_dir=Path(data_dir_str),
+            tiles_dir=Path(tiles_dir_str),
+        )
+    finally:
+        keep_awake(False)
 
 
 def execute_run_analysis(

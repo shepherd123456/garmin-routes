@@ -5,6 +5,7 @@ import os
 import sys
 
 import uvicorn
+from app_kit.web import run as run_local
 from pydantic import ValidationError
 
 from garmin_routes.api.app import create_app
@@ -30,4 +31,8 @@ def run() -> None:
             file=sys.stderr,
         )
     app = create_app(settings=settings)
-    uvicorn.run(app, host=settings.host, port=settings.port)
+    if settings.public:
+        uvicorn.run(app, host=settings.host, port=settings.port)
+    else:
+        # Refuses any host but this computer's.
+        run_local(app, port=settings.port, host=settings.host, log_level="info")

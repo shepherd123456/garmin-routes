@@ -54,6 +54,17 @@ wheels = [
 ]
 
 [[package]]
+name = "app-kit"
+version = "0.1.0"
+source = { git = "https://github.com/shepherd123456/app-kit.git?tag=v0.1.0#13f251a6070c266d8dac4720f941448639ee9eed" }
+
+[package.optional-dependencies]
+fastapi = [
+    { name = "fastapi" },
+    { name = "uvicorn" },
+]
+
+[[package]]
 name = "branca"
 version = "0.8.2"
 source = { registry = "https://pypi.org/simple" }
@@ -486,6 +497,7 @@ name = "garmin-routes"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "app-kit", extra = ["fastapi"] },
     { name = "click" },
     { name = "defusedxml" },
     { name = "fastapi", extra = ["standard"] },
@@ -523,6 +535,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "app-kit", extras = ["fastapi"], git = "https://github.com/shepherd123456/app-kit.git?tag=v0.1.0" },
     { name = "click" },
     { name = "defusedxml" },
     { name = "fastapi", extras = ["standard"] },

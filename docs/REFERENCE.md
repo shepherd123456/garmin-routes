@@ -248,8 +248,9 @@ What public mode changes:
 ## Maintenance
 
 ```bash
-uv run garmin-tools clean --dry-run   # temporary files; --outputs, --data, --zip, --build
-uv run garmin-tools zip               # a clean source archive
+uv run garmin-tools clean --dry-run   # app-specific: --outputs (generated routes), --data (map data)
+uv run devtool clean                  # caches and build leftovers (shared tool)
+uv run devtool zip                    # a clean source archive (shared tool)
 uv run garmin-tools ai                # AI status and spending
 ```
 

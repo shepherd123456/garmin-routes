@@ -51,12 +51,6 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GARMIN_CONTACT", "GARMIN_ROUTES_CONTACT"),
     )
 
-    # Host names the local app answers to. A page on another site that points its own domain at
-    # 127.0.0.1 (DNS rebinding) sends its own Host and gets 400 instead of the runner's data.
-    # The bound host is added on its own; ["*"] turns the check off. Public mode has no check
-    # (the tunnel's name is not known here; the password protects it).
-    allowed_hosts: list[str] = Field(default_factory=lambda: ["127.0.0.1", "localhost"])
-
     # Optional key for the CARTO basemap (free for non-commercial use, e-mail only, no card:
     # https://carto.com/basemaps/apikey/). Without it the CARTO layer is simply not offered.
     carto_key: SecretStr | None = None

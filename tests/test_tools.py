@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import zipfile
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -63,81 +61,6 @@ def _make_fake_project(base: Path) -> Path:
     return proj
 
 
-def test_zip_excludes_caches_and_includes_dist_and_sources(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    proj = _make_fake_project(tmp_path)
-    for personal in ("Morning_Run.FIT", "learning.sqlite", "plan.geojson", "logs/web.txt"):
-        (proj / personal).parent.mkdir(parents=True, exist_ok=True)
-        (proj / personal).write_bytes(b"personal")
-    monkeypatch.chdir(proj)
-    runner = CliRunner()
-
-    result = runner.invoke(main, ["zip"])
-    assert result.exit_code == 0, result.output
-    assert "Po rozbalení: uv sync, potom uv run garmin-routes-web." in result.output
-
-    expected_zip = tmp_path / f"garmin_routes-{date.today():%Y%m%d}.zip"
-    assert expected_zip.is_file()
-    assert not any(proj.glob("*.zip"))
-
-    with zipfile.ZipFile(expected_zip) as zf:
-        names = set(zf.namelist())
-
-    assert "garmin_routes/src/garmin_routes/__init__.py" in names
-    assert "garmin_routes/web/src/App.tsx" in names
-    assert "garmin_routes/web/dist/index.html" in names
-    assert "garmin_routes/web/package-lock.json" in names
-    assert "garmin_routes/pyproject.toml" in names
-
-    assert not any(".venv" in n for n in names)
-    assert not any("node_modules" in n for n in names)
-    assert not any(".env" in n for n in names)
-    assert not any("__pycache__" in n for n in names)
-    assert not any(".pytest_cache" in n for n in names)
-    assert not any("routes_x" in n for n in names)
-    assert not any(n.endswith(".log") for n in names)
-    assert not any(n.endswith(".gpx") for n in names)
-    assert not any(n.endswith(".tsbuildinfo") for n in names)
-    assert not any(n.lower().endswith((".fit", ".sqlite", ".geojson")) for n in names)
-    assert not any("/logs/" in n for n in names)
-    assert "garmin_routes/package-lock.json" not in names
-
-
-def test_zip_aborts_on_secret_in_included_file(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    proj = _make_fake_project(tmp_path)
-    fake_secret = "AIza" + "B" * 35
-    (proj / "src" / "garmin_routes" / "leak.py").write_text(
-        f'KEY = "{fake_secret}"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(proj)
-    runner = CliRunner()
-
-    result = runner.invoke(main, ["clean", "--zip"])
-    assert result.exit_code != 0
-    assert "src/garmin_routes/leak.py" in result.output
-    assert fake_secret not in result.output
-    assert not (tmp_path / f"garmin_routes-{date.today():%Y%m%d}.zip").exists()
-
-
-def test_zip_rejects_output_inside_project(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    proj = _make_fake_project(tmp_path)
-    monkeypatch.chdir(proj)
-    runner = CliRunner()
-
-    result = runner.invoke(main, ["zip", "--output", str(proj / "out.zip")])
-    assert result.exit_code != 0
-    assert not (proj / "out.zip").exists()
-
-
 def test_clean_dry_run_deletes_nothing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -146,14 +69,15 @@ def test_clean_dry_run_deletes_nothing(
     monkeypatch.chdir(proj)
     runner = CliRunner()
 
-    result = runner.invoke(main, ["clean", "--dry-run"])
+    result = runner.invoke(main, ["clean", "--outputs", "--dry-run"])
     assert result.exit_code == 0, result.output
     assert (proj / "generate.log").exists()
     assert (proj / "web" / "node_modules").exists()
     assert (proj / "src" / "garmin_routes" / "__pycache__").exists()
+    assert (proj / "routes_x").exists()
 
 
-def test_clean_yes_removes_caches_never_venv_or_sources(
+def test_clean_without_flags_leaves_caches_to_devtool(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -163,27 +87,18 @@ def test_clean_yes_removes_caches_never_venv_or_sources(
 
     result = runner.invoke(main, ["clean", "--yes"])
     assert result.exit_code == 0, result.output
-    assert "smaž .venv ručně nebo ho uvolni po ukončení" in result.output
-
-    assert not (proj / "src" / "garmin_routes" / "__pycache__").exists()
-    assert not (proj / ".pytest_cache").exists()
-    assert not (proj / "cache").exists()
-    assert not (proj / "generate.log").exists()
-    assert not (proj / "graph.graphml").exists()
-    assert not (proj / "package-lock.json").exists()
-    assert not (proj / "web" / "node_modules").exists()
-    assert not (proj / "web" / "dist").exists()
-    assert not (proj / "web" / "vite.log").exists()
-    assert not (proj / "web" / "tsconfig.tsbuildinfo").exists()
-
-    assert (proj / ".venv" / "Lib" / "pkg.py").exists()
-    assert (proj / ".venv" / "Lib" / "__pycache__").exists()
-    assert (proj / ".env").exists()
-    assert (proj / "src" / "garmin_routes" / "__init__.py").exists()
-    assert (proj / "web" / "src" / "App.tsx").exists()
-    assert (proj / "web" / "package.json").exists()
-    assert (proj / "web" / "package-lock.json").exists()
-    assert (proj / "routes_x").exists()
+    assert "devtool clean" in result.output
+    for kept in (
+        proj / "src" / "garmin_routes" / "__pycache__",
+        proj / ".pytest_cache",
+        proj / "cache",
+        proj / "generate.log",
+        proj / "web" / "node_modules",
+        proj / "web" / "dist",
+        proj / ".env",
+        proj / "routes_x",
+    ):
+        assert kept.exists(), kept
 
 
 def test_clean_outputs_and_data_with_two_confirmations(

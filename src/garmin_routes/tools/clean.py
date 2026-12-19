@@ -1,4 +1,7 @@
-"""Clean command implementation for garmin-tools."""
+"""App-specific clean for garmin-tools: generated outputs and the downloaded map data.
+
+Caches, build leftovers and the zip are the shared `uv run devtool clean` / `devtool zip`.
+"""
 
 from __future__ import annotations
 
@@ -17,9 +20,6 @@ from rich.table import Table
 
 from garmin_routes.tools import format_size
 
-CACHE_DIR_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache"}
-SKIP_WALK_DIRS = {".venv", ".git", ".idea", "node_modules"}
-AIDER_ARTIFACTS = (".aider.tags.cache.v4", ".aider.chat.history.md", ".aider.input.history")
 PROTECTED_ROOT_NAMES = {
     ".venv", ".git", ".idea", ".env", "src", "tests",
     "pyproject.toml", "uv.lock", "README.md", "SPEC.md", ".gitignore", ".python-version",
@@ -62,8 +62,6 @@ def _is_protected_project_path(path: Path, root: Path) -> bool:
         or rel.name.startswith(".env")
     ):
         return True
-    if rel.name in CACHE_DIR_NAMES:
-        return False
     if rel.parts[0] in PROTECTED_ROOT_NAMES:
         return True
     return len(rel.parts) >= 2 and rel.parts[0] == "web" and rel.parts[1] in PROTECTED_WEB_NAMES
@@ -86,40 +84,9 @@ def _add_project_target(
 def collect_clean_targets(
     root: Path, include_outputs: bool = False, include_data: bool = False
 ) -> list[CleanTarget]:
-    """Collect all deletable targets according to the selected flags."""
+    """Collect the deletable targets of the selected flags (nothing without a flag)."""
     targets: dict[Path, CleanTarget] = {}
-    for name in AIDER_ARTIFACTS:
-        _add_project_target(targets, root / name, root, "cache")
-    _add_project_target(targets, root / "cache", root, "cache")
-    for pattern in ("*.log", "*.graphml"):
-        for match in sorted(root.glob(pattern)):
-            if match.is_file():
-                _add_project_target(targets, match, root, "cache")
-
-    if (root / "package-lock.json").is_file() and not (root / "package.json").exists():
-        _add_project_target(targets, root / "package-lock.json", root, "cache")
-
     web_dir = root / "web"
-    if web_dir.is_dir():
-        _add_project_target(targets, web_dir / "node_modules", root, "web")
-        _add_project_target(targets, web_dir / "dist", root, "web")
-        for pattern in ("*.tsbuildinfo", "*.log"):
-            for match in sorted(web_dir.glob(pattern)):
-                if match.is_file():
-                    _add_project_target(targets, match, root, "web")
-
-    for dirpath, dirnames, _ in os.walk(root, topdown=True, followlinks=False):
-        current, kept = Path(dirpath), []
-        for dname in sorted(dirnames):
-            candidate = current / dname
-            if dname in SKIP_WALK_DIRS or candidate.resolve() in targets:
-                continue
-            if dname in CACHE_DIR_NAMES:
-                _add_project_target(targets, candidate, root, "cache")
-                continue
-            kept.append(dname)
-        dirnames[:] = kept
-
     if include_outputs:
         for item in sorted(root.iterdir()):
             if item.is_dir() and item.name.startswith("routes"):
@@ -205,14 +172,15 @@ def run_clean(
 ) -> int:
     """Display clean targets and optionally delete them. Returns exit code."""
     out = console or Console()
-    if (root / ".venv").exists():
-        out.print("[yellow]smaž .venv ručně nebo ho uvolni po ukončení[/yellow]")
 
     targets = collect_clean_targets(
         root, include_outputs=include_outputs, include_data=include_data
     )
     if not targets:
-        out.print("Nic ke smazání.")
+        out.print(
+            "Nic ke smazání. Vygenerované trasy: --outputs, stažená mapová data: --data. "
+            "Cache a sestavení čistí `uv run devtool clean`."
+        )
         return 0
 
     _render_table(targets, out)

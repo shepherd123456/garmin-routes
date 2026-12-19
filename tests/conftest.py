@@ -6,6 +6,9 @@ import pytest
 
 from garmin_routes.api.settings import Settings
 
+# Every test is offline: app_kit refuses any connection that leaves this computer.
+pytest_plugins = ["app_kit.testing"]
+
 AI_ENV = (
     "GARMIN_AI_GATE_URL",
     "GARMIN_ROUTES_AI_GATE_TOKEN",
@@ -28,5 +31,3 @@ def _no_ambient_ai_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GARMIN_ROUTES_ELEVATION", "0")
     # A real CARTO key in the developer's .env must not leak into the tests.
     monkeypatch.setenv("GARMIN_ROUTES_CARTO_KEY", "")
-    # TestClient sends "Host: testserver".
-    monkeypatch.setenv("GARMIN_ROUTES_ALLOWED_HOSTS", '["127.0.0.1", "localhost", "testserver"]')

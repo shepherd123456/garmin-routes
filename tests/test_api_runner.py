@@ -1036,3 +1036,33 @@ def test_a_job_that_cannot_be_scheduled_is_marked_failed(tmp_path: Path) -> None
     with pytest.raises(RuntimeError):
         runner.submit("job1", _olomouc_request(), job_dir)
     assert read_status(job_dir).state == "error"
+
+
+def test_jobs_and_data_builds_keep_the_computer_awake(monkeypatch: pytest.MonkeyPatch) -> None:
+    from garmin_routes.api import worker
+
+    calls: list[bool] = []
+    monkeypatch.setattr(worker, "keep_awake", calls.append)
+
+    def seen(*_a: object, **_k: object) -> None:
+        assert calls == [True]  # switched on before the work starts
+
+    monkeypatch.setattr(worker, "execute_job", seen)
+    monkeypatch.setattr(worker, "execute_data_build", seen)
+    start = StartPoint(lat=49.59, lon=17.25, label="Start")
+    request = JobCreateRequest(start=start).model_dump(mode="json")
+    worker.run_job_task("j1", request, "job", "data")
+    assert calls == [True, False]
+
+    calls.clear()
+    worker.run_data_build_task("czech", "europe/czech-republic", "1 MB", "data", "tiles")
+    assert calls == [True, False]
+
+    def boom(*_a: object, **_k: object) -> None:
+        raise RuntimeError("build failed")
+
+    calls.clear()
+    monkeypatch.setattr(worker, "execute_data_build", boom)
+    with pytest.raises(RuntimeError):
+        worker.run_data_build_task("czech", "x", "1 MB", "data", "tiles")
+    assert calls == [True, False]  # switched off even when the work fails

@@ -300,13 +300,24 @@ def test_read_status_retries_and_falls_back_to_last_known(
     assert read_status(job_dir, last_known=prev) == prev
 
 
-def test_a_foreign_host_name_gets_no_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_foreign_host_name_gets_no_data(tmp_path: Path) -> None:
     # A page that points its own domain at 127.0.0.1 (DNS rebinding) sends its own Host.
-    monkeypatch.delenv("GARMIN_ROUTES_ALLOWED_HOSTS")
     client = TestClient(
         create_app(settings=Settings(data_dir=tmp_path), job_runner=FakeJobRunner()),
         base_url="http://127.0.0.1:8004",
     )
     assert client.get("/api/health").status_code == 200
     assert client.get("/api/health", headers={"host": "localhost:8004"}).status_code == 200
-    assert client.get("/api/runs", headers={"host": "evil.example:8004"}).status_code == 400
+    assert client.get("/api/runs", headers={"host": "evil.example:8004"}).status_code == 403
+
+
+def test_a_post_from_a_foreign_origin_is_refused(tmp_path: Path) -> None:
+    client = TestClient(
+        create_app(settings=Settings(data_dir=tmp_path), job_runner=FakeJobRunner()),
+        base_url="http://127.0.0.1:8004",
+    )
+    refused = client.post("/api/jobs", json={}, headers={"origin": "https://evil.example"})
+    assert refused.status_code == 403
+    # A local origin gets past the guard (the empty body then fails validation, not the guard).
+    local = client.post("/api/jobs", json={}, headers={"origin": "http://localhost:5173"})
+    assert local.status_code == 422
