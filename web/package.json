@@ -31,7 +31,7 @@
     "react-router": "^8.5.1",
     "sonner": "^2.0.8",
     "tailwindcss": "^4.3.5",
-    "web-kit": "git+https://github.com/shepherd123456/web-kit.git#v0.3.0",
+    "web-kit": "git+https://github.com/shepherd123456/web-kit.git#v0.8.0",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },

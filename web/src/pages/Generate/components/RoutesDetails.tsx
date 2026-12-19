@@ -7,7 +7,7 @@ export function RoutesDetails() {
   const isPublic = usePublicMode()
   if (isPublic) return null
   return (
-    <ParamDetails param="trasy" title="Dřívější trasy" testId="routes-details">
+    <ParamDetails param="trasy" title="Dřívější trasy">
       <RoutesList />
     </ParamDetails>
   )

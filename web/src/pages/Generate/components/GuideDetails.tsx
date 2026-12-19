@@ -1,30 +1,40 @@
-import { ChevronDown, Smartphone, Usb } from "lucide-react"
+import { Smartphone, Usb } from "lucide-react"
 import type { ReactNode } from "react"
-import { Card, CardContent } from "@ui"
+import {
+  Card,
+  CardContent,
+  Collapsible as KitCollapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@ui"
 import { copy } from "@/lib/copy"
 import { HOW_IT_WORKS_ICONS } from "@/lib/howItWorks"
 import { GuideSteps } from "@/pages/Guide/GuideSteps"
 import { GUIDE_COPY } from "@/pages/Guide/guideCopy"
 import { ParamDetails } from "./ParamDetails"
 
-function Collapsible({ summary, children }: { summary: ReactNode; children: ReactNode }) {
+function Collapsible({
+  summary,
+  children,
+}: {
+  summary: ReactNode
+  children: ReactNode
+}) {
   return (
-    <details className="group rounded-xl border bg-card p-4">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-medium">
-        <span>{summary}</span>
-        <ChevronDown
-          className="size-5 shrink-0 transition-transform group-open:rotate-180"
-          aria-hidden="true"
-        />
-      </summary>
-      <div className="mt-2 text-muted-foreground">{children}</div>
-    </details>
+    <KitCollapsible className="rounded-xl border bg-card p-4">
+      <CollapsibleTrigger className="min-h-11 font-medium">
+        {summary}
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-2 text-muted-foreground">
+        {children}
+      </CollapsibleContent>
+    </KitCollapsible>
   )
 }
 
 export function GuideDetails() {
   return (
-    <ParamDetails param="navod" title="Jak to funguje" testId="guide-details">
+    <ParamDetails param="navod" title="Jak to funguje">
       <div className="space-y-10 text-base">
         <section className="space-y-4" aria-labelledby="guide-overview">
           <h3 id="guide-overview" className="text-xl font-semibold">
@@ -63,7 +73,10 @@ export function GuideDetails() {
         </section>
 
         <section className="space-y-3" aria-labelledby="guide-phone">
-          <h3 id="guide-phone" className="flex items-center gap-2 text-xl font-semibold">
+          <h3
+            id="guide-phone"
+            className="flex items-center gap-2 text-xl font-semibold"
+          >
             <Smartphone className="size-6 text-primary" aria-hidden="true" />
             {GUIDE_COPY.phoneOnly.title}
           </h3>

@@ -8,7 +8,8 @@ import * as api from "@/lib/api"
 import { RoutesDetails } from "./RoutesDetails"
 
 vi.mock("@/components/map", async () => {
-  const actual = await vi.importActual<typeof import("@/components/map")>("@/components/map")
+  const actual =
+    await vi.importActual<typeof import("@/components/map")>("@/components/map")
   return {
     ...actual,
     MapView: ({ selectedRouteId }: { selectedRouteId?: string | null }) => (
@@ -90,11 +91,19 @@ describe("RoutesDetails", () => {
 
     renderRoutesDetails()
 
-    expect(await screen.findByText("Čeká na záznam: 2 tras")).toBeInTheDocument()
+    expect(
+      await screen.findByText("Čeká na záznam: 2 tras"),
+    ).toBeInTheDocument()
     // The status chip sits on the card; the same words also label a filter button.
-    expect(screen.getByTestId("route-card-job1-nature-1")).toHaveTextContent("K běhu")
-    expect(screen.getByTestId("route-card-job1-mixed-2")).toHaveTextContent("K běhu")
-    expect(screen.getByTestId("route-card-job1-far-3")).toHaveTextContent("Poučeno")
+    expect(screen.getByTestId("route-card-job1-nature-1")).toHaveTextContent(
+      "K běhu",
+    )
+    expect(screen.getByTestId("route-card-job1-mixed-2")).toHaveTextContent(
+      "K běhu",
+    )
+    expect(screen.getByTestId("route-card-job1-far-3")).toHaveTextContent(
+      "Poučeno",
+    )
 
     const uploadLinks = screen
       .getAllByRole("link", { name: /nahrát běh/i })
@@ -118,14 +127,20 @@ describe("RoutesDetails", () => {
 
     renderRoutesDetails()
 
-    expect(await screen.findByTestId("route-card-job1-nature-1")).toBeInTheDocument()
+    expect(
+      await screen.findByTestId("route-card-job1-nature-1"),
+    ).toBeInTheDocument()
     expect(screen.getByTestId("route-card-job1-mixed-2")).toBeInTheDocument()
 
-    expect(screen.queryByRole("button", { name: /K běhu/ })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /K běhu/ }),
+    ).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Poučeno 1" }))
 
     await waitFor(() => {
-      expect(screen.queryByTestId("route-card-job1-nature-1")).not.toBeInTheDocument()
+      expect(
+        screen.queryByTestId("route-card-job1-nature-1"),
+      ).not.toBeInTheDocument()
     })
     expect(screen.getByTestId("route-card-job1-mixed-2")).toBeInTheDocument()
   })
@@ -169,8 +184,12 @@ describe("RoutesDetails", () => {
     renderRoutesDetails()
 
     expect(await screen.findByText("Stoupání 123 m")).toBeInTheDocument()
-    expect(screen.getByTestId("route-card-job1-nature-1")).toHaveTextContent("Stoupání 123 m")
-    expect(screen.getByTestId("route-card-job1-mixed-2")).not.toHaveTextContent("Stoupání")
+    expect(screen.getByTestId("route-card-job1-nature-1")).toHaveTextContent(
+      "Stoupání 123 m",
+    )
+    expect(screen.getByTestId("route-card-job1-mixed-2")).not.toHaveTextContent(
+      "Stoupání",
+    )
   })
 
   it("stays closed and fetches nothing without ?trasy=1", async () => {
@@ -186,7 +205,9 @@ describe("RoutesDetails", () => {
       </QueryClientProvider>,
     )
     expect(screen.getByText("Dřívější trasy")).toBeInTheDocument()
-    expect(screen.getByTestId("routes-details")).not.toHaveAttribute("open")
+    expect(
+      screen.getByRole("button", { name: /Dřívější trasy/ }),
+    ).toHaveAttribute("aria-expanded", "false")
     expect(spy).not.toHaveBeenCalled()
   })
 

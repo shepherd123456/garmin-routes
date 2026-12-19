@@ -14,16 +14,24 @@ function renderGuide(entry = "/?navod=1") {
 describe("GuideDetails", () => {
   it("is closed by default and open with ?navod=1", () => {
     renderGuide("/")
-    expect(screen.getByTestId("guide-details")).not.toHaveAttribute("open")
+    expect(
+      screen.getByRole("button", { name: /Jak to funguje/ }),
+    ).toHaveAttribute("aria-expanded", "false")
     expect(screen.getByText("Jak to funguje")).toBeInTheDocument()
     expect(screen.queryByTestId("guide-step")).not.toBeInTheDocument()
   })
 
   it("shows the four parts of the whole process", () => {
     renderGuide()
-    expect(screen.getByTestId("guide-details")).toHaveAttribute("open")
-    expect(screen.getByRole("heading", { name: "Celý postup ve 4 krocích" })).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "1. Vygeneruj trasu" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: /Jak to funguje/ }),
+    ).toHaveAttribute("aria-expanded", "true")
+    expect(
+      screen.getByRole("heading", { name: "Celý postup ve 4 krocích" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "1. Vygeneruj trasu" }),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole("heading", {
         name: "4. Aplikace se učí a příště trasu vylepší",
@@ -53,8 +61,12 @@ describe("GuideDetails", () => {
 
   it("has the phone, cable and what-if help", () => {
     renderGuide()
-    expect(screen.getByRole("heading", { name: "Mám to jen v telefonu" })).toBeInTheDocument()
-    expect(screen.getByText("Starší hodinky: přes USB kabel")).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Mám to jen v telefonu" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText("Starší hodinky: přes USB kabel"),
+    ).toBeInTheDocument()
     expect(screen.getByText("Nevidím ozubené kolečko")).toBeInTheDocument()
     expect(screen.getByText("Soubor je moc velký")).toBeInTheDocument()
   })
