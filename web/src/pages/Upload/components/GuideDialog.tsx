@@ -1,16 +1,6 @@
 import { CircleHelp } from "lucide-react"
 import { Link } from "react-router"
-import { Button, buttonVariants } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
-import { cn } from "@/lib/utils"
+import { Button, buttonVariants, Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, cn } from "@ui"
 import { GuideSteps } from "@/pages/Guide/GuideSteps"
 import { GUIDE_COPY } from "@/pages/Guide/guideCopy"
 

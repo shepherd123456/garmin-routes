@@ -1,11 +1,9 @@
 import { ChevronDown, Compass, Smartphone, Upload, Usb } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { buttonVariants } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { buttonVariants, Card, CardContent, cn } from "@ui"
 import { copy } from "@/lib/copy"
 import { HOW_IT_WORKS_ICONS } from "@/lib/howItWorks"
-import { cn } from "@/lib/utils"
 import { GuideSteps } from "./GuideSteps"
 import { GUIDE_COPY } from "./guideCopy"
 

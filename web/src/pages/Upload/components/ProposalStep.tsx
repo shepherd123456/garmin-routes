@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { Button, Card, CardContent } from "@ui"
 import { FriendlyErrorCard } from "@/components/FriendlyErrorCard"
 import { RunMap } from "@/components/RunMap"
 import type { RouteCandidate, RoutesGeoJson, RouteSummary } from "@/lib/api"

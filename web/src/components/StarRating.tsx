@@ -1,6 +1,5 @@
 import { Star } from "lucide-react"
-import { cn } from "@/lib/utils"
-
+import { cn } from "@ui"
 type StarRatingProps = {
   value: number | null
   onChange: (value: number | null) => void

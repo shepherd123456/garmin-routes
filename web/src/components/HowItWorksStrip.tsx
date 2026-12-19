@@ -1,9 +1,8 @@
 import { Link } from "react-router"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants, cn } from "@ui"
 import { copy } from "@/lib/copy"
 import { HOW_IT_WORKS_ICONS, howItWorksStep } from "@/lib/howItWorks"
 import { useHealthQuery, useRoutesQuery, useRunsQuery } from "@/lib/queries"
-import { cn } from "@/lib/utils"
 import { useUiStore } from "@/stores/ui"
 
 interface HowItWorksStripProps {

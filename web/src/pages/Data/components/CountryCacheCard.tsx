@@ -1,11 +1,7 @@
 import { RefreshCw } from "lucide-react"
 import type { TileCacheStatus } from "@/lib/api"
 import { copy } from "@/lib/copy"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { cn } from "@/lib/utils"
-
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, cn } from "@ui"
 interface CountryCacheCardProps {
   item: TileCacheStatus
   isRefreshing: boolean

@@ -14,7 +14,7 @@ import {
   useUploadRunMutation,
 } from "@/lib/queries"
 import { eventsToAsk, unansweredCount } from "@/lib/runs"
-import { cn } from "@/lib/utils"
+import { cn } from "@ui"
 import { DropZone } from "./components/DropZone"
 import { EventsStep, type EventsResult } from "./components/EventsStep"
 import { ProgressStep } from "./components/ProgressStep"

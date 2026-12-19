@@ -8,11 +8,8 @@ import {
   type UseFormWatch,
 } from "react-hook-form"
 import { PROFILE_COLORS } from "@/components/map"
-import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
+import { Button, Label, Switch, cn } from "@ui"
 import { copy } from "@/lib/copy"
-import { cn } from "@/lib/utils"
 import { ALL_PROFILES, type RouteProfile } from "@/stores/ui"
 import { PATH_WIDTHS, STRAIGHTNESS_LEVELS, type GenerateFormValues } from "../schema"
 import { AdvancedOptionsSection } from "./AdvancedOptionsSection"

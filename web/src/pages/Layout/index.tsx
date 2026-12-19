@@ -1,9 +1,7 @@
 import { Compass, Map as MapIcon, Moon, Route as RouteIcon, Sun, Upload } from "lucide-react"
 import { NavLink, Outlet } from "react-router"
-import { Button } from "@/components/ui/button"
-import { Toaster } from "@/components/ui/sonner"
+import { Button, Toaster, cn } from "@ui"
 import { usePublicMode } from "@/lib/queries"
-import { cn } from "@/lib/utils"
 import { useThemeSync } from "./hooks/useThemeSync"
 
 function navLinkClass({ isActive }: { isActive: boolean }) {

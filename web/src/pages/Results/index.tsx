@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react"
 import { Archive, Plus } from "lucide-react"
 import { Link, useParams } from "react-router"
 import { useShallow } from "zustand/react/shallow"
-import { buttonVariants } from "@/components/ui/button"
+import { buttonVariants } from "@ui"
 import { jobRoutesZipUrl, type RouteFeature } from "@/lib/api"
 import {
   formatMinWidthChip,

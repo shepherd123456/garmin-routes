@@ -1,15 +1,6 @@
 import { Download, Footprints, Upload, Watch } from "lucide-react"
 import { Link } from "react-router"
-import { Button, buttonVariants } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Button, buttonVariants, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@ui"
 import { routeGpxUrl } from "@/lib/api"
 import { RESULTS_COPY } from "../copy"
 

@@ -1,10 +1,8 @@
 import { CircleAlert } from "lucide-react"
 import { Link } from "react-router"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants, cn } from "@ui"
 import { copy } from "@/lib/copy"
 import type { FriendlyError } from "@/lib/friendlyError"
-import { cn } from "@/lib/utils"
-
 interface FriendlyErrorCardProps {
   error: FriendlyError
   onRetry: () => void

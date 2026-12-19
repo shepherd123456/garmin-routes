@@ -2,7 +2,9 @@
 
 Generátor běžeckých okruhů z OpenStreetMap pro hodinky Garmin, s učením z odběhnutých záznamů.
 Python (uv, FastAPI) v `src/garmin_routes`, webové rozhraní (Vite, React 19, TanStack Query, shadcn na
-base-ui, Tailwind 4) ve `web/`.
+base-ui, Tailwind 4) ve `web/`. Komponenty, téma, klient API a nastavení Vite, Vitest a TS bere web ze
+sdílené knihovny web-kit (`@ui`, `@kit`, tag ve `web/package.json`, správce product_search). Nové
+obecné komponenty jdou žádostí do web-kit; v aplikaci jen doména (mapa, stránky).
 
 ## Příkazy
 - Testy: `uv run pytest -q -p no:cacheprovider` · lint: `uv run ruff check src tests`

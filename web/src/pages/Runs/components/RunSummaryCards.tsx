@@ -1,4 +1,4 @@
-import { Card, CardContent } from "@/components/ui/card"
+import { Card, CardContent } from "@ui"
 import type { RunDetail } from "@/lib/api"
 import { formatDuration, formatKm, formatPercent, metricNumber } from "@/lib/runs"
 import { RUN_COPY } from "../copy"

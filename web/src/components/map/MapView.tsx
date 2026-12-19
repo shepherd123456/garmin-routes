@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils"
+import { cn } from "@ui"
 import { useShallow } from "zustand/react/shallow"
 import { useUiStore } from "@/stores/ui"
 import { MapControls } from "./MapControls"

@@ -1,12 +1,5 @@
 import { Info, Loader2 } from "lucide-react"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, Progress, ProgressLabel, ProgressValue } from "@ui"
 import type { JobStatus } from "@/lib/api"
 import { RESULTS_COPY } from "../copy"
 import { getPhaseLabel, isDataBuildPhase } from "../utils"

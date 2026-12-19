@@ -1,38 +1,13 @@
 {
-    "compilerOptions": {
-        "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
-        "target": "es2023",
-        "lib": [
-            "ES2023",
-            "DOM"
-        ],
-        "module": "esnext",
-        "types": [
-            "vite/client"
-        ],
-        "allowArbitraryExtensions": true,
-        "skipLibCheck": true,
-        /* Path aliases */
-        "baseUrl": ".",
-        "paths": {
-            "@/*": [
-                "./src/*"
-            ]
-        },
-        /* Bundler mode */
-        "moduleResolution": "bundler",
-        "allowImportingTsExtensions": true,
-        "verbatimModuleSyntax": true,
-        "moduleDetection": "force",
-        "noEmit": true,
-        "jsx": "react-jsx",
-        /* Linting */
-        "noUnusedLocals": true,
-        "noUnusedParameters": true,
-        "erasableSyntaxOnly": true,
-        "noFallthroughCasesInSwitch": true
-    },
-    "include": [
-        "src"
-    ]
+  "extends": "web-kit/config/tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "types": ["vite/client", "@testing-library/jest-dom/vitest"],
+    "paths": {
+      "@ui": ["./node_modules/web-kit/src/ui/index.ts"], "@ui/*": ["./node_modules/web-kit/src/ui/*"],
+      "@kit": ["./node_modules/web-kit/src/app/index.ts"], "@kit/*": ["./node_modules/web-kit/src/app/*"],
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": ["src"]
 }

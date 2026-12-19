@@ -1,6 +1,5 @@
 import { Loader2, RefreshCw, Sparkles } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button, Card, CardContent, CardHeader, CardTitle } from "@ui"
 import { useRequestRunReviewMutation, useRunReviewQuery } from "@/lib/queries"
 import { RUN_AI_COPY } from "../aiCopy"
 

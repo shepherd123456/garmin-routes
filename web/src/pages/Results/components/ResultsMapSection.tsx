@@ -1,8 +1,6 @@
 import { MapView, PROFILE_COLORS } from "@/components/map"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button, Card, CardContent, CardHeader, CardTitle, cn } from "@ui"
 import type { RoutesGeoJson } from "@/lib/api"
-import { cn } from "@/lib/utils"
 import type { BasemapId, RouteProfile } from "@/stores/ui"
 import { RESULTS_COPY } from "../copy"
 

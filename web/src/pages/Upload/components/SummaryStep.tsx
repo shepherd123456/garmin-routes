@@ -1,7 +1,6 @@
 import { Loader2 } from "lucide-react"
 import { Link } from "react-router"
-import { Button, buttonVariants } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { Button, buttonVariants, Card, CardContent } from "@ui"
 import { formatDuration, formatKm, formatPercent, metricNumber } from "@/lib/runs"
 import type { RunDetail } from "@/lib/api"
 import { UPLOAD_COPY } from "../copy"

@@ -1,4 +1,5 @@
-import createClient from "openapi-fetch"
+import { ApiError, unwrap as kitUnwrap } from "@kit"
+import { createApi } from "web-kit/app/openapi"
 import type { components, paths } from "./api-types"
 import { copy } from "./copy"
 
@@ -39,17 +40,7 @@ export type JobCreateInput = Omit<Partial<JobCreateRequest>, "start"> & {
   start: JobCreateRequest["start"]
 }
 
-export class ApiError extends Error {
-  status: number
-  detail: unknown
-
-  constructor(status: number, message: string, detail?: unknown) {
-    super(message)
-    this.name = "ApiError"
-    this.status = status
-    this.detail = detail
-  }
-}
+export { ApiError }
 
 const rawApiBaseUrl =
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ?? ""
@@ -62,22 +53,7 @@ export function joinUrl(base: string, path: string): string {
   return normalizedPath ? `${normalizedBase}/${normalizedPath}` : normalizedBase || "/"
 }
 
-export const apiClient = createClient<paths>({
-  baseUrl: API_BASE_URL,
-  fetch: async (input: Request) => {
-    const fixed = input.url.replace(/([^:]\/)\/+/g, "$1")
-    if (fixed === input.url) return globalThis.fetch(input)
-    const hasBody = input.method !== "GET" && input.method !== "HEAD"
-    return globalThis.fetch(
-      new Request(fixed, {
-        method: input.method,
-        headers: input.headers,
-        body: hasBody ? await input.clone().arrayBuffer() : undefined,
-        signal: input.signal,
-      }),
-    )
-  },
-})
+export const apiClient = createApi<paths>({ baseUrl: API_BASE_URL })
 
 function extractErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === "object" && error !== null && "detail" in error) {
@@ -94,12 +70,15 @@ function extractErrorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
+/** web-kit's unwrap, with this app's Czech wording for failures the server words in English. */
 function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): T {
-  if (result.error !== undefined || result.data === undefined) {
+  try {
+    return kitUnwrap(result)
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error
     const message = extractErrorMessage(result.error, copy.errors.requestFailed)
-    throw new ApiError(result.response.status, message, result.error)
+    throw new ApiError(error.status, message, { kind: error.kind, detail: error.detail })
   }
-  return result.data
 }
 
 export async function fetchHealth() {
@@ -181,7 +160,7 @@ export async function uploadRun(file: File): Promise<RunCreatedResponse> {
     throw new ApiError(
       response.status,
       extractErrorMessage(payload, copy.errors.requestFailed),
-      payload,
+      { detail: payload }
     )
   }
   return payload as RunCreatedResponse
@@ -299,7 +278,7 @@ export async function deleteRun(runId: string): Promise<void> {
     throw new ApiError(
       result.response.status,
       extractErrorMessage(result.error, "Záznam se nepodařilo smazat."),
-      result.error,
+      { detail: result.error },
     )
   }
 }
@@ -329,7 +308,7 @@ export async function deleteLearned(itemId: string): Promise<void> {
     throw new ApiError(
       result.response.status,
       extractErrorMessage(result.error, "Poznatek se nepodařilo smazat."),
-      result.error,
+      { detail: result.error },
     )
   }
 }

@@ -1,5 +1,4 @@
-import { Button } from "@/components/ui/button"
-
+import { Button } from "@ui"
 interface ChoiceGroupProps<T extends string | number> {
   label: string
   options: readonly T[]

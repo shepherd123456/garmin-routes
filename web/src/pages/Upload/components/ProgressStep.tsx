@@ -1,7 +1,6 @@
 import { Loader2 } from "lucide-react"
 import { FriendlyErrorCard } from "@/components/FriendlyErrorCard"
-import { Card, CardContent } from "@/components/ui/card"
-import { Progress } from "@/components/ui/progress"
+import { Card, CardContent, Progress } from "@ui"
 import type { JobStatus } from "@/lib/api"
 import { friendlyAnalysisError, friendlyError } from "@/lib/friendlyError"
 import { UPLOAD_COPY } from "../copy"

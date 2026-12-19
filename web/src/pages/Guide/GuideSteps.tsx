@@ -1,6 +1,5 @@
 import { ExternalLink } from "lucide-react"
-import { buttonVariants } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { buttonVariants, cn } from "@ui"
 import { GARMIN_CONNECT_URL, GUIDE_COPY } from "./guideCopy"
 
 interface GuideStepsProps {

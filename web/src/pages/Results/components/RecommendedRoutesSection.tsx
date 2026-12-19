@@ -1,10 +1,7 @@
 import { Download, MapPin } from "lucide-react"
 import { PROFILE_COLORS } from "@/components/map"
-import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Badge, Button, buttonVariants, Card, CardContent, CardHeader, CardTitle, cn } from "@ui"
 import { routeGpxUrl, type RouteFeature } from "@/lib/api"
-import { cn } from "@/lib/utils"
 import { RESULTS_COPY } from "../copy"
 
 interface RecommendedRoutesSectionProps {

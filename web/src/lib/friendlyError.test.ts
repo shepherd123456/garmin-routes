@@ -8,7 +8,8 @@ import {
 } from "./friendlyError"
 
 function apiError(status: number, detail: unknown): ApiError {
-  return new ApiError(status, "ignored", { detail })
+  // detail is the server's whole error body (FastAPI: {"detail": ...})
+  return new ApiError(status, "ignored", { detail: { detail } })
 }
 
 const PYDANTIC_422 = [
@@ -24,7 +25,7 @@ const CASES: [string, FriendlyError, FriendlyError["kind"]][] = [
   ["403", friendlyError(apiError(403, "Tato funkce je ve veřejném režimu vypnutá.")), "publicMode"],
   ["409", friendlyError(apiError(409, "Tento záznam už byl potvrzen.")), "conflict"],
   ["422", friendlyError(apiError(422, PYDANTIC_422)), "invalid"],
-  ["500 without a body", friendlyError(new ApiError(500, "x", null)), "server"],
+  ["500 without a body", friendlyError(new ApiError(500, "x")), "server"],
   ["network", friendlyError(new TypeError("Failed to fetch")), "network"],
   ["analysis", friendlyAnalysisError("Záznam je poškozený."), "analysis"],
   ["analysis without a message", friendlyAnalysisError(undefined), "analysis"],

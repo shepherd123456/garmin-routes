@@ -10,7 +10,7 @@ import Map, {
   type LayerProps,
   type MapRef,
 } from "react-map-gl/maplibre"
-import { cn } from "@/lib/utils"
+import { cn } from "@ui"
 import { useUiStore } from "@/stores/ui"
 import { useCartoKey } from "@/lib/queries"
 import { getBasemapConfig } from "./basemaps"

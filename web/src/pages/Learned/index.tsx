@@ -3,18 +3,7 @@ import { useMemo } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
 import { OverlayMap, type OverlayMarker } from "@/components/map"
-import { Button, buttonVariants } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { Button, buttonVariants, Card, CardContent, Label, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@ui"
 import type { LearnedItem } from "@/lib/api"
 import {
   useDeleteLearnedMutation,

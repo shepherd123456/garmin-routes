@@ -1,6 +1,4 @@
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { Switch } from "@/components/ui/switch"
+import { Button, Card, CardContent, Switch, cn } from "@ui"
 import type { RunEvent } from "@/lib/api"
 import {
   ANSWER_LABELS,
@@ -10,7 +8,6 @@ import {
   eventKindLabel,
   type AnswerId,
 } from "@/lib/runs"
-import { cn } from "@/lib/utils"
 import { RUN_COPY } from "../copy"
 
 export interface EventChoice {

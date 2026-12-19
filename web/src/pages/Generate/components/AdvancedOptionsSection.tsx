@@ -8,10 +8,7 @@ import {
   type UseFormSetValue,
   type UseFormWatch,
 } from "react-hook-form"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Slider } from "@/components/ui/slider"
-import { Switch } from "@/components/ui/switch"
+import { Input, Label, Slider, Switch } from "@ui"
 import { copy } from "@/lib/copy"
 import type { GenerateFormValues } from "../schema"
 

@@ -1,13 +1,6 @@
 import { AlertCircle, Compass, RefreshCw, SearchX } from "lucide-react"
 import { Link } from "react-router"
-import { Button, buttonVariants } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Button, buttonVariants, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@ui"
 import { RESULTS_COPY } from "../copy"
 
 export function ResultsNotFoundState() {

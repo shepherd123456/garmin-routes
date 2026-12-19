@@ -1,19 +1,8 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, TriangleAlert } from "lucide-react"
 import { useMemo, useState, type KeyboardEvent } from "react"
 import { PROFILE_COLORS } from "@/components/map"
-import { Badge } from "@/components/ui/badge"
-import { buttonVariants } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { Badge, buttonVariants, Card, CardContent, CardHeader, CardTitle, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, cn } from "@ui"
 import { routeGpxUrl, type RouteFeature, type RouteVerdict } from "@/lib/api"
-import { cn } from "@/lib/utils"
 import type { RouteProfile } from "@/stores/ui"
 import { AI_REVIEW_COPY } from "../aiReviewCopy"
 import { formatScore, scoreClass } from "../aiScore"

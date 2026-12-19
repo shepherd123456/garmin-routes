@@ -1,14 +1,7 @@
 import { Database, Loader2 } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@ui"
 import { copy } from "@/lib/copy"
 import { useBuildDataMutation } from "@/lib/queries"
 import { CountryCacheCard } from "./components/CountryCacheCard"

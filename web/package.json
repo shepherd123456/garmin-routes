@@ -8,21 +8,18 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "format": "prettier --write src",
-    "test": "vitest run",
+    "test": "web-kit-test",
     "gen:api": "openapi-typescript http://127.0.0.1:8004/openapi.json -o src/lib/api-types.ts",
     "preview": "vite preview"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
-    "@fontsource-variable/geist": "^5.3.0",
     "@hookform/resolvers": "^7.0.7",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-query": "^5.108.0",
     "@turf/along": "^7.4.0",
     "@turf/helpers": "^7.4.0",
     "@turf/length": "^7.4.0",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
     "lucide-react": "^1.74.0",
     "maplibre-gl": "^6.19.0",
     "next-themes": "^0.4.6",
@@ -32,11 +29,9 @@
     "react-hook-form": "^7.92.0",
     "react-map-gl": "^8.1.3",
     "react-router": "^8.5.1",
-    "shadcn": "^4.23.0",
     "sonner": "^2.0.8",
-    "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.5",
-    "tw-animate-css": "^1.4.0",
+    "web-kit": "git+https://github.com/shepherd123456/web-kit.git#v0.1.1",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
@@ -55,5 +50,6 @@
     "typescript": "^5.9.3",
     "vite": "^8.3.6",
     "vitest": "^5.1.0"
-  }
+  },
+  "prettier": "web-kit/config/prettier.json"
 }

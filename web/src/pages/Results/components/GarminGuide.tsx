@@ -1,11 +1,5 @@
 import { Watch } from "lucide-react"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@ui"
 import { RESULTS_COPY } from "../copy"
 
 export function GarminGuide() {

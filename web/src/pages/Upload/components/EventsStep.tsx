@@ -1,7 +1,5 @@
 import { useState } from "react"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
+import { Button, Card, CardContent, Input, cn } from "@ui"
 import { RunMap } from "@/components/RunMap"
 import type { AnswerSuggestion, EventUpdate, RunDetail } from "@/lib/api"
 import {
@@ -14,7 +12,6 @@ import {
   labelName,
   type AnswerId,
 } from "@/lib/runs"
-import { cn } from "@/lib/utils"
 import { UPLOAD_COPY } from "../copy"
 
 export interface EventsResult {
