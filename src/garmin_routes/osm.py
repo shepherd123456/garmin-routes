@@ -15,16 +15,14 @@ import geopandas as gpd
 import networkx as nx
 import osmnx as ox
 import platformdirs
-import requests
 import shapely
-from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
+from polite_fetch import FetchError
 
-from garmin_routes import rules
+from garmin_routes import net, rules
 from garmin_routes.config import (
     GREEN_TAGS,
     OVERPASS_ENDPOINTS,
     UNPAVED_SURFACES,
-    USER_AGENT,
     is_soft_surface,
     normalize_tag_values,
     resolve_edge_width,
@@ -36,42 +34,26 @@ logger = logging.getLogger(__name__)
 
 ENRICHMENT_VERSION = 4  # Bump whenever enrich_graph_attributes or graph building changes.
 
-_RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
-_STATUS_CODE_RE = re.compile(r"\b(429|502|503|504)\b")
-
 
 def normalize_overpass_url(endpoint: str) -> str:
-    """Convert an Overpass interpreter URL into the base URL osmnx.settings.overpass_url expects."""
+    """Convert an Overpass interpreter URL into its base URL (without /interpreter)."""
     cleaned = endpoint.strip().rstrip("/")
     if cleaned.endswith("/interpreter"):
         cleaned = cleaned[: -len("/interpreter")].rstrip("/")
     return cleaned
 
 
-def _is_retryable_error(exc: BaseException) -> bool:
-    """Return True only for HTTP 429/502/503/504; never retry timeouts on the same host."""
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, (requests.exceptions.Timeout, TimeoutError)):
-            return False
-        current = current.__cause__ or current.__context__
-
-    seen.clear()
-    current = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, requests.exceptions.HTTPError) and current.response is not None:
-            if current.response.status_code in _RETRYABLE_STATUS_CODES:
-                return True
-        status_code = getattr(current, "status_code", None)
-        if status_code in _RETRYABLE_STATUS_CODES:
-            return True
-        if _STATUS_CODE_RE.search(str(current)):
-            return True
-        current = current.__cause__ or current.__context__
-    return False
+def _fetch_error_message(exc: FetchError) -> str:
+    """What went wrong with the HTTP call, by the library's error kind (Czech, for the user)."""
+    reasons = {
+        "timeout": "Overpass neodpověděl včas",
+        "dns": "adresa serveru Overpass se nedá přeložit",
+        "network": "spojení se serverem Overpass se přerušilo",
+        "robots": "server Overpass neumožňuje automatické dotazy (robots.txt)",
+        "rate_limited": "server Overpass je přetížený, zkuste to za chvíli",
+        "refused": "server Overpass odmítl automatický přístup",
+    }
+    return f"{reasons.get(exc.kind, str(exc))} ({exc.kind})"
 
 
 def _short_error_line(exc: BaseException) -> str:
@@ -87,63 +69,29 @@ class OverpassClient:
     def __init__(
         self,
         endpoints: Sequence[str] = OVERPASS_ENDPOINTS,
-        user_agent: str = USER_AGENT,
         timeout_s: int = 90,
-        max_attempts: int = 2,
-        backoff_min_s: float = 1.0,
-        backoff_max_s: float = 8.0,
     ) -> None:
         self._endpoints = tuple(endpoints)
-        self._user_agent = user_agent
         self._timeout_s = int(timeout_s)
-        self._max_attempts = max_attempts
-        self._backoff_min_s = backoff_min_s
-        self._backoff_max_s = backoff_max_s
 
     def _run_with_fallback(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        """Try fn(base_url, ...) on each endpoint in turn; the first success wins.
+
+        Retries within one endpoint (429, 5xx, timeouts) belong to the polite-fetch library.
+        """
         if not self._endpoints:
             raise OverpassError("No Overpass endpoints configured.")
 
-        prev_url = ox.settings.overpass_url
-        prev_timeout = ox.settings.requests_timeout
-        prev_user_agent = ox.settings.http_user_agent
-        has_rate_limit = hasattr(ox.settings, "overpass_rate_limit")
-        prev_rate_limit = getattr(ox.settings, "overpass_rate_limit", None)
-
         last_exc: Exception | None = None
         host_errors: list[str] = []
-
-        try:
-            ox.settings.requests_timeout = int(self._timeout_s)
-            ox.settings.http_user_agent = self._user_agent
-            if has_rate_limit:
-                ox.settings.overpass_rate_limit = False
-
-            for endpoint in self._endpoints:
-                ox.settings.overpass_url = normalize_overpass_url(endpoint)
-                retryer = Retrying(
-                    retry=retry_if_exception(_is_retryable_error),
-                    wait=wait_exponential(
-                        multiplier=1,
-                        min=self._backoff_min_s,
-                        max=self._backoff_max_s,
-                    ),
-                    stop=stop_after_attempt(self._max_attempts),
-                    reraise=True,
-                )
-                try:
-                    return retryer(fn, *args, **kwargs)
-                except Exception as exc:  # noqa: BLE001
-                    last_exc = exc
-                    short = _short_error_line(exc)
-                    host_errors.append(f"{endpoint} -> {short}")
-                    logger.warning("Overpass %s failed: %s", endpoint, short)
-        finally:
-            ox.settings.overpass_url = prev_url
-            ox.settings.requests_timeout = prev_timeout
-            ox.settings.http_user_agent = prev_user_agent
-            if has_rate_limit:
-                ox.settings.overpass_rate_limit = prev_rate_limit
+        for endpoint in self._endpoints:
+            try:
+                return fn(normalize_overpass_url(endpoint), *args, **kwargs)
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                short = _short_error_line(exc)
+                host_errors.append(f"{endpoint} -> {short}")
+                logger.warning("Overpass %s failed: %s", endpoint, short)
 
         raise OverpassError(
             "All Overpass endpoints failed:\n" + "\n".join(host_errors)
@@ -171,7 +119,7 @@ class OverpassClient:
         os.close(fd)
         path = Path(name)
         try:
-            self._run_with_fallback(_download_overpass, query, path, self._timeout_s)
+            self._run_with_fallback(_download_overpass, query, path)
             if progress_cb is not None:
                 progress_cb("graph", 0.5, "Overpass fallback: map data downloaded")
             graph, green_gdf = OsmExtractReader().load(path, center, radius_m)
@@ -222,16 +170,17 @@ def overpass_map_query(center: Coordinate, radius_m: int, timeout_s: int) -> str
     )
 
 
-def _download_overpass(query: str, path: Path, timeout_s: int) -> None:
-    """POST the query to the current endpoint (ox.settings.overpass_url) into path."""
-    response = requests.post(
-        f"{ox.settings.overpass_url.rstrip('/')}/interpreter",
-        data={"data": query},
-        headers={"User-Agent": ox.settings.http_user_agent},
-        timeout=timeout_s,
-    )
-    response.raise_for_status()
-    body = response.content
+def _download_overpass(base_url: str, query: str, path: Path) -> None:
+    """POST the query to one Overpass server (base url without /interpreter) into path."""
+    try:
+        response = net.overpass_fetcher().post(
+            f"{base_url.rstrip('/')}/interpreter", data={"data": query}
+        )
+    except FetchError as exc:
+        raise OverpassError(_fetch_error_message(exc)) from exc
+    if not response.ok:
+        raise OverpassError(f"Overpass odpověděl HTTP {response.status}")
+    body = response.content if response.content is not None else response.text.encode()
     # Overpass reports a timeout or memory limit inside a 200 response.
     remark = re.search(rb"<remark>(.*?)</remark>", body[:4096] + body[-4096:], re.S)
     if remark and b"error" in remark.group(1).lower():

@@ -24,9 +24,9 @@ dependencies = [
     "osmium",
     "osmnx>=2.0",
     "platformdirs",
+    "polite-fetch",
     "pyarrow",
     "pydantic-settings",
-    "requests",
     "rich",
     "rtree>=1.4.1",
     "scikit-learn",
@@ -57,6 +57,8 @@ gate-client = { git = "https://github.com/shepherd123456/gate-client", tag = "v0
 app-kit = { git = "https://github.com/shepherd123456/app-kit.git", tag = "v0.1.1" }
 # The developer tool shared by the projects on this computer (maintained by product_search).
 devtool = { git = "https://github.com/shepherd123456/devtool.git", tag = "v0.1.2" }
+# The polite HTTP client (robots.txt, pauses per host), maintained in its own repository.
+polite-fetch = { git = "https://github.com/shepherd123456/polite-fetch", tag = "v0.7.2" }
 
 [tool.uv.build-backend]
 module-name = ["garmin_routes"]
@@ -88,6 +90,7 @@ dev = [
     "devtool",
     "httpx",
     "pytest",
+    "requests",
     "ruff",
 ]
 

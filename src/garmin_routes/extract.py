@@ -24,27 +24,24 @@ import osmium
 import platformdirs
 import pyarrow as pa
 import pyarrow.parquet as pq
-import requests
 import shapely
+from polite_fetch import FetchError
 from rich.console import Console
 from rich.progress import (
     BarColumn,
-    DownloadColumn,
     MofNCompleteColumn,
     Progress,
     SpinnerColumn,
     TextColumn,
     TimeElapsedColumn,
     TimeRemainingColumn,
-    TransferSpeedColumn,
 )
 
-from garmin_routes import rules
+from garmin_routes import net, rules
 from garmin_routes.config import (
     GEOFABRIK_BASE_URL,
     GEOFABRIK_REGIONS,
     GREEN_TAGS,
-    USER_AGENT,
     normalize_tag_values,
 )
 from garmin_routes.exceptions import OverpassError
@@ -173,6 +170,9 @@ def resolve_geofabrik_region(
     )
 
 
+_MAX_EXTRACT_BYTES = 64 * 1024**3  # sanity limit; the biggest regional extracts are tens of GB
+
+
 class GeofabrikDownloader:
     """Downloads and caches Geofabrik .osm.pbf extracts in the user data directory."""
 
@@ -180,11 +180,9 @@ class GeofabrikDownloader:
         self,
         data_dir: Path | str | None = None,
         base_url: str = GEOFABRIK_BASE_URL,
-        user_agent: str = USER_AGENT,
     ) -> None:
         self._data_dir = get_data_dir(data_dir)
         self._base_url = base_url.rstrip("/")
-        self._user_agent = user_agent
 
     def ensure_extract(
         self,
@@ -214,46 +212,45 @@ class GeofabrikDownloader:
             )
 
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path = target.with_suffix(".pbf.part")
+        last_reported = 0.0
 
-        with requests.get(
-            url,
-            stream=True,
-            timeout=60,
-            headers={"User-Agent": self._user_agent},
-        ) as resp:
-            resp.raise_for_status()
-            total = int(resp.headers.get("Content-Length", 0)) or None
-            downloaded = 0
-            last_reported = 0.0
-            with Progress(
-                TextColumn("[bold blue]{task.description}"),
-                BarColumn(),
-                DownloadColumn(),
-                TransferSpeedColumn(),
-                TimeRemainingColumn(),
-            ) as progress:
-                task = progress.add_task(f"Downloading {slug}", total=total)
-                with tmp_path.open("wb") as fh:
-                    for chunk in resp.iter_content(chunk_size=1024 * 256):
-                        if chunk:
-                            fh.write(chunk)
-                            downloaded += len(chunk)
-                            progress.update(task, advance=len(chunk))
-                            if progress_cb is not None and total:
-                                frac = min(1.0, downloaded / total)
-                                if frac - last_reported >= 0.05:
-                                    last_reported = frac
-                                    progress_cb(
-                                        "data_download",
-                                        frac,
-                                        f"Downloading {slug}{size_hint} ({frac * 100:.0f}%)...",
-                                    )
+        def on_progress(done: int, total: int) -> None:
+            nonlocal last_reported
+            if progress_cb is None:
+                return
+            if total:
+                frac = min(1.0, done / total)
+                if frac - last_reported >= 0.05:
+                    last_reported = frac
+                    progress_cb(
+                        "data_download",
+                        frac,
+                        f"Downloading {slug}{size_hint} ({frac * 100:.0f}%)...",
+                    )
 
-        tmp_path.replace(target)
+        try:
+            # refresh: the server is asked (ETag), a 304 keeps the file; else the file is the cache.
+            net.fetcher().download(
+                url, target, max_bytes=_MAX_EXTRACT_BYTES, on_progress=on_progress
+            )
+        except FetchError as exc:
+            raise RuntimeError(_download_error_message(slug, exc)) from exc
         if progress_cb is not None:
             progress_cb("data_download", 1.0, f"Downloaded {slug}")
         return target
+
+
+def _download_error_message(slug: str, exc: FetchError) -> str:
+    """A reason for the user (Czech) instead of the library's technical text."""
+    reasons = {
+        "robots": "server Geofabrik neumožňuje automatické stahování (robots.txt)",
+        "dns": "adresa serveru Geofabrik se nedá přeložit, zkontrolujte připojení k internetu",
+        "timeout": "server Geofabrik neodpověděl včas",
+        "network": "spojení se serverem Geofabrik se přerušilo",
+        "rate_limited": "server Geofabrik chce chvíli počkat, zkuste to za chvíli",
+        "too_large": "soubor je větší, než je rozumné stahovat",
+    }
+    return f"Mapu {slug} se nepodařilo stáhnout: {reasons.get(exc.kind, str(exc))}."
 
 
 def _is_green_tags(tags: dict[str, str]) -> bool:

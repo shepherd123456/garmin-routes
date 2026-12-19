@@ -13,13 +13,10 @@ from unittest.mock import MagicMock, patch
 
 import geopandas as gpd
 import networkx as nx
-import osmnx as ox
-import requests
 import shapely
 from click.testing import CliRunner
 
 from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
-from garmin_routes.exceptions import OverpassError
 from garmin_routes.extract import LoopMapLoader, OsmExtractReader, OsmTileStore
 from garmin_routes.geocoding import NominatimGeocoder
 from garmin_routes.geometry import haversine
@@ -28,7 +25,7 @@ from garmin_routes.loops import LoopCandidate, LoopPlanner
 from garmin_routes.loops_cli import main as loops_main
 from garmin_routes.map_export import write_loops_map
 from garmin_routes.models import Coordinate, Route
-from garmin_routes.osm import OverpassClient, enrich_graph_attributes, make_cache_key
+from garmin_routes.osm import enrich_graph_attributes, make_cache_key
 from garmin_routes.show_cli import LocalMapServer
 from garmin_routes.show_cli import main as show_main
 
@@ -243,36 +240,6 @@ class LoopsAndExtractTests(unittest.TestCase):
         self.assertEqual(res.country_code, "at")
         _, kwargs = mock_geolocator.geocode.call_args
         self.assertNotIn("country_codes", kwargs)
-
-    def test_overpass_timeout_is_int_and_no_retry_on_read_timeout(self) -> None:
-        seen_timeouts: list[object] = []
-        seen_urls: list[str] = []
-
-        def fake_download(query: str, path: Path, timeout_s: int) -> None:
-            seen_timeouts.append(ox.settings.requests_timeout)
-            seen_urls.append(ox.settings.overpass_url)
-            raise requests.exceptions.ReadTimeout("timed out")
-
-        client = OverpassClient(
-            endpoints=(
-                "https://first.example/api/interpreter",
-                "https://second.example/api/interpreter",
-            ),
-            max_attempts=2,
-            backoff_min_s=0.0,
-            backoff_max_s=0.0,
-        )
-        with patch("garmin_routes.osm._download_overpass", side_effect=fake_download):
-            with self.assertRaises(OverpassError) as ctx:
-                client.fetch_map(self.start, 1000)
-
-        self.assertEqual(
-            seen_urls,
-            ["https://first.example/api", "https://second.example/api"],
-        )
-        self.assertTrue(all(type(t) is int and t == 90 for t in seen_timeouts))
-        self.assertIn("first.example", str(ctx.exception))
-        self.assertIn("second.example", str(ctx.exception))
 
     def test_loops_cli_writes_gpx_csv_and_map_without_opening_browser(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

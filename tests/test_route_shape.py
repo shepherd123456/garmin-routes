@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import geopandas as gpd
+import net_support
 import networkx as nx
 import numpy as np
 import pytest
@@ -380,30 +381,46 @@ def test_a_boardwalk_keeps_its_side_paths() -> None:
 
 
 
-class _Answer:
-    """What requests.post gives back: an OSM document with status 200."""
-
-    def __init__(self, body: str) -> None:
-        self.content = body.encode("utf-8")
-        self.status_code = 200
-
-    def raise_for_status(self) -> None:
-        return None
-
-
 def test_the_overpass_fallback_keeps_the_same_rules(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without downloaded map data the loops come from Overpass, under the very same rules."""
-    sent: list[str] = []
-
-    def fake_post(url: str, data: dict, headers: dict, timeout: int) -> _Answer:
-        sent.append(data["data"])
-        return _Answer(_zoo_map())
-
-    monkeypatch.setattr(osm.requests, "post", fake_post)
+    fake = net_support.install(monkeypatch, net_support.answer(_zoo_map()))
     client = osm.OverpassClient(endpoints=("https://overpass.invalid/api/interpreter",))
     graph, _ = client.fetch_map(_coord(4.5, 4.5), 2000)
     _check_zoo_graph(graph)
-    assert len(sent) == 1 and 'way["highway"]' in sent[0]
+    assert fake.urls == ["https://overpass.invalid/api/interpreter"]
+    assert 'way["highway"]' in fake.calls[0][2]["data"]["data"]
+
+
+def test_overpass_goes_on_with_the_next_address_after_a_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = net_support.install(
+        monkeypatch, net_support.failure("timeout"), net_support.answer(_zoo_map())
+    )
+    client = osm.OverpassClient(
+        endpoints=("https://first.invalid/api/interpreter", "https://second.invalid/api")
+    )
+    graph, _ = client.fetch_map(_coord(4.5, 4.5), 2000)
+    _check_zoo_graph(graph)
+    assert fake.urls == [
+        "https://first.invalid/api/interpreter",
+        "https://second.invalid/api/interpreter",
+    ]
+
+
+def test_overpass_fails_with_every_address_named_when_all_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    net_support.install(
+        monkeypatch, net_support.failure("timeout"), net_support.answer("busy", status=500)
+    )
+    client = osm.OverpassClient(
+        endpoints=("https://first.invalid/api/interpreter", "https://second.invalid/api")
+    )
+    with pytest.raises(OverpassError) as caught:
+        client.fetch_map(_coord(4.5, 4.5), 2000)
+    assert "first.invalid" in str(caught.value) and "second.invalid" in str(caught.value)
+    assert "HTTP 500" in str(caught.value)
 
 
 def test_the_overpass_query_asks_for_everything_the_rules_close() -> None:
@@ -433,10 +450,8 @@ def test_an_overpass_error_inside_a_good_answer_is_an_error(
         '<?xml version="1.0"?><osm version="0.6"><remark> runtime error: Query timed out '
         "</remark></osm>"
     )
-    monkeypatch.setattr(osm.requests, "post", lambda *_a, **_k: _Answer(timed_out))
-    client = osm.OverpassClient(
-        endpoints=("https://overpass.invalid/api/interpreter",), max_attempts=1
-    )
+    net_support.install(monkeypatch, net_support.answer(timed_out))
+    client = osm.OverpassClient(endpoints=("https://overpass.invalid/api/interpreter",))
     with pytest.raises(OverpassError, match="timed out"):
         client.fetch_map(_coord(4.5, 4.5), 2000)
 

@@ -5,8 +5,10 @@ from __future__ import annotations
 import gzip
 from pathlib import Path
 
+import net_support
 import numpy as np
 import pytest
+from polite_fetch import FetchError
 
 from garmin_routes.elevation import (
     ElevationSource,
@@ -93,3 +95,24 @@ def test_switch(monkeypatch: pytest.MonkeyPatch) -> None:
     assert enabled() is False
     monkeypatch.setenv("GARMIN_ROUTES_ELEVATION", "1")
     assert enabled() is True
+
+
+def test_a_tile_is_fetched_through_the_polite_fetcher_once_and_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = net_support.install(monkeypatch, net_support.answer(_ramp_tile()))
+    assert ElevationSource(tmp_path).at(49.5, 17.5) == pytest.approx(260.0)
+    # Another source (another job) and a second point: the tile comes from the disk.
+    assert ElevationSource(tmp_path).at(49.5, 17.0) == pytest.approx(200.0)
+    assert fake.urls == [
+        "https://elevation-tiles-prod.s3.amazonaws.com/skadi/N49/N49E017.hgt.gz"
+    ]
+
+
+def test_a_refused_or_failed_tile_download_means_no_height(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    net_support.install(monkeypatch, net_support.answer("nope", status=404))
+    assert ElevationSource(tmp_path).at(49.5, 17.5) is None
+    net_support.install(monkeypatch, FetchError("robots", kind="robots"))
+    assert ElevationSource(tmp_path / "other").at(49.5, 17.5) is None

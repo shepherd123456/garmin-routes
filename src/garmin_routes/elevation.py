@@ -17,12 +17,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
-import requests
+
+from garmin_routes import net
 
 logger = logging.getLogger(__name__)
 
 TILE_URL = "https://elevation-tiles-prod.s3.amazonaws.com/skadi/{ns}/{name}.hgt.gz"
-DOWNLOAD_TIMEOUT_S = 60.0
 RETRY_AFTER_FAILURE_S = 600.0  # a failed tile is not asked for again within ten minutes
 MEMORY_TILES = 4
 VOID = -32768
@@ -47,8 +47,9 @@ def tile_name(lat: float, lon: float) -> str:
 
 def _download(name: str) -> bytes:
     url = TILE_URL.format(ns=name[:3], name=name)
-    response = requests.get(url, timeout=DOWNLOAD_TIMEOUT_S)
-    response.raise_for_status()
+    response = net.fetcher().get(url)
+    if not response.ok or response.content is None:
+        raise OSError(f"HTTP {response.status} for elevation tile {name}")
     return response.content
 
 

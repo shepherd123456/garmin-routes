@@ -8,8 +8,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import networkx as nx
-import osmnx as ox
-import requests
 from click.testing import CliRunner
 
 from garmin_routes.cli import main
@@ -154,7 +152,7 @@ class RoutePlannerTests(unittest.TestCase):
             self.assertEqual(first.number_of_nodes(), second.number_of_nodes())
             self.assertEqual(first.number_of_edges(), second.number_of_edges())
 
-    def test_overpass_retry_and_endpoint_fallback(self) -> None:
+    def test_overpass_url_is_normalized(self) -> None:
         self.assertEqual(
             normalize_overpass_url("https://overpass.private.coffee/api/interpreter"),
             "https://overpass.private.coffee/api",
@@ -164,57 +162,15 @@ class RoutePlannerTests(unittest.TestCase):
             "https://overpass-api.de/api",
         )
 
-        resp_429 = requests.Response()
-        resp_429.status_code = 429
-        err_429 = requests.exceptions.HTTPError("429 Too Many Requests", response=resp_429)
-
-        seen_urls: list[str] = []
-        original_url = ox.settings.overpass_url
-
-        def fake_download(query: str, path: Path, timeout_s: int) -> None:
-            seen_urls.append(ox.settings.overpass_url)
-            if len(seen_urls) <= 2:
-                raise err_429
-            path.write_text(tiny_osm(self.pos(7, 7)), encoding="utf-8")
-
-        client = OverpassClient(
-            endpoints=(
-                "https://first.example/api/interpreter",
-                "https://second.example/api/interpreter",
-            ),
-            max_attempts=2,
-            backoff_min_s=0.0,
-            backoff_max_s=0.0,
-        )
-
-        with patch("garmin_routes.osm._download_overpass", side_effect=fake_download):
-            loaded, _ = client.fetch_map(self.pos(7, 7), 1000)
-
-        self.assertEqual(loaded.number_of_edges(), 2)
-        self.assertEqual(
-            seen_urls,
-            [
-                "https://first.example/api",
-                "https://first.example/api",
-                "https://second.example/api",
-            ],
-        )
-        self.assertEqual(ox.settings.overpass_url, original_url)
-
     def test_overpass_raises_when_all_endpoints_fail(self) -> None:
-        client = OverpassClient(
-            endpoints=("https://first.example/api/interpreter",),
-            max_attempts=2,
-            backoff_min_s=0.0,
-            backoff_max_s=0.0,
-        )
+        client = OverpassClient(endpoints=("https://first.example/api/interpreter",))
         with patch(
             "garmin_routes.osm._download_overpass",
             side_effect=RuntimeError("Server returned status code 503"),
         ) as mock_gfp:
             with self.assertRaises(OverpassError):
                 client.fetch_map(self.pos(7, 7), 1000)
-        self.assertEqual(mock_gfp.call_count, 2)
+        self.assertEqual(mock_gfp.call_count, 1)
 
     def test_cli_validation_and_help(self) -> None:
         runner = CliRunner()
