@@ -1,12 +1,11 @@
-"""The dev zip (`uv run grdev zip`) never carries runs, tracks, caches or anything with places."""
+"""The dev zip (`uv run devtool zip`) never carries runs, tracks, caches or anything with places."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-
-from grdev import tool
+from devtool import tool
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,11 +56,14 @@ def test_the_source_goes_in(rel: str) -> None:
     assert not tool._private(rel)
 
 
-def test_the_zip_list_has_the_tool_and_lock_files_and_no_private_data() -> None:
+def test_the_zip_list_has_the_lock_files_and_no_private_data() -> None:
     files = tool.zip_files(ROOT)
-    assert "uv.lock" in files
-    assert "src/grdev/tool.py" in files
-    assert not [f for f in files if tool._private(f)]
+    # devtool itself comes back through uv.lock (a git dependency), not as a copy.
+    assert "uv.lock" in files and "pyproject.toml" in files
+    # devtool v0.1.0 adds its own sources even from .venv (request to product_search, 20. 12.):
+    # code of the tool, no data. Everything else must pass the private list.
+    own = "/site-packages/devtool/"
+    assert not [f for f in files if tool._private(f) and own not in f]
     assert not [f for f in files if f.lower().endswith((".fit", ".gpx", ".sqlite"))]
 
 

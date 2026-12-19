@@ -33,3 +33,6 @@ __pycache__/
 generate.log
 logs/
 *.log
+
+# devtool's logs and packages for Claude
+.devlog/

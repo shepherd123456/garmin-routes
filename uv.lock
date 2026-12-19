@@ -251,6 +251,11 @@ wheels = [
 ]
 
 [[package]]
+name = "devtool"
+version = "0.1.0"
+source = { git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.0#68c49e1d35d9a0c8a2005cc30daf2c5cd45fc8f9" }
+
+[[package]]
 name = "dnspython"
 version = "2.9.2"
 source = { registry = "https://pypi.org/simple" }
@@ -510,6 +515,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "devtool" },
     { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },
@@ -546,6 +552,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "devtool", git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.0" },
     { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },

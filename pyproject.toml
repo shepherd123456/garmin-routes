@@ -44,8 +44,6 @@ garmin-loops = "garmin_routes.loops_cli:run"
 garmin-loops-show = "garmin_routes.show_cli:run"
 garmin-routes-web = "garmin_routes.api.main:run"
 garmin-tools = "garmin_routes.tools.cli:run"
-# The developer tool shared by the projects on this computer (copy of product_search's psdev).
-grdev = "grdev.tool:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
@@ -54,14 +52,16 @@ build-backend = "uv_build"
 [tool.uv.sources]
 # The AI gate's client, maintained by ai_gate (owner's decision 19. 12. 2026, SPOLUPRACE.md).
 gate-client = { git = "https://github.com/shepherd123456/gate-client", tag = "v0.2.0" }
+# The developer tool shared by the projects on this computer (maintained by product_search).
+devtool = { git = "https://github.com/shepherd123456/devtool.git", tag = "v0.1.0" }
 
 [tool.uv.build-backend]
-module-name = ["garmin_routes", "grdev"]
+module-name = ["garmin_routes"]
 
-# `uv run grdev zip` packs the project to bring it back on another computer (see src/grdev/tool.py).
-[tool.grdev]
+# `uv run devtool zip` packs the project to bring it back on another computer (see devtool's README).
+[tool.devtool]
 project = "garmin_routes"
-packages = ["garmin_routes", "grdev"]
+packages = ["garmin_routes"]
 outbox = "pro_claude_gr"
 pack = []
 accept = ["uv", "run", "python", "-m", "garmin_routes.tools.acceptance"]
@@ -82,6 +82,7 @@ restore = [
 
 [dependency-groups]
 dev = [
+    "devtool",
     "httpx",
     "pytest",
     "ruff",
@@ -89,8 +90,6 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-# A verbatim copy of the tool the projects share; product_search owns its style.
-extend-exclude = ["src/grdev"]
 target-version = "py312"
 
 [tool.ruff.lint]
