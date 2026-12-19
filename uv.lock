@@ -252,8 +252,8 @@ wheels = [
 
 [[package]]
 name = "devtool"
-version = "0.1.0"
-source = { git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.0#68c49e1d35d9a0c8a2005cc30daf2c5cd45fc8f9" }
+version = "0.1.1"
+source = { git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.1#dbca6a8e9ac9017c67d80ff7f7f6ba991a061234" }
 
 [[package]]
 name = "dnspython"
@@ -552,7 +552,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "devtool", git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.0" },
+    { name = "devtool", git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.1" },
     { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },

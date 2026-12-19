@@ -60,10 +60,8 @@ def test_the_zip_list_has_the_lock_files_and_no_private_data() -> None:
     files = tool.zip_files(ROOT)
     # devtool itself comes back through uv.lock (a git dependency), not as a copy.
     assert "uv.lock" in files and "pyproject.toml" in files
-    # devtool v0.1.0 adds its own sources even from .venv (request to product_search, 20. 12.):
-    # code of the tool, no data. Everything else must pass the private list.
-    own = "/site-packages/devtool/"
-    assert not [f for f in files if tool._private(f) and own not in f]
+    assert not [f for f in files if tool._private(f)]
+    assert not [f for f in files if f.startswith(".venv/")]
     assert not [f for f in files if f.lower().endswith((".fit", ".gpx", ".sqlite"))]
 
 
