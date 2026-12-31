@@ -1,0 +1,39 @@
+name: garmin_routes
+purpose: Generátor běžeckých okruhů z OpenStreetMap pro hodinky Garmin, který se učí z odběhnutých záznamů.
+port: 8004
+manager: session garmin_routes
+in_scope:
+  - "okruhy pro běh z dat OpenStreetMap (start, délka, typ trasy) a jejich vývoz do GPX pro hodinky"
+  - "pravidla tras a jejich zdroje (průchodnost, placené areály, úrovně u mostů, malé smyčky, značené trasy)"
+  - "mapová data zemí (výtahy Geofabrik, dlaždice, Overpass pro okolí startu) a výškopis"
+  - "nahrání odběhnutého záznamu (GPX, FIT), jeho rozbor a učení z něj"
+  - "hodnocení tras a běhů jazykovým modelem přes bránu, vždy bez poloh a názvů míst"
+  - "mapa a stránky webu pro zadání, výsledky a nahrání běhu"
+out_of_scope:
+  - "tréninkové plány, zdraví a tepová data -> heart_and_brain"
+  - "obecné stahování (pauzy, opakování, robots.txt) -> polite-fetch"
+  - "server, nastavení, zápis souborů, autority jako tvar -> app-kit"
+  - "komponenty, kostra webu, klient API -> web-kit"
+  - "volání AI, klíče modelů a útrata -> ai_gate přes gate-client"
+  - "nákup hodinek a vybavení -> product_search"
+data:
+  owns:
+    - "%LOCALAPPDATA%/garmin-routes/garmin-routes/jobs (zadání a vygenerované trasy)"
+    - "%LOCALAPPDATA%/garmin-routes/garmin-routes/runs a learning.sqlite (nahrané běhy a co se z nich aplikace naučila)"
+    - "%LOCALAPPDATA%/garmin-routes/garmin-routes/tiles a Cache (mapové dlaždice, grafy okolí, výškopis)"
+  reads:
+    - "OpenStreetMap: výtahy Geofabrik a Overpass API (ODbL)"
+    - "výškopis SRTM (dlaždice skadi), hledání adres Nominatim"
+    - "záznamy běhů, které majitel sám nahraje"
+  sensitive: true
+tech:
+  - Python 3.12+, uv
+  - FastAPI, uvicorn, pydantic
+  - osmium, networkx, osmnx, geopandas, pyarrow, scipy, numpy, scikit-learn, rtree
+  - gpxpy, fitdecode, leuvenmapmatching, geopy
+  - app-kit (web, awake, jsonfile, settings, authorities, testing)
+  - polite-fetch, gate-client, devtool
+  - pytest, ruff
+  - React 19, Vite, Tailwind 4, TypeScript, TanStack Query, react-router, zustand
+  - web-kit (ui, shell, app), MapLibre GL
+keywords: [běh, trasa, okruh, Garmin, hodinky, GPX, FIT, OpenStreetMap, OSM, mapa, výškopis, převýšení, záznam běhu, Overpass, Geofabrik]

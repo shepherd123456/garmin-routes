@@ -89,6 +89,7 @@ dev = [
     "devtool",
     "httpx",
     "pytest",
+    "pyyaml",
     "requests",
     "ruff",
 ]

@@ -532,6 +532,7 @@ dev = [
     { name = "devtool" },
     { name = "httpx" },
     { name = "pytest" },
+    { name = "pyyaml" },
     { name = "requests" },
     { name = "ruff" },
 ]
@@ -570,6 +571,7 @@ dev = [
     { name = "devtool", git = "https://github.com/shepherd123456/devtool.git?tag=v0.1.2" },
     { name = "httpx" },
     { name = "pytest" },
+    { name = "pyyaml" },
     { name = "requests" },
     { name = "ruff" },
 ]
