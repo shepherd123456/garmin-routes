@@ -29,5 +29,7 @@ def _no_ambient_ai_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     # Elevation tiles would be downloaded; tests that want elevation pass a fake source.
     monkeypatch.setenv("GARMIN_ROUTES_ELEVATION", "0")
+    # State borders would be asked for at Overpass; tests that want them pass a fake source.
+    monkeypatch.setenv("GARMIN_ROUTES_BORDERS", "0")
     # A real CARTO key in the developer's .env must not leak into the tests.
     monkeypatch.setenv("GARMIN_ROUTES_CARTO_KEY", "")

@@ -29,6 +29,13 @@ from garmin_routes.api.storage import (
     write_status,
     write_tile_status,
 )
+from garmin_routes.borders import (
+    BORDERS_UNKNOWN,
+    BorderSource,
+    apply_borders,
+    missing_crossing_warnings,
+)
+from garmin_routes.borders import enabled as borders_enabled
 from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
 from garmin_routes.diagnostics import say
 from garmin_routes.elevation import ElevationSource, route_climb
@@ -178,6 +185,7 @@ def _build_routes_geojson(
     results: list[LoopResult],
     namings: dict[str, RouteNaming] | None = None,
     climbs: list[tuple[float, float] | None] | None = None,
+    warnings: Sequence[str] = (),
 ) -> RoutesGeoJson:
     start_feature = StartFeature(
         geometry=PointGeometry(coordinates=[request.start.lon, request.start.lat]),
@@ -225,6 +233,7 @@ def _build_routes_geojson(
                     recommended=(idx - 1 in best) if best else None,
                     ascent_m=round(climb[0]) if climb else None,
                     descent_m=round(climb[1]) if climb else None,
+                    crosses_border=res.crosses_border,
                     code=naming.code if naming else None,
                     title=naming.title if naming else None,
                     landmarks=naming.landmarks if naming else [],
@@ -233,7 +242,11 @@ def _build_routes_geojson(
             )
         )
     min_width = float(request.min_path_width_m or 0.0)
-    return RoutesGeoJson(features=features, min_path_width_m=min_width if min_width > 0 else None)
+    return RoutesGeoJson(
+        features=features,
+        min_path_width_m=min_width if min_width > 0 else None,
+        warnings=list(warnings),
+    )
 
 
 def _timing_line(job_id: str, started: float, marks: dict[str, float], total_s: float) -> str:
@@ -258,6 +271,7 @@ def execute_job(
     map_data_dir: Path | None = None,
     cache_dir: Path | None = None,
     elevation_factory: Callable[[Path], ElevationSource | None] | None = None,
+    border_factory: Callable[[Path], BorderSource | None] | None = None,
     register_routes: bool = True,
 ) -> None:
     """Execute a route-generation job and persist status, GPX, GeoJSON, and ZIP artifacts.
@@ -339,18 +353,37 @@ def execute_job(
             else LoopMapLoader(data_dir=resolved_map_data_dir, cache_dir=resolved_cache_dir)
         )
 
+        border_source = (
+            border_factory(resolved_cache_dir)
+            if border_factory is not None
+            else (BorderSource(resolved_cache_dir) if borders_enabled() else None)
+        )
+        borders = None if border_source is None else border_source.load(start_coord, radius_m)
+        borders_failed = border_source is not None and borders is None
+        # A country's tiles end at its border: a loop over it needs the map of both sides.
+        both_sides_wanted = borders is not None and borders.crossable(start_coord, radius_m)
+
         graph = None
         tiles_ready = getattr(loader, "tiles_ready", None)
-        if (
+        tiles_missing = (
             country_slug is not None
             and tiles_ready is not None
             and not tiles_ready(request.start.country_code)
-        ):
+        )
+        # The map from Overpass spans the border: when nobody knows where the border runs, the
+        # job rather waits for the map of the country alone (and says so, BORDERS_UNKNOWN).
+        if both_sides_wanted or (tiles_missing and not borders_failed):
             # The country's map is not built yet (about 20 minutes, once): the runner does not
             # wait for it. The surroundings come straight from Overpass (the same rules), the
             # country is built in the background by the runner (ProcessJobRunner.submit).
             try:
-                report("graph", 0.08, "Stahuji mapu okolí startu (mapa celé země se chystá)...")
+                report(
+                    "graph",
+                    0.08,
+                    "Stahuji mapu okolí startu (mapa celé země se chystá)..."
+                    if tiles_missing
+                    else "Stahuji mapu obou stran hranice...",
+                )
                 graph, _ = loader.load(
                     center=start_coord,
                     radius_m=radius_m,
@@ -362,6 +395,7 @@ def execute_job(
                 logger.warning("Quick map failed; waiting for the tiles", exc_info=True)
                 graph = None
 
+        both_sides = graph is not None
         if graph is not None:
             pass
         elif country_slug is not None:
@@ -385,6 +419,8 @@ def execute_job(
                 progress_cb=on_core_progress,
             )
 
+        if borders:
+            graph = apply_borders(graph, borders, request.start.country_code)
         marks["graph"] = time.perf_counter()
         registry: RouteRegistry | None = None
         if register_routes:
@@ -443,6 +479,14 @@ def execute_job(
                     width_limit_hint(request.min_path_width_m, request.avoid_soft_surfaces)
                 )
             raise RoutingError("No loops could be generated within the requested tolerance.")
+
+        warnings = [BORDERS_UNKNOWN] if borders_failed else []
+        far = [r for r in results if r.profile == LoopProfile.FAR]
+        if borders and LoopProfile.FAR in profiles and not any(r.crosses_border for r in far):
+            reach_m = 0.5 * request.max_km * 1000.0 * (1.0 + request.tolerance)
+            warnings += missing_crossing_warnings(
+                graph, start_coord, reach_m, both_sides=both_sides or not both_sides_wanted
+            )
 
         report("export", 0.92, "Writing GPX and GeoJSON files...")
         gpx_dir = job_dir / "gpx"
@@ -503,7 +547,7 @@ def execute_job(
         if elevation_source is not None:
             report("export", 0.95, "Počítám převýšení…")
         climbs = _route_climbs(results, elevation_source)
-        geojson = _build_routes_geojson(job_id, request, results, namings, climbs)
+        geojson = _build_routes_geojson(job_id, request, results, namings, climbs, warnings)
         write_routes_geojson(job_dir, geojson)
 
         if registry is not None:

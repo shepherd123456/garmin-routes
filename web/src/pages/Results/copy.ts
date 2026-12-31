@@ -1,3 +1,4 @@
+import { plural } from "@kit"
 import type { RouteProfile } from "@/stores/ui"
 
 export const RESULTS_COPY = {
@@ -104,11 +105,8 @@ export const RESULTS_COPY = {
         : `Pozor: na trase zůstaly malé smyčky (${count}), bez nich se okruh najít nepodařilo`,
     expectedStop: (seconds: number) => `Odhad zdržení na křižovatkách: ${Math.round(seconds)} s`,
     learnedItems: (count: number) =>
-      count === 1
-        ? "Zohledněn 1 poznatek z dřívějších běhů"
-        : count < 5
-          ? `Zohledněny ${count} poznatky z dřívějších běhů`
-          : `Zohledněno ${count} poznatků z dřívějších běhů`,
+      `${plural(count, "Zohledněn", "Zohledněny", "Zohledněno")} ${count} ` +
+      `${plural(count, "poznatek", "poznatky", "poznatků")} z dřívějších běhů`,
   },
   runDialog: {
     title: "Jdeme běžet",
@@ -130,13 +128,8 @@ export const RESULTS_COPY = {
 } as const
 
 export function formatRoutesCountHeadline(count: number): string {
-  if (count === 1) {
-    return "Nalezena 1 trasa"
-  }
-  if (count >= 2 && count <= 4) {
-    return `Nalezeny ${count} trasy`
-  }
-  return `Nalezeno ${count} tras`
+  const found = plural(count, "Nalezena", "Nalezeny", "Nalezeno")
+  return `${found} ${count} ${plural(count, "trasa", "trasy", "tras")}`
 }
 
 /** "Min. šířka cest: 1,5 m" for the width the job asked for. */

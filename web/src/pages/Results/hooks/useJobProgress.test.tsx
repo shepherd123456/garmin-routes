@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, renderHook } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fetchJobStatus, type JobStatus } from "@/lib/api"
+import { fakeEventSource, type FakeEventSource } from "web-kit/test/fakeEventSource.ts"
 import { RECONNECT_DELAY_MS, useJobProgress } from "./useJobProgress"
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -15,32 +17,28 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   })),
 }))
 
-class FakeEventSource {
-  static made: FakeEventSource[] = []
-  onmessage: ((event: MessageEvent<string>) => void) | null = null
-  onerror: (() => void) | null = null
-  closed = false
-  url: string
-  constructor(url: string) {
-    this.url = url
-    FakeEventSource.made.push(this)
-  }
-  addEventListener() {}
-  close() {
-    this.closed = true
-  }
-}
-
 function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>
 }
 
+const RUNNING: JobStatus = {
+  state: "running",
+  phase: "routing",
+  progress: 0.6,
+  message: "Hledám okruhy",
+  error: null,
+}
+
+const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+
 describe("useJobProgress", () => {
+  let streams: FakeEventSource[]
+
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    FakeEventSource.made = []
-    vi.stubGlobal("EventSource", FakeEventSource)
+    vi.mocked(fetchJobStatus).mockClear()
+    streams = fakeEventSource()
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -49,17 +47,42 @@ describe("useJobProgress", () => {
 
   it("listens again after the event stream breaks while the job still runs", async () => {
     renderHook(() => useJobProgress("job1"), { wrapper })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10)
-    })
-    expect(FakeEventSource.made).toHaveLength(1)
+    await wait(10)
+    expect(streams).toHaveLength(1)
+    expect(streams[0].url).toBe("/api/jobs/job1/events")
+    expect(fetchJobStatus).toHaveBeenCalledTimes(1)
 
-    await act(async () => {
-      FakeEventSource.made[0].onerror?.()
-      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS + 10)
-    })
-    expect(FakeEventSource.made[0].closed).toBe(true)
-    expect(FakeEventSource.made.length).toBeGreaterThanOrEqual(2)
-    expect(FakeEventSource.made.at(-1)?.closed).toBe(false)
+    act(() => streams[0].fail())
+    await wait(10)
+    expect(streams[0].closed).toBe(true)
+    expect(fetchJobStatus).toHaveBeenCalledTimes(2)
+
+    await wait(RECONNECT_DELAY_MS)
+    expect(streams).toHaveLength(2)
+
+    // The pause stays the same for the next drop.
+    act(() => streams[1].fail())
+    await wait(RECONNECT_DELAY_MS + 10)
+    expect(streams).toHaveLength(3)
+    expect(streams[2].closed).toBe(false)
+  })
+
+  it("shows the streamed status, skips a broken event and closes once the job is done", async () => {
+    const { result } = renderHook(() => useJobProgress("job1"), { wrapper })
+    await wait(10)
+
+    act(() => streams[0].emit("status", RUNNING))
+    await wait(10)
+    expect(result.current.status?.progress).toBe(0.6)
+
+    act(() => streams[0].emit("status", { nonsense: true }))
+    await wait(10)
+    expect(result.current.status?.progress).toBe(0.6)
+
+    act(() => streams[0].emit("status", { ...RUNNING, state: "done", progress: 1 }))
+    await wait(RECONNECT_DELAY_MS + 10)
+    expect(result.current.status?.state).toBe("done")
+    expect(streams).toHaveLength(1)
+    expect(streams[0].closed).toBe(true)
   })
 })

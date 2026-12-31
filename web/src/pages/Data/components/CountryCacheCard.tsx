@@ -1,6 +1,7 @@
 import { RefreshCw } from "lucide-react"
 import type { TileCacheStatus } from "@/lib/api"
 import { copy } from "@/lib/copy"
+import { dateTime } from "@kit"
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, cn } from "@ui"
 interface CountryCacheCardProps {
   item: TileCacheStatus
@@ -43,10 +44,7 @@ export function staleMapDays(
 }
 
 function formatDate(iso: string | null | undefined): string {
-  if (!iso) return copy.data.unknownDate
-  const parsed = new Date(iso)
-  if (Number.isNaN(parsed.getTime())) return iso
-  return parsed.toLocaleString("cs-CZ")
+  return dateTime(iso, { seconds: true, empty: copy.data.unknownDate })
 }
 
 export function CountryCacheCard({ item, isRefreshing, onRequestRefresh }: CountryCacheCardProps) {

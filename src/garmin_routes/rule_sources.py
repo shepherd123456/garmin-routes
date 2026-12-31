@@ -21,6 +21,8 @@ ROLES = {"map": "community", "law": "standards"}
 _WIKI = "https://wiki.openstreetmap.org/wiki/"
 _WIKI_LICENCE = "CC BY-SA 2.0 (OSM Wiki)"
 _CHECKED = "2026-12-19"
+_CHECKED_BORDERS = "2026-12-31"
+_EU_LICENCE = "© Evropská unie; podmínky dalšího užití neověřeny, citován jen fakt"
 
 AUTHORITIES: dict[str, Authority] = with_ids({
     "osm_access": Authority(
@@ -246,6 +248,52 @@ AUTHORITIES: dict[str, Authority] = with_ids({
         "úřední dílo, autorskoprávně nechráněné (§ 3 písm. a) zák. 121/2000 Sb.)",
         _CHECKED,
     ),
+    "schengen_borders_code_5": Authority(
+        "Nařízení (EU) 2016/399 (Schengenský hraniční kodex), čl. 5",
+        "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32016R0399",
+        "law",
+        "Vnější hranice lze překročit jen na hraničních přechodech a v jejich stanovené provozní "
+        "době (odst. 1); výjimky jen s povolením a v nouzi (odst. 2), jinde hrozí sankce "
+        "(odst. 3). Shodně konsolidované znění k 10. 7. 2024.",
+        _EU_LICENCE,
+        _CHECKED_BORDERS,
+    ),
+    "schengen_borders_code_22": Authority(
+        "Nařízení (EU) 2016/399 (Schengenský hraniční kodex), čl. 22",
+        "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32016R0399",
+        "law",
+        "Vnitřní hranice lze překročit na kterémkoli místě bez hraniční kontroly osob, bez "
+        "ohledu na státní příslušnost.",
+        _EU_LICENCE,
+        _CHECKED_BORDERS,
+    ),
+    "eu_countries": Authority(
+        "Evropská unie: země EU (údaj „Schengen area member since“)",
+        "https://european-union.europa.eu/principles-countries-history/eu-countries_en",
+        "institution",
+        "U 25 zemí EU uvádí členství v schengenském prostoru; u Irska a Kypru ne.",
+        _EU_LICENCE,
+        _CHECKED_BORDERS,
+    ),
+    "eu_schengen_area": Authority(
+        "Evropská komise: Schengen area",
+        "https://home-affairs.ec.europa.eu/policies/schengen/schengen-area_en",
+        "institution",
+        "29 zemí: 25 států EU a Island, Norsko, Švýcarsko a Lichtenštejnsko; na hranicích Kypru "
+        "kontroly zatím trvají, Irsko se neúčastní (stránka z 27. 5. 2025).",
+        _EU_LICENCE,
+        _CHECKED_BORDERS,
+    ),
+    "osm_border_control": Authority(
+        "OSM Wiki: Tag:barrier=border_control",
+        _WIKI + "Tag:barrier%3Dborder_control",
+        "map",
+        "Kontrolní stanoviště na mezinárodní hranici (uzel, cesta nebo plocha), v místě "
+        "kontroly, ne na čáře hranice; foot=* patří k užitečným doplňkům. "
+        "amenity=border_control wiki nedoporučuje (nejasný význam), proto se nečte.",
+        _WIKI_LICENCE,
+        _CHECKED_BORDERS,
+    ),
     "owner_2026_12_16": Authority(
         "Požadavek majitele (16. 12. 2026)",
         "docs/NAPOTOM.md",
@@ -383,6 +431,20 @@ RULE_SOURCES: dict[str, RuleSource] = {
     "rules.TRAIL_ROUTES": RuleSource(
         ("osm_route_hiking", "kct"),
         "Značené pěší trasy jsou relace route=hiking a route=foot; v Česku je značí KČT.",
+    ),
+    # ------------------------------------------------------------ rules.py: state borders
+    "rules.SCHENGEN_STATES": RuleSource(
+        ("schengen_borders_code_22", "eu_countries", "eu_schengen_area"),
+        "Mezi dvěma z těchto států se hranice smí přejít kdekoli. Jiná nebo neznámá země "
+        "znamená vnější hranici (náš opatrný výklad, i pro Monako, San Marino a Vatikán).",
+    ),
+    "rules.BORDER_CONTROL_BARRIERS": RuleSource(
+        ("schengen_borders_code_5", "osm_border_control"),
+        "Vnější hranice jen na hraničním přechodu, který mapa zná a který chodce nezakazuje "
+        "(foot, access). Provozní dobu ani doklady aplikace nehlídá.",
+    ),
+    "rules.BORDER_CONTROL_NEAR_M": own(
+        "Cesta vede přes hraniční přechod, když projde do 50 m od jeho stanoviště v mapě."
     ),
     # ------------------------------------------------------------ route_check.py: small loops
     "route_check.SMALL_LOOP_MIN_M": RuleSource(

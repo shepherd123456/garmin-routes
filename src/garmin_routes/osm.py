@@ -130,6 +130,11 @@ class OverpassClient:
         return graph, green_gdf
 
 
+    def query_json(self, query: str) -> dict[str, Any]:
+        """Answer of an [out:json] query, from the first server that gives a complete one."""
+        return self._run_with_fallback(_overpass_json, query)
+
+
 def _regex(values: Iterable[str]) -> str:
     return "^(" + "|".join(sorted(re.escape(v) for v in values)) + ")$"
 
@@ -170,8 +175,8 @@ def overpass_map_query(center: Coordinate, radius_m: int, timeout_s: int) -> str
     )
 
 
-def _download_overpass(base_url: str, query: str, path: Path) -> None:
-    """POST the query to one Overpass server (base url without /interpreter) into path."""
+def _post_overpass(base_url: str, query: str) -> bytes:
+    """POST the query to one Overpass server (base url without /interpreter)."""
     try:
         response = net.overpass_fetcher().post(
             f"{base_url.rstrip('/')}/interpreter", data={"data": query}
@@ -180,7 +185,24 @@ def _download_overpass(base_url: str, query: str, path: Path) -> None:
         raise OverpassError(_fetch_error_message(exc)) from exc
     if not response.ok:
         raise OverpassError(f"Overpass odpověděl HTTP {response.status}")
-    body = response.content if response.content is not None else response.text.encode()
+    return response.content if response.content is not None else response.text.encode()
+
+
+def _overpass_json(base_url: str, query: str) -> dict[str, Any]:
+    try:
+        data = json.loads(_post_overpass(base_url, query))
+    except ValueError as exc:
+        raise OverpassError("Overpass did not return JSON") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
+        raise OverpassError("Overpass did not return OSM data")
+    remark = str(data.get("remark") or "")
+    if "error" in remark.lower():  # a timeout or memory limit inside a 200 response
+        raise OverpassError(remark.strip()[:200])
+    return data
+
+
+def _download_overpass(base_url: str, query: str, path: Path) -> None:
+    body = _post_overpass(base_url, query)
     # Overpass reports a timeout or memory limit inside a 200 response.
     remark = re.search(rb"<remark>(.*?)</remark>", body[:4096] + body[-4096:], re.S)
     if remark and b"error" in remark.group(1).lower():
@@ -237,7 +259,7 @@ def annotate_edge_width(data: dict[str, Any]) -> None:
     data["soft_surface"] = is_soft_surface(data)
 
 
-def _edge_linestring(
+def edge_linestring(
     graph: nx.MultiDiGraph | nx.Graph, u: int, v: int, data: dict[str, Any]
 ) -> shapely.LineString:
     geom = data.get("geometry")
@@ -267,12 +289,12 @@ def enrich_graph_attributes(
         for u, v, _, data in graph.edges(keys=True, data=True):
             data["unpaved"] = is_unpaved_edge(data)
             annotate_edge_width(data)
-            edge_records.append((data, _edge_linestring(graph, u, v, data)))
+            edge_records.append((data, edge_linestring(graph, u, v, data)))
     else:
         for u, v, data in graph.edges(data=True):
             data["unpaved"] = is_unpaved_edge(data)
             annotate_edge_width(data)
-            edge_records.append((data, _edge_linestring(graph, u, v, data)))
+            edge_records.append((data, edge_linestring(graph, u, v, data)))
 
     if not edge_records:
         elapsed = time.perf_counter() - t0
