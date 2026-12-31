@@ -77,6 +77,8 @@ class ProcessJobRunner:
         self._executor: Executor | None = None
         # Country map builds run beside the jobs, never in front of them.
         self._build_executor: Executor | None = None
+        # Only the real server (api/main.py) switches this on: a build downloads a country.
+        self.auto_build = False
         self._lock = threading.Lock()
         self._active_countries: set[str] = set()
 
@@ -113,7 +115,7 @@ class ProcessJobRunner:
 
     def _build_country_in_background(self, country_code: str | None) -> None:
         """Start the country's map build when it has none, so the next job finds it ready."""
-        if not country_code:
+        if not country_code or not self.auto_build:
             return
         try:
             slug, region_path, approx_size = resolve_country_region(country_code)

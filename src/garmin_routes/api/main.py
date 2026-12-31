@@ -31,9 +31,12 @@ def run() -> None:
             file=sys.stderr,
         )
     app = create_app(settings=settings)
-    warm = getattr(app.state.job_runner, "warm", None)
-    if warm is not None:
-        warm()
+    runner = app.state.job_runner
+    if hasattr(runner, "warm"):
+        # The real server: the worker starts now, and a country without a map is built beside
+        # the first job that needs it.
+        runner.auto_build = True
+        runner.warm()
     if settings.public:
         uvicorn.run(app, host=settings.host, port=settings.port)
     else:

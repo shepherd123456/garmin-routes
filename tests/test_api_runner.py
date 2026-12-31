@@ -1095,6 +1095,13 @@ def test_a_job_in_a_country_without_a_map_starts_its_build_beside_the_job(tmp_pa
         job_task_fn=lambda job_id, *rest: ran.append(job_id),
         data_task_fn=lambda slug, *rest: built.append(slug),
     )
+    request_cz = JobCreateRequest(
+        start=StartPoint(lat=10.0, lon=20.0, label="Start", country_code="cz"), min_km=5, max_km=6
+    )
+    (settings.jobs_dir / "job0").mkdir(parents=True)
+    runner.submit("job0", request_cz, settings.jobs_dir / "job0")
+    assert built == [], "off by default: only the real server builds countries by itself"
+    runner.auto_build = True
     request = JobCreateRequest(
         start=StartPoint(lat=10.0, lon=20.0, label="Start", country_code="sk"),
         min_km=5,
@@ -1104,7 +1111,7 @@ def test_a_job_in_a_country_without_a_map_starts_its_build_beside_the_job(tmp_pa
     job_dir.mkdir(parents=True)
     runner.submit("job1", request, job_dir)
     runner.shutdown(wait=True)
-    assert ran == ["job1"] and built == ["europe_slovakia"]
+    assert ran == ["job0", "job1"] and built == ["europe_slovakia"]
     assert len(pools) == 2, "the build has its own pool, so jobs do not queue behind it"
 
     # With the map ready nothing is built again.
