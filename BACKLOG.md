@@ -5,18 +5,30 @@ aplikaci > zadání > generalizace do knihoven > nezávislá kontrola > refaktor
 Hotové se škrtá a přesouvá dolů; session si frontu doplňuje sama.
 
 ## Teď
-**STAV PŘI VYPNUTÍ 31. 12. 17:28 (čti první):** rozdělaná práce dvou podagentů je ve větvi `wip/2026-12-31`
-(jeden commit nad hlavní větví, NEotestovaný celek): (a) trasy přes hranici, backend (`borders.py`,
-`tests/test_borders.py`, změny v `loops.py`, `rules.py`, `route_check.py`, `osm.py`, `extract.py`, `worker.py`,
-`schemas.py`, `rule_sources.py`); (b) web-kit v0.23.0 ve `web/` (`useJobEvents`, knihovní `useThemeSync`, …).
-Další krok: `git checkout main && git merge --squash origin/wip/2026-12-31` (nebo cherry-pick po částech), pak
-`uv run --no-sync ruff check src tests`, testy `tests/test_borders.py tests/test_loops.py tests/test_api_runner.py
-tests/test_rule_sources.py tests/test_acceptance.py`, ve `web/` `npm install`, `npx tsc -b`, `npm test`, `npm run
-build`; teprve potom celá sada přes heavy.ps1, dvě slepé kontroly (Fable + Opus) pravidla hranic, commit, push,
-restart. Server běží na 616e52f; commity c5623d1 (rychlejší start úlohy) a 490045d jsou v hlavní větvi, ale
-NENASAZENÉ: po startu notebooku `restart-server.ps1 -Name garmin_routes`. Mapy Rakouska a Polska se nestavěly:
-`heavy.ps1 -Big -MinFreeGB 4 -Cmd "uv run --no-sync python -m garmin_routes.tools.prebuild at pl"`; po stavbě
-smazat stažený výtah a nechat jen datum, velikost a součet (pokyn správy, zatím nenapsáno).
+**STAV PŘI VYPNUTÍ 31. 12. 2026 (čti první).** Pracovní složka je čistá hlavní větev. Rozdělaná práce je ve větvi
+`origin/wip/2026-12-31` (jeden commit 6f9fdcc nad hlavní větví). Postup po zapnutí:
+1. `restart-server.ps1 -Name garmin_routes` (nasadí c5623d1 rychlejší start úlohy a 490045d pojistku stavby map).
+2. **Trasy přes hranici (backend, hotový kód, vlastní testy zelené: test_borders 34, rule_sources, acceptance,
+   route_shape, terrain; celá sada NEběžela; navíc 31. 12. prošlo test_loops, test_api_runner, test_learn_planner, test_public_mode: 107 testů):** `git merge --squash origin/wip/2026-12-31` jen pro `src/ tests/ docs/`
+   (web zvlášť, bod 3), celá sada přes heavy.ps1, pak DVĚ slepé kontroly (Fable + Opus) `borders.py`, nové části
+   `loops.py` a `route_check.py`. Před nasazením opravit známé díry: (a) pravidlo 50 m měří vzdálenost cesty od
+   kontrolního bodu, ne místo, kde cesta protíná čáru: omezit i vzdálenost bodu od průsečíku; (b) když dotaz na
+   hranice selže a mapa jde z Overpass, graf není filtrovaný: úlohu u vnější hranice raději ukončit chybou nebo
+   vyřadit vše za čárou naslepo; (c) chybějící `foot` u přechodu se bere jako průchozí: přechody u majitelova
+   startu ověřit ručně na webu (otevírací doba, pěší). Pak jedna skutečná úloha „co nejdál“ u vnitřní hranice.
+   Zbývá: web ukáže `crosses_border` a `warnings` (+ `npm run gen:api`), `GARMIN_ROUTES_BORDERS` do `.env.example`,
+   rozbor běhu přes hranici (`learning/analysis.py` čte dlaždice jedné země), slučování dlaždic dvou zemí místo
+   Overpass, seznam Schengenu (29 států k 27. 5. 2025; Kypr míří na 2027).
+3. **web-kit v0.23.0 (kód přepsaný, knihovna NEnainstalovaná):** z větve vzít `web/`, pak
+   `heavy.ps1 -Cmd "cd /d C:\Users\ppast\Desktop\etc\garmin_routes\web && npm install && npx tsc -b && npm test && npm run build"`,
+   zkontrolovat, že `package-lock.json` ukazuje na v0.23.0. Žádosti pro správce web-kit (zapsat do SPOLUPRACE.md):
+   datum bez času v místním pásmu, `num` s nejvýše N desetinnými místy, vlastní text chyby 422 v `unwrap` a
+   `uploadFile`, `formatDuration`, `FriendlyErrorCard`. Chybná čeština „Čeká na záznam: 3 tras“ v copy.ts opravit.
+   Pozor: kopie `%TEMP%\claude\s\056642871832\scratchpad\kitcheck` má v `node_modules` junctiony do skutečného
+   `web\node_modules`: nemazat rekurzivně přes odkazy (nejdřív `rmdir` junctionů).
+4. Mapy Rakouska a Polska se nestavěly: `heavy.ps1 -Big -MinFreeGB 4 -Cmd "uv run --no-sync python -m
+   garmin_routes.tools.prebuild at pl"`; po stavbě smazat stažený výtah a nechat jen datum, velikost a součet
+   (pokyn správy, zatím nenapsáno; `OsmTileStore.is_valid` dnes výtah potřebuje).
 
 00. **Trasa přes hranici v profilu „co nejdál“** (majitel 31. 12.): aspoň jeden okruh vede do sousední země a
    zpět (ideálně po zpevněné cestě). Návrh: (1) čára hranice z OSM (`boundary=administrative`, `admin_level=2`)
