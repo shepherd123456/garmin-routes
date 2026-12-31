@@ -1387,6 +1387,15 @@ class LoopMapLoader:
         self._tile_store = tile_store or OsmTileStore(data_dir=self._data_dir)
         self._cache_dir = get_cache_dir(cache_dir)
 
+    def tiles_ready(self, country_code: str | None) -> bool:
+        """True when the country's tile cache is built, so a load needs no long build first."""
+        try:
+            region_path, _ = resolve_geofabrik_region(country_code, None)
+        except ValueError:
+            return False
+        slug = region_path.strip("/").replace("/", "_")
+        return self._tile_store.has_cache(self._tile_store.tile_dir_for_slug(slug))
+
     def _tile_graph_cache_path(
         self,
         sorted_tile_ids: tuple[tuple[int, int], ...],

@@ -9,6 +9,7 @@ from concurrent.futures import BrokenExecutor, Executor, Future, ProcessPoolExec
 from pathlib import Path
 from typing import Any
 
+from garmin_routes.api.locks import resolve_country_region
 from garmin_routes.api.schemas import JobCreateRequest, JobStatus
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import (
@@ -69,6 +70,8 @@ class ProcessJobRunner:
         self._data_task_fn = data_task_fn
         self._analysis_task_fn = analysis_task_fn
         self._executor: Executor | None = None
+        # Country map builds run beside the jobs, never in front of them.
+        self._build_executor: Executor | None = None
         self._lock = threading.Lock()
         self._active_countries: set[str] = set()
 
@@ -90,9 +93,28 @@ class ProcessJobRunner:
                 broken.shutdown(wait=False, cancel_futures=True)
             return self._get_executor().submit(fn, *args)
 
+    def _get_build_executor(self) -> Executor:
+        with self._lock:
+            if self._build_executor is None:
+                self._build_executor = self._executor_factory()
+            return self._build_executor
+
+    def _build_country_in_background(self, country_code: str | None) -> None:
+        """Start the country's map build when it has none, so the next job finds it ready."""
+        if not country_code:
+            return
+        try:
+            slug, region_path, approx_size = resolve_country_region(country_code)
+            if (self._settings.tiles_dir / slug / "manifest.json").is_file():
+                return
+            self.submit_data_build(slug, region_path, approx_size)
+        except Exception:  # noqa: BLE001 - the job itself must not fail on this
+            logger.warning("Could not start the map build for %s", country_code, exc_info=True)
+
     def submit(self, job_id: str, request: JobCreateRequest, job_dir: Path) -> None:
         """Clean up expired jobs and schedule `job_id` on the worker pool."""
         cleanup_expired_jobs(self._settings)
+        self._build_country_in_background(request.start.country_code)
         try:
             future = self._submit(
                 self._job_task_fn,
@@ -189,7 +211,7 @@ class ProcessJobRunner:
                 "building",
                 f"Queued tile cache build for {region_path} (about 20 minutes, once)...",
             )
-            future = self._submit(
+            future = self._get_build_executor().submit(
                 self._data_task_fn,
                 country,
                 region_path,
@@ -215,7 +237,8 @@ class ProcessJobRunner:
     def shutdown(self, wait: bool = False) -> None:
         """Shut down the underlying worker pool if it was started."""
         with self._lock:
-            executor = self._executor
-            self._executor = None
-        if executor is not None:
-            executor.shutdown(wait=wait)
+            executors = [self._executor, self._build_executor]
+            self._executor = self._build_executor = None
+        for executor in executors:
+            if executor is not None:
+                executor.shutdown(wait=wait)

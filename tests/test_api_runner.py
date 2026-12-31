@@ -1076,3 +1076,88 @@ def test_the_worker_process_writes_utf8_to_its_console() -> None:
         assert executor._initializer is utf8_console
     finally:
         executor.shutdown(wait=False)
+
+
+def test_a_job_in_a_country_without_a_map_starts_its_build_beside_the_job(tmp_path: Path) -> None:
+    """The runner never waits ~20 minutes for a country build: it runs in its own pool."""
+    built: list[str] = []
+    ran: list[str] = []
+    pools: list[ThreadPoolExecutor] = []
+
+    def factory() -> ThreadPoolExecutor:
+        pools.append(ThreadPoolExecutor(max_workers=1))
+        return pools[-1]
+
+    settings = Settings(data_dir=tmp_path)
+    runner = ProcessJobRunner(
+        settings=settings,
+        executor_factory=factory,
+        job_task_fn=lambda job_id, *rest: ran.append(job_id),
+        data_task_fn=lambda slug, *rest: built.append(slug),
+    )
+    request = JobCreateRequest(
+        start=StartPoint(lat=10.0, lon=20.0, label="Start", country_code="sk"),
+        min_km=5,
+        max_km=6,
+    )
+    job_dir = settings.jobs_dir / "job1"
+    job_dir.mkdir(parents=True)
+    runner.submit("job1", request, job_dir)
+    runner.shutdown(wait=True)
+    assert ran == ["job1"] and built == ["europe_slovakia"]
+    assert len(pools) == 2, "the build has its own pool, so jobs do not queue behind it"
+
+    # With the map ready nothing is built again.
+    (settings.tiles_dir / "europe_slovakia").mkdir(parents=True, exist_ok=True)
+    (settings.tiles_dir / "europe_slovakia" / "manifest.json").write_text("{}", encoding="utf-8")
+    runner.submit("job2", request, job_dir)
+    runner.shutdown(wait=True)
+    assert built == ["europe_slovakia"]
+
+
+@pytest.mark.parametrize("quick_fails", [False, True])
+def test_a_country_without_a_map_gets_only_the_surroundings(
+    tmp_path: Path, quick_fails: bool
+) -> None:
+    """No waiting for the country build: the surroundings come from Overpass; when that fails,
+    the job still ends well the slow way."""
+    sources: list[str] = []
+
+    class _NoTilesLoader:
+        def tiles_ready(self, country_code: str | None) -> bool:
+            return False
+
+        def load(
+            self,
+            center: Coordinate,
+            radius_m: int,
+            source: str = "auto",
+            country_code: str | None = None,
+            progress_cb: Any = None,
+        ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
+            sources.append(source)
+            if quick_fails and source == "overpass":
+                raise RuntimeError("Overpass is down")
+            graph = nx.MultiDiGraph(crs="epsg:4326")
+            graph.add_node(1, x=center.lon, y=center.lat)
+            return graph, gpd.GeoDataFrame({"geometry": []}, crs="EPSG:4326")
+
+    job_dir = tmp_path / "jobs" / "jobq"
+    req = JobCreateRequest(
+        start=StartPoint(lat=10.0, lon=20.0, label="Start", country_code="sk"),
+        min_km=10.0,
+        max_km=12.0,
+        steps=2,
+        profiles=["nature"],
+        variants=1,
+    )
+    execute_job(
+        job_id="jobq",
+        request=req,
+        job_dir=job_dir,
+        data_dir=tmp_path,
+        loader_factory=lambda _data_dir: _NoTilesLoader(),
+        planner_factory=lambda g: _FakePlanner(g),
+    )
+    assert read_status(job_dir).state == "done"
+    assert sources == (["overpass", "auto"] if quick_fails else ["overpass"])

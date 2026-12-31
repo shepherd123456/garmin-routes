@@ -317,7 +317,32 @@ def execute_job(
             else LoopMapLoader(data_dir=resolved_map_data_dir, cache_dir=resolved_cache_dir)
         )
 
-        if country_slug is not None:
+        graph = None
+        tiles_ready = getattr(loader, "tiles_ready", None)
+        if (
+            country_slug is not None
+            and tiles_ready is not None
+            and not tiles_ready(request.start.country_code)
+        ):
+            # The country's map is not built yet (about 20 minutes, once): the runner does not
+            # wait for it. The surroundings come straight from Overpass (the same rules), the
+            # country is built in the background by the runner (ProcessJobRunner.submit).
+            try:
+                report("graph", 0.08, "Stahuji mapu okolí startu (mapa celé země se chystá)...")
+                graph, _ = loader.load(
+                    center=start_coord,
+                    radius_m=radius_m,
+                    source="overpass",
+                    country_code=request.start.country_code,
+                    progress_cb=on_core_progress,
+                )
+            except Exception:  # noqa: BLE001 - the slow way below still works
+                logger.warning("Quick map failed; waiting for the tiles", exc_info=True)
+                graph = None
+
+        if graph is not None:
+            pass
+        elif country_slug is not None:
             with country_build_lock(tiles_dir, country_slug, blocking=True):
                 graph, _ = loader.load(
                     center=start_coord,
