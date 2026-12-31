@@ -1161,3 +1161,55 @@ def test_a_country_without_a_map_gets_only_the_surroundings(
     )
     assert read_status(job_dir).state == "done"
     assert sources == (["overpass", "auto"] if quick_fails else ["overpass"])
+
+
+def test_warm_starts_the_worker_before_the_first_job(tmp_path: Path) -> None:
+    from garmin_routes.api.worker import warm_worker
+
+    submitted: list[Any] = []
+
+    class _Recording(ThreadPoolExecutor):
+        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+            submitted.append(fn)
+            return super().submit(fn, *args, **kwargs)
+
+    runner = ProcessJobRunner(
+        settings=Settings(data_dir=tmp_path), executor_factory=lambda: _Recording(max_workers=1)
+    )
+    runner.warm()
+    runner.shutdown(wait=True)
+    assert submitted == [warm_worker]
+
+
+def test_the_elevation_tile_is_asked_for_while_the_map_loads(tmp_path: Path) -> None:
+    asked = threading.Event()
+
+    class _Elevation:
+        def at(self, lat: float, lon: float) -> float | None:
+            asked.set()
+            return None
+
+    class _WaitingLoader(_FakeLoader):
+        def load(self, *args: Any, **kwargs: Any) -> Any:
+            assert asked.wait(5), "the elevation was not asked for before the map was loaded"
+            return super().load(*args, **kwargs)
+
+    job_dir = tmp_path / "jobs" / "jobe"
+    req = JobCreateRequest(
+        start=StartPoint(lat=10.0, lon=20.0, label="Start", country_code="cz"),
+        min_km=10.0,
+        max_km=12.0,
+        steps=2,
+        profiles=["nature"],
+        variants=1,
+    )
+    execute_job(
+        job_id="jobe",
+        request=req,
+        job_dir=job_dir,
+        data_dir=tmp_path,
+        loader_factory=lambda _data_dir: _WaitingLoader(),
+        planner_factory=lambda g: _FakePlanner(g),
+        elevation_factory=lambda _cache: _Elevation(),  # type: ignore[arg-type,return-value]
+    )
+    assert read_status(job_dir).state == "done"

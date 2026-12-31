@@ -18,7 +18,12 @@ from garmin_routes.api.storage import (
     write_status,
     write_tile_status,
 )
-from garmin_routes.api.worker import run_analysis_task, run_data_build_task, run_job_task
+from garmin_routes.api.worker import (
+    run_analysis_task,
+    run_data_build_task,
+    run_job_task,
+    warm_worker,
+)
 from garmin_routes.diagnostics import utf8_console
 from garmin_routes.learning.registry import RouteRegistry
 from garmin_routes.learning.store import LearningStore
@@ -98,6 +103,13 @@ class ProcessJobRunner:
             if self._build_executor is None:
                 self._build_executor = self._executor_factory()
             return self._build_executor
+
+    def warm(self) -> None:
+        """Start the worker process now, so the first job does not wait for it (~20 s)."""
+        try:
+            self._submit(warm_worker)
+        except Exception:  # noqa: BLE001 - only a head start
+            logger.warning("Could not warm the worker process", exc_info=True)
 
     def _build_country_in_background(self, country_code: str | None) -> None:
         """Start the country's map build when it has none, so the next job finds it ready."""

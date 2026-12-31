@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -74,6 +75,17 @@ def _compute_target_lengths(min_km: float, max_km: float, steps: int) -> list[fl
         return [round(min_km, 2)]
     delta = (max_km - min_km) / (steps - 1)
     return [round(min_km + i * delta, 2) for i in range(steps)]
+
+
+def _warm_elevation(source: ElevationSource, start: Coordinate) -> None:
+    try:
+        source.at(start.lat, start.lon)
+    except Exception:  # noqa: BLE001 - the climb is computed (or skipped) later anyway
+        logger.debug("Elevation warm-up failed", exc_info=True)
+
+
+def warm_worker() -> None:
+    """Does nothing: submitting it makes the worker process start and import the planner."""
 
 
 def _country_slug_for(country_code: str | None) -> str | None:
@@ -311,6 +323,16 @@ def execute_job(
             else int(round(0.6 * request.max_km * 1000))
         )
         start_coord = Coordinate(lat=request.start.lat, lon=request.start.lon)
+        elevation_source = (
+            elevation_factory(resolved_cache_dir)
+            if elevation_factory is not None
+            else (ElevationSource(resolved_cache_dir) if elevation_enabled() else None)
+        )
+        if elevation_source is not None:
+            # A new area's elevation tile takes a while to download: fetch it while the map loads.
+            threading.Thread(
+                target=_warm_elevation, args=(elevation_source, start_coord), daemon=True
+            ).start()
         loader = (
             loader_factory(resolved_map_data_dir)
             if loader_factory is not None
@@ -401,11 +423,6 @@ def execute_job(
         if request.use_learning and learned is not None:
             # Applied at routing time only: nothing learned ever enters a graph cache key.
             extra_kwargs["learned"] = learned
-        elevation_source = (
-            elevation_factory(resolved_cache_dir)
-            if elevation_factory is not None
-            else (ElevationSource(resolved_cache_dir) if elevation_enabled() else None)
-        )
         if request.terrain != "any":
             extra_kwargs["terrain"] = request.terrain
             extra_kwargs["climb_of"] = _ascent_of(elevation_source)

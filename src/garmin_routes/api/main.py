@@ -31,6 +31,9 @@ def run() -> None:
             file=sys.stderr,
         )
     app = create_app(settings=settings)
+    warm = getattr(app.state.job_runner, "warm", None)
+    if warm is not None:
+        warm()
     if settings.public:
         uvicorn.run(app, host=settings.host, port=settings.port)
     else:
