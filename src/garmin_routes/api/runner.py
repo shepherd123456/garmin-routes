@@ -18,6 +18,7 @@ from garmin_routes.api.storage import (
     write_tile_status,
 )
 from garmin_routes.api.worker import run_analysis_task, run_data_build_task, run_job_task
+from garmin_routes.diagnostics import utf8_console
 from garmin_routes.learning.registry import RouteRegistry
 from garmin_routes.learning.store import LearningStore
 
@@ -28,6 +29,9 @@ def _default_process_executor() -> ProcessPoolExecutor:
     return ProcessPoolExecutor(
         max_workers=1,
         mp_context=multiprocessing.get_context("spawn"),
+        # The worker's own console: a redirected Windows one (cp1250) cannot print the progress
+        # spinner of a map build and would fail the job with UnicodeEncodeError.
+        initializer=utf8_console,
     )
 
 

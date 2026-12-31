@@ -1,6 +1,7 @@
 """Geocoding endpoint with global lock, rate limiting, and in-memory cache."""
 from __future__ import annotations
 
+import re
 import threading
 import time
 from typing import Annotated
@@ -11,7 +12,7 @@ from garmin_routes.api.public import MSG_TOO_MANY_SEARCHES, request_ip
 from garmin_routes.api.runner_protocol import GeocoderProtocol
 from garmin_routes.api.schemas import GeocodeCandidate, GeocodeRequest
 from garmin_routes.config import USER_AGENT
-from garmin_routes.geocoding import NominatimGeocoder
+from garmin_routes.geocoding import GeocodingResult, NominatimGeocoder
 
 router = APIRouter(prefix="/api", tags=["geocode"])
 
@@ -25,6 +26,29 @@ def geocode_user_agent(contact: str | None) -> str:
     if not contact:
         return USER_AGENT
     return f"garmin-routes/0.1.0 ({contact.strip()})"
+
+
+_HOUSE_NUMBER = re.compile(r"\b\d+[a-zA-Z]?(?:/\d+[a-zA-Z]?)?\b")
+
+
+def looser_queries(query: str) -> list[str]:
+    """The query, then without house numbers, then its last comma part (the place) alone.
+
+    Coordinates and one-word queries have nothing to loosen. Our own judgement: three tries at
+    most, each paced like any other request (Nominatim's policy: one request a second).
+    """
+    cleaned = " ".join(query.split())
+    tries = [cleaned]
+    parts = [part.strip() for part in cleaned.split(",") if part.strip()]
+    if len(parts) >= 2 or not re.fullmatch(r"[-+\d.,;\s]+", cleaned):
+        without_number = ", ".join(
+            kept for part in parts if (kept := " ".join(_HOUSE_NUMBER.sub(" ", part).split()))
+        )
+        if without_number and re.search(r"[^\W\d]", without_number):
+            tries.append(without_number)
+    if len(parts) >= 2 and re.search(r"[^\W\d]", parts[-1]):
+        tries.append(parts[-1])
+    return list(dict.fromkeys(tries))
 
 
 class GeocodeService:
@@ -53,14 +77,20 @@ class GeocodeService:
             if cached is not None and now - cached[0] < self._cache_ttl_s:
                 return list(cached[1])
 
-            if self._last_request_ts is not None and self._min_interval_s > 0:
-                elapsed = time.monotonic() - self._last_request_ts
-                if elapsed < self._min_interval_s:
-                    time.sleep(self._min_interval_s - elapsed)
-
             geocoder = self._resolve_geocoder(country)
-            self._last_request_ts = time.monotonic()
-            raw_results = geocoder.search(query, limit=5)
+            raw_results: list[GeocodingResult] = []
+            # An address typed a little differently than the map has it (a Czech spelling of a
+            # Slovak street) finds nothing: ask again without the house number, then for the
+            # place alone, so the runner gets the town and sets the start by a click in the map.
+            for attempt in looser_queries(query):
+                if self._last_request_ts is not None and self._min_interval_s > 0:
+                    elapsed = time.monotonic() - self._last_request_ts
+                    if elapsed < self._min_interval_s:
+                        time.sleep(self._min_interval_s - elapsed)
+                self._last_request_ts = time.monotonic()
+                raw_results = geocoder.search(attempt, limit=5)
+                if raw_results:
+                    break
 
             candidates = [
                 GeocodeCandidate(

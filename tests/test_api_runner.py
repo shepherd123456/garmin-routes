@@ -1064,3 +1064,15 @@ def test_jobs_and_data_builds_keep_the_computer_awake(monkeypatch: pytest.Monkey
     with pytest.raises(RuntimeError):
         worker.run_data_build_task("czech", "x", "1 MB", "data", "tiles")
     assert calls == [True, False]  # switched off even when the work fails
+
+
+def test_the_worker_process_writes_utf8_to_its_console() -> None:
+    """A map build prints a progress spinner; a cp1250 console failed the whole job on it."""
+    from garmin_routes.api import runner
+    from garmin_routes.diagnostics import utf8_console
+
+    executor = runner._default_process_executor()
+    try:
+        assert executor._initializer is utf8_console
+    finally:
+        executor.shutdown(wait=False)

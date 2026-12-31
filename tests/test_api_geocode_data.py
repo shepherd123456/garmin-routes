@@ -96,3 +96,45 @@ def test_data_status_endpoint_reports_tile_caches(tmp_path: Path) -> None:
     assert countries[0]["exists"] is True
     assert countries[0]["size_bytes"] == 6
     assert countries[0]["state"] == "ready"
+
+
+class PlaceOnlyGeocoder:
+    """Knows the town, not the street as the runner spelled it."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def search(self, query: str, limit: int = 5) -> list[GeocodingResult]:
+        self.calls.append(query)
+        if query != "Dolni Lhota":
+            return []
+        return [
+            GeocodingResult(
+                coord=Coordinate(lat=10.0, lon=20.0), display_name="Dolni Lhota", country_code="sk"
+            )
+        ]
+
+
+def test_looser_queries_drop_the_house_number_and_then_keep_the_place() -> None:
+    from garmin_routes.api.routers.geocode import looser_queries
+
+    assert looser_queries("Zahradni 18, Dolni Lhota") == [
+        "Zahradni 18, Dolni Lhota",
+        "Zahradni, Dolni Lhota",
+        "Dolni Lhota",
+    ]
+    assert looser_queries("Zahradni 18/2a") == ["Zahradni 18/2a", "Zahradni"]
+    assert looser_queries("Dolni Lhota") == ["Dolni Lhota"]
+    assert looser_queries("10.5, 20.25") == ["10.5, 20.25"]
+
+
+def test_an_address_the_map_spells_differently_still_finds_the_place() -> None:
+    from garmin_routes.api.routers.geocode import GeocodeService
+
+    fake = PlaceOnlyGeocoder()
+    service = GeocodeService(geocoder=fake, min_interval_s=0.0)
+    found = service.search("Zahradni 18, Dolni Lhota")
+    assert [c.label for c in found] == ["Dolni Lhota"]
+    assert fake.calls == ["Zahradni 18, Dolni Lhota", "Zahradni, Dolni Lhota", "Dolni Lhota"]
+    service.search("Zahradni 18, Dolni Lhota")
+    assert len(fake.calls) == 3, "the answer is cached under the query as typed"
