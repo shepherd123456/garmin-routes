@@ -19,6 +19,11 @@ Hotové se škrtá a přesouvá dolů; session si frontu doplňuje sama.
    Zbývá: web ukáže `crosses_border` a `warnings` (+ `npm run gen:api`), `GARMIN_ROUTES_BORDERS` do `.env.example`,
    rozbor běhu přes hranici (`learning/analysis.py` čte dlaždice jedné země), slučování dlaždic dvou zemí místo
    Overpass, seznam Schengenu (29 států k 27. 5. 2025; Kypr míří na 2027).
+   **Upřesnění majitele 31. 12. 17:27:** start do 15 km od hranice (reálně 5–12 km) = „co nejdál“ MUSÍ nabídnout
+   přeshraniční okruh, po čemkoli, co je v mapě (les, pole, pěšina; zpevněná jen přednost). Platí pro VNITŘNÍ
+   hranice Schengenu: tam hláška „nejde“ jen když přes hranici v dosahu nevede žádná cesta v mapě; hledání bodů
+   obratu za hranicí tomu přizpůsobit (dosah podle délky, ne jen směry). VNĚJŠÍ hranice (Ukrajina) mimo přechod
+   session odmítla a majiteli to řekla (nelegální přechod hlídané hranice, nebezpečí): pravidlo se neuvolňuje.
 3. **web-kit v0.23.0 (kód přepsaný, knihovna NEnainstalovaná):** z větve vzít `web/`, pak
    `heavy.ps1 -Cmd "cd /d C:\Users\ppast\Desktop\etc\garmin_routes\web && npm install && npx tsc -b && npm test && npm run build"`,
    zkontrolovat, že `package-lock.json` ukazuje na v0.23.0. Žádosti pro správce web-kit (zapsat do SPOLUPRACE.md):
