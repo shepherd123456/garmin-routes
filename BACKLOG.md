@@ -5,44 +5,35 @@ aplikaci > zadání > generalizace do knihoven > nezávislá kontrola > refaktor
 Hotové se škrtá a přesouvá dolů; session si frontu doplňuje sama.
 
 ## Teď
-**STAV PŘI VYPNUTÍ 31. 12. 2026 (čti první).** Pracovní složka je čistá hlavní větev. Rozdělaná práce je ve větvi
-`origin/wip/2026-12-31` (jeden commit 6f9fdcc nad hlavní větví). Postup po zapnutí:
-1. `restart-server.ps1 -Name garmin_routes` (nasadí c5623d1 rychlejší start úlohy a 490045d pojistku stavby map).
-2. **Trasy přes hranici (backend, hotový kód, vlastní testy zelené: test_borders 34, rule_sources, acceptance,
-   route_shape, terrain; celá sada NEběžela; navíc 31. 12. prošlo test_loops, test_api_runner, test_learn_planner, test_public_mode: 107 testů):** `git merge --squash origin/wip/2026-12-31` jen pro `src/ tests/ docs/`
-   (web zvlášť, bod 3), celá sada přes heavy.ps1, pak DVĚ slepé kontroly (Fable + Opus) `borders.py`, nové části
-   `loops.py` a `route_check.py`. Před nasazením opravit známé díry: (a) pravidlo 50 m měří vzdálenost cesty od
-   kontrolního bodu, ne místo, kde cesta protíná čáru: omezit i vzdálenost bodu od průsečíku; (b) když dotaz na
-   hranice selže a mapa jde z Overpass, graf není filtrovaný: úlohu u vnější hranice raději ukončit chybou nebo
-   vyřadit vše za čárou naslepo; (c) chybějící `foot` u přechodu se bere jako průchozí: přechody u majitelova
-   startu ověřit ručně na webu (otevírací doba, pěší). Pak jedna skutečná úloha „co nejdál“ u vnitřní hranice.
-   Zbývá: web ukáže `crosses_border` a `warnings` (+ `npm run gen:api`), `GARMIN_ROUTES_BORDERS` do `.env.example`,
-   rozbor běhu přes hranici (`learning/analysis.py` čte dlaždice jedné země), slučování dlaždic dvou zemí místo
-   Overpass, seznam Schengenu (29 států k 27. 5. 2025; Kypr míří na 2027).
-   **Upřesnění majitele 31. 12. 17:27:** start do 15 km od hranice (reálně 5–12 km) = „co nejdál“ MUSÍ nabídnout
-   přeshraniční okruh, po čemkoli, co je v mapě (les, pole, pěšina; zpevněná jen přednost). Platí pro VNITŘNÍ
-   hranice Schengenu: tam hláška „nejde“ jen když přes hranici v dosahu nevede žádná cesta v mapě; hledání bodů
-   obratu za hranicí tomu přizpůsobit (dosah podle délky, ne jen směry). VNĚJŠÍ hranice (Ukrajina) mimo přechod
-   session odmítla a majiteli to řekla (nelegální přechod hlídané hranice, nebezpečí): pravidlo se neuvolňuje.
-3. **web-kit v0.23.0 (kód přepsaný, knihovna NEnainstalovaná):** z větve vzít `web/`, pak
+**STAV PŘI VYPNUTÍ 1. 1. 2027 (čti první).** Po zapnutí ověř server :8004 (1. 1. po startu neběžel), pak:
+1. **gate-client v0.2.0 → v0.13.0** (správa 1. 1.: opravuje zakrývání citlivých údajů; skok je velký, nejdřív
+   číst CHANGELOG knihovny, pak zvednout tag v `pyproject.toml`, `uv lock`, `uv sync --inexact --no-install-project`
+   přes heavy.ps1, testy `tests/gate_support.py` a `test_no_own_ai.py`, celá sada). Hned po nasazení hranic.
+2. **Trasy přes hranici: HOTOVO VE VĚTVI, čeká jen na celou sadu a nasazení (1. 1. se sada nedostala na řadu ve frontě heavy.ps1).** Větev
+   `origin/wip/2027-01-01-borders` (proti hlavní větvi jen backend hranic a web na web-kit v0.8.0: věta o zemi a
+   upozornění). Dvě slepé kontroly (Fable + Opus) proběhly a nálezy jsou opravené: bez znalosti hranic se úloha
+   ukončí (kromě `rules.INNER_STATES`), přechod jen s výslovným `foot`, čára se protíná do 50 m od stanoviště,
+   start se nepřichytí za hranici, jediná pěšina přes vnitřní hranici se běží tam a zpět, filtry okruh přes hranici
+   nezahodí, cache hranic 30 dní. Skutečné zkoušky: Český Těšín 10 km → okruh do Polska 10,65 km; Vyšné Nemecké
+   8 km → žádný přechod, věta proč. Zelené: borders, rule_sources, acceptance, loops, public_mode (101 testů),
+   web 135 testů a tsc.
+   **Další krok:** celá sada přes heavy.ps1, pak `git merge --squash origin/wip/2027-01-01-borders`, sestavit web
+   (`heavy.ps1 -Cmd "cd /d C:\Users\ppast\Desktop\etc\garmin_routes\web && npm run build"`), commit, push, restart.
+   Zbývá z kontrol (menší): „za hranicí“ se určuje podle propojení, ne strany čáry (cesta podél hranice může být
+   mylně označená); rychlost u hranice (kopie grafu, až 190 hledání na délku, mapa z Overpass i u Ostravy);
+   klíč cache mapy nerozlišuje zdroj (`extract.py`); `garmin-loops` bere jen mapu jedné země; rozbor běhu přes
+   hranici (`learning/analysis.py`); Kypr do Schengenu asi 2027; Overpass private.coffee vrací 504 (30 s navíc).
+3. **web-kit v0.23.0 (kód přepsaný, knihovna NEnainstalovaná):** z větve `origin/wip/2026-12-31` vzít `web/` (sloučit s větou o hranici), pak
    `heavy.ps1 -Cmd "cd /d C:\Users\ppast\Desktop\etc\garmin_routes\web && npm install && npx tsc -b && npm test && npm run build"`,
-   zkontrolovat, že `package-lock.json` ukazuje na v0.23.0. Žádosti pro správce web-kit (zapsat do SPOLUPRACE.md):
+   zkontrolovat, že `package-lock.json` ukazuje na v0.23.0. Žádosti pro správce web-kit (zapsané 1. 1. v SPOLUPRACE.md):
    datum bez času v místním pásmu, `num` s nejvýše N desetinnými místy, vlastní text chyby 422 v `unwrap` a
    `uploadFile`, `formatDuration`, `FriendlyErrorCard`. Chybná čeština „Čeká na záznam: 3 tras“ v copy.ts opravit.
    Pozor: kopie `%TEMP%\claude\s\056642871832\scratchpad\kitcheck` má v `node_modules` junctiony do skutečného
    `web\node_modules`: nemazat rekurzivně přes odkazy (nejdřív `rmdir` junctionů).
-4. Mapy Rakouska a Polska se nestavěly: `heavy.ps1 -Big -MinFreeGB 4 -Cmd "uv run --no-sync python -m
+4. Mapy Rakouska a Polska se nestavěly (správa 1. 1.: Rakousko první, jen když se celé stihne, asi 30 min): `heavy.ps1 -Big -MinFreeGB 4 -Cmd "uv run --no-sync python -m
    garmin_routes.tools.prebuild at pl"`; po stavbě smazat stažený výtah a nechat jen datum, velikost a součet
    (pokyn správy, zatím nenapsáno; `OsmTileStore.is_valid` dnes výtah potřebuje).
 
-00. **Trasa přes hranici v profilu „co nejdál“** (majitel 31. 12.): aspoň jeden okruh vede do sousední země a
-   zpět (ideálně po zpevněné cestě). Návrh: (1) čára hranice z OSM (`boundary=administrative`, `admin_level=2`)
-   pro okolí startu přes Overpass, uložená v cache; (2) graf přes obě strany (dlaždice obou zemí, nebo okolí z
-   Overpass, když sousední země dlaždice nemá); (3) pravidlo s autoritou (Schengenský hraniční kodex, ověřit na
-   webu): vnitřní hranice Schengenu se smí přejít kdekoli, VNĚJŠÍ (např. Slovensko–Ukrajina) jen na hraničním
-   přechodu (`barrier=border_control`), jinak se hrany přes čáru vyřadí; (4) „co nejdál“: body obratu za hranicí,
-   příznak `crosses_border` a země v popisu trasy, výběr zaručí aspoň jeden takový okruh, když existuje;
-   (5) testy na smyšlené hranici, AC a REFERENCE. Druhý názor na návrh od Fable před psaním.
 0. **Rychlost úlohy bez připravené mapy** (majitel 31. 12.: „nepřijatelně pomalé“). Rychlá cesta přes Overpass
    hotová (616e52f): 227 s místo 20+ min. Zbývá zkrátit: start pracovního procesu (24 s ve frontě: předehřát
    proces při startu serveru), výšky (115 s při prvním běhu v nové oblasti: stahovat souběžně s hledáním tras,
