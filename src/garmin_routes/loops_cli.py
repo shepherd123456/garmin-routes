@@ -11,7 +11,13 @@ import click
 from rich.console import Console
 from rich.table import Table
 
-from garmin_routes.borders import BORDERS_UNKNOWN, BorderSource, apply_borders
+from garmin_routes.borders import (
+    BORDERS_UNKNOWN,
+    BorderSource,
+    apply_borders,
+    query_radius_m,
+    require_known,
+)
 from garmin_routes.borders import enabled as borders_enabled
 from garmin_routes.config import MAX_MIN_PATH_WIDTH_M, LoopProfile
 from garmin_routes.exceptions import RoutePlannerError
@@ -268,7 +274,10 @@ def main(
             refresh_data=refresh_data,
         )
         if borders_enabled():
-            borders = BorderSource(get_cache_dir()).load(resolved.coord, effective_radius)
+            borders = BorderSource(get_cache_dir()).load(
+                resolved.coord, query_radius_m(effective_radius, max_km, tolerance)
+            )
+            require_known(borders, resolved.country_code or country)
             if borders is None:
                 click.echo(BORDERS_UNKNOWN, err=True)
             else:

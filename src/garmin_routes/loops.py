@@ -18,7 +18,7 @@ import scipy.sparse.csgraph
 import scipy.spatial
 from sklearn.cluster import DBSCAN, KMeans
 
-from garmin_routes.borders import neighbour, start_component
+from garmin_routes.borders import neighbour, start_component, start_node
 from garmin_routes.config import (
     MARKED_TRAIL_COST_FACTOR,
     MAX_MIN_PATH_WIDTH_M,
@@ -73,6 +73,7 @@ _LEG_LIMIT_SLACK_M = 800.0
 _LEG_LIMIT_COST_PERCENTILE = 75.0
 _MAX_SHARED_EDGE_RATIO = 0.60
 _GREEN_SCORE_RADIUS_M = 400.0
+_START_NODES_TRIED = 200  # next to a border: how many nodes to look for one on this side
 _START_SNAP_MAX_M = 300.0
 _TURN_SCORE_WEIGHT = 0.01  # score lost per (turn per km) and straightness level
 _SHARP_TURN_REJECT_PER_KM = 1.5  # straightness 3 rejects candidates above this
@@ -683,6 +684,15 @@ class LoopPlanner:
         _, idx = self._kdtree.query([coord.lon * self._kx, coord.lat * self._ky])
         return int(idx)
 
+    def _start_idx(self, start: Coordinate) -> int:
+        """The node nearest to the start, next to a border one on the same side of it."""
+        if not self._graph.graph.get("borders"):
+            return self._nearest_node_idx(start)
+        count = min(_START_NODES_TRIED, len(self._node_ids))
+        _, found = self._kdtree.query([start.lon * self._kx, start.lat * self._ky], k=count)
+        nearest = [self._node_ids[int(i)] for i in np.atleast_1d(found)]
+        return self._node_to_idx[start_node(self._graph, start, nearest)]
+
     def _through_nodes(self) -> np.ndarray:
         """Indices of the nodes a loop can pass through: not in a dead-end branch.
 
@@ -1103,6 +1113,20 @@ class LoopPlanner:
                 break
             kept.extend(c for c in candidates if c.small_loops == count)
         return kept
+
+    @staticmethod
+    def _keep_border_loop(
+        before: list[LoopCandidate], after: list[LoopCandidate]
+    ) -> list[LoopCandidate]:
+        """A filter never takes the last far loop over the border (the owner's wish)."""
+
+        def over(cands: list[LoopCandidate]) -> list[LoopCandidate]:
+            return [c for c in cands if c.profile == LoopProfile.FAR and c.crosses_border]
+
+        lost = over(before)
+        if not lost or over(after):
+            return after
+        return [*after, min(lost, key=lambda c: (c.small_loops, -c.score))]
 
     def _passes_hard_rules(self, cand: LoopCandidate) -> bool:
         """The independent check: a loop that breaks a hard rule is never handed out."""
@@ -1905,9 +1929,11 @@ class LoopPlanner:
 
         def fits(cand: LoopCandidate) -> bool:
             in_length = abs(cand.route.length_m - target_m) / target_m <= tolerance
-            return in_length and cand.crosses_border is not None
+            return (
+                in_length and cand.crosses_border is not None and self._passes_hard_rules(cand)
+            )
 
-        def farthest(entry: _BorderEntry) -> LoopCandidate | None:
+        def farthest(entry: _BorderEntry, back_same: bool = False) -> LoopCandidate | None:
             """The loop of the wanted length that turns back farthest behind one way over."""
             lo, hi = 0.0, reach_m
             best: LoopCandidate | None = None
@@ -1918,7 +1944,7 @@ class LoopPlanner:
                 turn = int(entry.nodes[at])
                 if turn not in tried:
                     via = [*entry.via, turn, *reversed(entry.via)]
-                    cand = evaluate(via, direct=entry.via)
+                    cand = evaluate(via, direct=entry.via, mirror=back_same)
                     if entry.via and cand is not None and cand.small_loops:
                         # Laps on either side of the one way over: rather there and back.
                         cand = evaluate(via, direct=entry.via, mirror=True)
@@ -1947,6 +1973,12 @@ class LoopPlanner:
             # There and back over the same paved way (a far loop may do that).
             found = (farthest(entry) for entry in paved)
             candidates.extend(c for c in found if c is not None)
+        if not candidates:
+            # The next way over is too far for a loop: there and back over the only one.
+            for entry in [*nearest, *paved]:
+                if (best := farthest(entry, back_same=True)) is not None:
+                    candidates.append(best)
+                    break
         if candidates or not too_short:
             return candidates
 
@@ -2095,7 +2127,7 @@ class LoopPlanner:
             else None
         )
         self._prepare_for_area(start, pad_m, min_path_width_m, avoid_soft_surfaces)
-        start_idx = self._nearest_node_idx(start)
+        start_idx = self._start_idx(start)
         start_coord = self._node_coords[start_idx]
         self._abroad = self._nodes_abroad(start_idx)
         if width_limited:
@@ -2183,11 +2215,11 @@ class LoopPlanner:
 
                 completed_tasks += 1
                 if self._straightness >= _MAX_STRAIGHTNESS:
-                    cands = self._reject_sharp_turn_candidates(cands)
+                    cands = self._keep_border_loop(cands, self._reject_sharp_turn_candidates(cands))
                 if terrain_wanted and climb_of is not None:
                     cands, terrain_used = self._score_terrain(cands, terrain, climb_of)
                     terrain_missed = terrain_missed or (bool(cands) and not terrain_used)
-                cands = self._fewest_small_loops(cands, variants)
+                cands = self._keep_border_loop(cands, self._fewest_small_loops(cands, variants))
                 picked = self._select_variants(cands, variants)
                 while picked and not all(self._passes_hard_rules(c) for c in picked):
                     cands = [c for c in cands if self._passes_hard_rules(c)]

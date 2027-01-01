@@ -438,13 +438,18 @@ RULE_SOURCES: dict[str, RuleSource] = {
         "Mezi dvěma z těchto států se hranice smí přejít kdekoli. Jiná nebo neznámá země "
         "znamená vnější hranici (náš opatrný výklad, i pro Monako, San Marino a Vatikán).",
     ),
+    "rules.INNER_STATES": RuleSource(
+        ("eu_countries", "eu_schengen_area"),
+        "Státy, které na souši sousedí jen se zeměmi Schengenu (náš výběr ze seznamu). Jen tady "
+        "smí plánování pokračovat, když se poloha hranic nedá zjistit.",
+    ),
     "rules.BORDER_CONTROL_BARRIERS": RuleSource(
         ("schengen_borders_code_5", "osm_border_control"),
-        "Vnější hranice jen na hraničním přechodu, který mapa zná a který chodce nezakazuje "
-        "(foot, access). Provozní dobu ani doklady aplikace nehlídá.",
+        "Vnější hranice jen na hraničním přechodu, u kterého mapa výslovně povoluje "
+        "chodce (foot). Přechod bez údaje je zavřený. Provozní dobu ani doklady aplikace nehlídá.",
     ),
     "rules.BORDER_CONTROL_NEAR_M": own(
-        "Cesta vede přes hraniční přechod, když projde do 50 m od jeho stanoviště v mapě."
+        "Hranici smí cesta protnout jen do 50 m od stanoviště přechodu v mapě."
     ),
     # ------------------------------------------------------------ route_check.py: small loops
     "route_check.SMALL_LOOP_MIN_M": RuleSource(

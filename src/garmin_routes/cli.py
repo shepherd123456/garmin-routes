@@ -7,6 +7,8 @@ from pathlib import Path
 
 import click
 
+from garmin_routes.borders import BorderSource, apply_borders, require_known
+from garmin_routes.borders import enabled as borders_enabled
 from garmin_routes.config import DEFAULT_START, PRESETS, RouteMode
 from garmin_routes.exceptions import RoutePlannerError
 from garmin_routes.geocoding import NominatimGeocoder
@@ -87,6 +89,10 @@ def main(
             else get_cache_dir() / f"{make_cache_key(start_coord, radius)}.graphml"
         )
         graph = OsmGraphLoader().load(start_coord, radius, cache_path)
+        if borders_enabled():
+            borders = BorderSource(get_cache_dir()).load(start_coord, radius)
+            require_known(borders, None)
+            graph = apply_borders(graph, borders)
         click.echo(f"Graf: {graph.number_of_nodes()} uzlu, {graph.number_of_edges()} hran")
         planner = RoutePlanner(graph)
         route = planner.build_route(

@@ -1,4 +1,4 @@
-import { ApiError, unwrap as kitUnwrap, uploadFile } from "@kit"
+import { ApiError, unwrap as kitUnwrap } from "@kit"
 import { createApi } from "web-kit/app/openapi"
 import type { components, paths } from "./api-types"
 import { copy } from "./copy"
@@ -70,18 +70,14 @@ function extractErrorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
-/** An ApiError of web-kit with this app's Czech wording for failures the server words in English. */
-function reworded(error: unknown): unknown {
-  if (!(error instanceof ApiError)) return error
-  const message = extractErrorMessage(error.detail, copy.errors.requestFailed)
-  return new ApiError(error.status, message, { kind: error.kind, detail: error.detail })
-}
-
+/** web-kit's unwrap, with this app's Czech wording for failures the server words in English. */
 function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): T {
   try {
     return kitUnwrap(result)
   } catch (error) {
-    throw reworded(error)
+    if (!(error instanceof ApiError)) throw error
+    const message = extractErrorMessage(result.error, copy.errors.requestFailed)
+    throw new ApiError(error.status, message, { kind: error.kind, detail: error.detail })
   }
 }
 
@@ -153,11 +149,21 @@ export async function chooseRoute(routeId: string): Promise<ChooseResponse> {
 
 /** Upload an activity file; the answer carries the run id and the matching plan candidates. */
 export async function uploadRun(file: File): Promise<RunCreatedResponse> {
-  try {
-    return await uploadFile<RunCreatedResponse>(joinUrl(API_BASE_URL, "/api/runs"), file)
-  } catch (error) {
-    throw reworded(error)
+  const form = new FormData()
+  form.append("file", file)
+  const response = await globalThis.fetch(joinUrl(API_BASE_URL, "/api/runs"), {
+    method: "POST",
+    body: form,
+  })
+  const payload: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      extractErrorMessage(payload, copy.errors.requestFailed),
+      { detail: payload }
+    )
   }
+  return payload as RunCreatedResponse
 }
 
 export async function confirmRun(

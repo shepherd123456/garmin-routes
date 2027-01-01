@@ -163,7 +163,7 @@ class RoutesGeoJson(BaseModel):
     # The minimum path width the job asked for (None for older jobs and for "any width").
     min_path_width_m: float | None = None
     # What the runner should know about the whole job, in Czech (why no loop crosses the border).
-    warnings: list[str] = []
+    warnings: list[str] | None = None
 
 
 class TileCacheStatus(BaseModel):

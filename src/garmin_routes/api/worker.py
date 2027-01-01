@@ -34,6 +34,8 @@ from garmin_routes.borders import (
     BorderSource,
     apply_borders,
     missing_crossing_warnings,
+    query_radius_m,
+    require_known,
 )
 from garmin_routes.borders import enabled as borders_enabled
 from garmin_routes.config import GEOFABRIK_REGIONS, LoopProfile
@@ -358,10 +360,17 @@ def execute_job(
             if border_factory is not None
             else (BorderSource(resolved_cache_dir) if borders_enabled() else None)
         )
-        borders = None if border_source is None else border_source.load(start_coord, radius_m)
+        borders = None
+        if border_source is not None:
+            borders = border_source.load(
+                start_coord, query_radius_m(radius_m, request.max_km, request.tolerance)
+            )
+            require_known(borders, request.start.country_code)
         borders_failed = border_source is not None and borders is None
         # A country's tiles end at its border: a loop over it needs the map of both sides.
-        both_sides_wanted = borders is not None and borders.crossable(start_coord, radius_m)
+        both_sides_wanted = borders is not None and borders.crossable(
+            start_coord, 0.5 * request.max_km * 1000.0 * (1.0 + request.tolerance)
+        )
 
         graph = None
         tiles_ready = getattr(loader, "tiles_ready", None)
@@ -370,9 +379,7 @@ def execute_job(
             and tiles_ready is not None
             and not tiles_ready(request.start.country_code)
         )
-        # The map from Overpass spans the border: when nobody knows where the border runs, the
-        # job rather waits for the map of the country alone (and says so, BORDERS_UNKNOWN).
-        if both_sides_wanted or (tiles_missing and not borders_failed):
+        if both_sides_wanted or tiles_missing:
             # The country's map is not built yet (about 20 minutes, once): the runner does not
             # wait for it. The surroundings come straight from Overpass (the same rules), the
             # country is built in the background by the runner (ProcessJobRunner.submit).

@@ -47,8 +47,10 @@ TRAIL_ROUTES = frozenset({"hiking", "foot"})
 SCHENGEN_STATES = frozenset(
     "AT BE BG CH CZ DE DK EE ES FI FR GR HR HU IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK".split()
 )
+# States whose every land neighbour is in the area: no external land border to walk over by mistake.
+INNER_STATES = frozenset("AT BE CH CZ DE DK LI LU NL PT".split())
 BORDER_CONTROL_BARRIERS = frozenset({"border_control"})
-# A way crosses an external border at a crossing point when it passes this near to it.
+# An external border is crossed at a crossing point when the line is met this near to it.
 BORDER_CONTROL_NEAR_M = 50.0
 
 FOOT_ALLOWED = frozenset({"yes", "designated", "permissive", "official", "destination"})
@@ -275,13 +277,11 @@ def is_internal_border(countries: Collection[str]) -> bool:
 
 
 def border_control_open(tags: Mapping[str, Any]) -> bool:
-    """A border crossing point whose tags do not keep walkers out."""
-    if tag(tags, "barrier") not in BORDER_CONTROL_BARRIERS:
-        return False
-    foot = tag(tags, "foot")
-    if foot in FOOT_ALLOWED:
-        return True
-    return foot not in FOOT_CLOSED and tag(tags, "access") not in ACCESS_CLOSED
+    """A border crossing point whose tags say walkers may pass.
+
+    No `foot` tag is not enough: many crossing points are for vehicles only.
+    """
+    return tag(tags, "barrier") in BORDER_CONTROL_BARRIERS and tag(tags, "foot") in FOOT_ALLOWED
 
 
 # ---------------------------------------------------------------- levels

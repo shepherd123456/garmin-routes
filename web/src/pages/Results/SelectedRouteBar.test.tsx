@@ -71,6 +71,16 @@ describe("SelectedRouteBar", () => {
     ).toBeInTheDocument()
   })
 
+  it("says which country a loop runs into", () => {
+    renderBar()
+    expect(screen.queryByText(/přes hranici/)).not.toBeInTheDocument()
+    cleanup()
+    renderBar(undefined, { ...ROUTE, properties: { ...ROUTE.properties, crosses_border: "HU" } })
+    expect(
+      screen.getByText("Vede přes hranici a zpět (Maďarsko). Vezmi si doklad totožnosti."),
+    ).toBeInTheDocument()
+  })
+
   it("leaves out the narrowest section and the turns when the loop has none", () => {
     renderBar()
     expect(screen.queryByText("Nejužší úsek")).not.toBeInTheDocument()

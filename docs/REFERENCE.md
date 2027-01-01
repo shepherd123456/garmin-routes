@@ -96,9 +96,11 @@ likely unwelcome stays and costs four times as much (`restricted`).
   ordinary street is restricted.
 - **State borders.** `borders.py` asks Overpass once per start and radius where the state
   borders (`admin_level=2`) and the crossing points (`barrier=border_control`) are, and caches
-  the answer beside the maps, also when it is "no border here". A border between two Schengen
+  the answer beside the maps, also when it is "no border here", for 30 days. A border between two Schengen
   states may be crossed anywhere. Any other border, or one with an unknown side, may be crossed
-  only by a way within 50 m of a crossing point whose tags do not keep walkers out; all other
+  only where the line is met within 50 m of a crossing point tagged as open to walkers (`foot`;
+  an untagged one counts as closed). When the borders cannot be found out, a job goes on only in
+  a country without an external land border (`rules.INNER_STATES`), elsewhere it fails. All other
   ways over it are removed for every profile, and the checker (`border_crossing`) judges the
   finished loop again. Opening hours and travel documents are not checked. When a border within
   the radius can be crossed, the map comes from Overpass, because a country's tiles end at its

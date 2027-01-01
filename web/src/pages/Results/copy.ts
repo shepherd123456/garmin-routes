@@ -1,4 +1,3 @@
-import { plural } from "@kit"
 import type { RouteProfile } from "@/stores/ui"
 
 export const RESULTS_COPY = {
@@ -99,14 +98,21 @@ export const RESULTS_COPY = {
     renameCancel: "Zrušit",
     renameFailed: "Název se nepodařilo uložit.",
     chooseFailed: "Trasu se nepodařilo označit jako vybranou.",
+    crossesBorder: (country: string) =>
+      country === "?"
+        ? "Vede přes státní hranici a zpět. Vezmi si doklad totožnosti."
+        : `Vede přes hranici a zpět (${countryName(country)}). Vezmi si doklad totožnosti.`,
     smallLoops: (count: number) =>
       count === 1
         ? "Pozor: na trase zůstala 1 malá smyčka (bez ní se okruh najít nepodařilo)"
         : `Pozor: na trase zůstaly malé smyčky (${count}), bez nich se okruh najít nepodařilo`,
     expectedStop: (seconds: number) => `Odhad zdržení na křižovatkách: ${Math.round(seconds)} s`,
     learnedItems: (count: number) =>
-      `${plural(count, "Zohledněn", "Zohledněny", "Zohledněno")} ${count} ` +
-      `${plural(count, "poznatek", "poznatky", "poznatků")} z dřívějších běhů`,
+      count === 1
+        ? "Zohledněn 1 poznatek z dřívějších běhů"
+        : count < 5
+          ? `Zohledněny ${count} poznatky z dřívějších běhů`
+          : `Zohledněno ${count} poznatků z dřívějších běhů`,
   },
   runDialog: {
     title: "Jdeme běžet",
@@ -128,13 +134,23 @@ export const RESULTS_COPY = {
 } as const
 
 export function formatRoutesCountHeadline(count: number): string {
-  const found = plural(count, "Nalezena", "Nalezeny", "Nalezeno")
-  return `${found} ${count} ${plural(count, "trasa", "trasy", "tras")}`
+  if (count === 1) {
+    return "Nalezena 1 trasa"
+  }
+  if (count >= 2 && count <= 4) {
+    return `Nalezeny ${count} trasy`
+  }
+  return `Nalezeno ${count} tras`
 }
 
 /** "Min. šířka cest: 1,5 m" for the width the job asked for. */
 export function formatMinWidthChip(metres: number): string {
   return `Min. šířka cest: ${metres.toLocaleString("cs-CZ", { maximumFractionDigits: 1 })} m`
+}
+
+/** The Czech name of a country from its ISO code ("HU" -> "Maďarsko"). */
+function countryName(code: string): string {
+  return new Intl.DisplayNames(["cs"], { type: "region" }).of(code) ?? code
 }
 
 export function mapErrorToPlainCzech(raw: string | null | undefined): string {

@@ -6,6 +6,7 @@ The map is a made-up grid of streets 100 m apart; the border runs between two of
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -31,9 +32,10 @@ from garmin_routes.borders import (
     borders_query,
     missing_crossing_warnings,
     parse_borders,
+    start_node,
 )
 from garmin_routes.config import LoopProfile
-from garmin_routes.exceptions import OverpassError
+from garmin_routes.exceptions import OverpassError, RoutingError
 from garmin_routes.loops import LoopPlanner, LoopResult
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import enrich_graph_attributes
@@ -59,7 +61,8 @@ def _line(*countries: str, row: float = BORDER_ROW) -> BorderLine:
 
 
 def _control(col: float, row: float = BORDER_ROW, **tags: str) -> BorderControl:
-    return BorderControl(shapely.Point(lonlat(row, col)), {"barrier": "border_control", **tags})
+    defaults = {"barrier": "border_control", "foot": "yes"}
+    return BorderControl(shapely.Point(lonlat(row, col)), {**defaults, **tags})
 
 
 def _grid() -> nx.MultiDiGraph:
@@ -108,14 +111,15 @@ def test_internal_borders_have_schengen_on_both_sides(countries: set, internal: 
 @pytest.mark.parametrize(
     ("tags", "is_open"),
     [
-        ({}, True),
+        ({}, False),  # most such points are for vehicles only
+        ({"foot": "designated"}, True),
         ({"foot": "yes", "access": "no"}, True),
         ({"foot": "no"}, False),
         ({"access": "private"}, False),
         ({"barrier": "gate"}, False),
     ],
 )
-def test_a_crossing_point_lets_walkers_through_unless_its_tags_forbid(
+def test_a_crossing_point_lets_walkers_through_only_when_its_tags_say_so(
     tags: dict, is_open: bool
 ) -> None:
     assert rules.border_control_open({"barrier": "border_control", **tags}) is is_open
@@ -206,6 +210,56 @@ def test_an_external_border_is_crossed_only_at_a_crossing_point_for_walkers() ->
     far = [loop for loop in loops if loop.profile == LoopProfile.FAR]
     assert any(loop.crosses_border == "UA" for loop in far)
     assert all(_columns_crossed(loop) <= {11} for loop in loops)
+
+
+def test_the_line_itself_must_be_crossed_at_the_crossing_point() -> None:
+    """A path that only starts beside the crossing point and crosses elsewhere stays closed."""
+    borders = BorderLines([_line("SK", "UA")], [_control(11, row=12)])
+    beside = shapely.LineString([lonlat(12, 11), lonlat(12, 16), lonlat(13, 16)])
+    straight = shapely.LineString([lonlat(12, 11), lonlat(13, 11)])
+    assert borders.forbidden([beside, straight]) == [True, False]
+
+
+def test_the_start_never_moves_over_the_border() -> None:
+    """The nearest street is behind the line, both sides are joined by a crossing point."""
+    borders = BorderLines([_line("SK", "UA", row=12.6)], [_control(2, row=12.6)])
+    planner = LoopPlanner(apply_borders(_grid(), borders, "sk"))
+    start = _coord(12.55, 10)
+    planner._prepare_for_area(start, None, 0.0, False)
+    assert planner._node_ids[planner._nearest_node_idx(start)] == nid(13, 10)
+    assert planner._node_ids[planner._start_idx(start)] == nid(12, 10)
+    with pytest.raises(RoutingError):
+        start_node(planner._graph, start, [nid(13, 10)])
+
+
+def test_an_old_border_cache_is_asked_again_but_kept_when_that_fails(tmp_path: Path) -> None:
+    source = BorderSource(tmp_path, fetch=lambda _q: _answer("SK", "HU"))
+    source.load(START, 3000)
+    (path,) = tmp_path.glob("*_borders.json")
+    long_ago = path.stat().st_mtime - 40 * 86_400
+    os.utime(path, (long_ago, long_ago))
+
+    def down(_query: str) -> dict:
+        raise OverpassError("down")
+
+    kept = BorderSource(tmp_path, fetch=down).load(START, 3000)
+    assert kept is not None and kept.lines[0].countries == {"SK", "HU"}
+    BorderSource._failed.clear()
+    asked = BorderSource(tmp_path, fetch=lambda _q: _answer("SK", "UA")).load(START, 3000)
+    assert asked is not None and asked.lines[0].countries == {"SK", "UA"}
+
+
+def test_the_only_path_over_an_internal_border_is_run_there_and_back() -> None:
+    graph = _grid()
+    for c in range(N):
+        if c != 10:
+            for a, b in ((nid(12, c), nid(13, c)), (nid(13, c), nid(12, c))):
+                if graph.has_edge(a, b):
+                    graph.remove_edge(a, b)
+    loops = _loops(
+        apply_borders(graph, BorderLines([_line("SK", "HU")]), "sk"), LoopProfile.FAR
+    )
+    assert any(loop.crosses_border == "HU" for loop in loops)
 
 
 def test_a_bigger_town_across_a_closed_border_never_takes_the_start() -> None:
@@ -378,7 +432,9 @@ class _Loader:
         return graph, gpd.GeoDataFrame({"geometry": []}, crs="EPSG:4326")
 
 
-def _run_job(tmp_path: Path, loader: _Loader, answer: dict | None) -> Any:
+def _run_job(
+    tmp_path: Path, loader: _Loader, answer: dict | None, country: str = "sk", error: str = ""
+) -> Any:
     def fetch(_query: str) -> dict:
         if answer is None:
             raise OverpassError("down")
@@ -388,7 +444,7 @@ def _run_job(tmp_path: Path, loader: _Loader, answer: dict | None) -> Any:
     execute_job(
         job_id="job1",
         request=JobCreateRequest(
-            start=StartPoint(lat=START.lat, lon=START.lon, label="Start", country_code="sk"),
+            start=StartPoint(lat=START.lat, lon=START.lon, label="Start", country_code=country),
             min_km=3.0,
             max_km=3.0,
             steps=1,
@@ -403,6 +459,9 @@ def _run_job(tmp_path: Path, loader: _Loader, answer: dict | None) -> Any:
         loader_factory=lambda _dir: loader,
         border_factory=lambda cache: BorderSource(cache, fetch=fetch),
     )
+    if error:
+        assert read_status(job_dir).state == "error" and error in read_status(job_dir).error
+        return None, None
     assert read_status(job_dir).state == "done", read_status(job_dir).error
     geojson = read_routes_geojson(job_dir)
     return geojson, {f.properties.crosses_border for f in geojson.features[1:]}
@@ -438,12 +497,14 @@ def test_a_job_without_the_map_of_the_other_side_says_so(tmp_path: Path) -> None
     assert len(geojson.warnings) == 1 and "nepodařilo stáhnout" in geojson.warnings[0]
 
 
-def test_a_job_that_cannot_find_the_border_stays_on_the_map_of_the_country(
+def test_a_job_that_cannot_find_the_border_goes_on_only_in_an_inner_country(
     tmp_path: Path,
 ) -> None:
     loader = _Loader(tiles=False)
-    geojson, _ = _run_job(tmp_path, loader, None)
-    assert loader.sources == ["auto"]
+    _run_job(tmp_path / "sk", loader, None, error="hranice")
+    assert loader.sources == [], "no map is even loaded: an external border may be near"
+    BorderSource._failed.clear()
+    geojson, _ = _run_job(tmp_path / "cz", loader, None, country="cz")
     assert geojson.warnings == [BORDERS_UNKNOWN]
 
 

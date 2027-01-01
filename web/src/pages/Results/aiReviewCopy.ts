@@ -1,5 +1,3 @@
-import { plural } from "@kit"
-
 export const AI_REVIEW_COPY = {
   title: "AI hodnocení tras",
   intro:
@@ -20,7 +18,7 @@ export const AI_REVIEW_COPY = {
     "AI brána teď neodpovídá. Spusť ji ve vedlejším okně: cd ..\\ai_gate; uv run ai-gate serve",
   noModels: "AI brána běží, ale žádný model teď nemůže odpovědět.",
   spending: (calls: number, costUsd: number, weekCalls: number) =>
-    `Útrata AI této aplikace: dnes ${calls} ${plural(calls, "dotaz", "dotazy", "dotazů")}` +
+    `Útrata AI této aplikace: dnes ${calls} ${calls === 1 ? "dotaz" : calls >= 2 && calls <= 4 ? "dotazy" : "dotazů"}` +
     ` (${costUsd.toFixed(2)} USD), za 7 dní ${weekCalls}.`,
   paidOn: "Placené modely jsou povolené (strop hlídá AI brána).",
   scoreLabel10: (score: string) => `Hodnocení ${score} z 10`,

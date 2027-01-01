@@ -1054,6 +1054,8 @@ export interface components {
             ascent_m?: number | null;
             /** Descent M */
             descent_m?: number | null;
+            /** Crosses Border */
+            crosses_border?: string | null;
         };
         /** RouteReviewOut */
         RouteReviewOut: {
@@ -1181,6 +1183,8 @@ export interface components {
             features: (components["schemas"]["RouteFeature"] | components["schemas"]["StartFeature"])[];
             /** Min Path Width M */
             min_path_width_m?: number | null;
+            /** Warnings */
+            warnings?: string[] | null;
         };
         /** RunCreatedResponse */
         RunCreatedResponse: {

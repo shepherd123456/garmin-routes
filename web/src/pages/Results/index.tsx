@@ -195,6 +195,16 @@ export function ResultsPage() {
           </a>
         </div>
 
+        {routesQuery.data?.warnings?.map((warning) => (
+          <p
+            key={warning}
+            role="status"
+            className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-5 py-3 text-sm"
+          >
+            {warning}
+          </p>
+        ))}
+
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
           <div className="order-2 min-w-0 space-y-6 lg:order-1">
             {aiReviewEnabled ? (

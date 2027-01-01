@@ -25,6 +25,7 @@ import shapely
 from app_kit import jsonfile
 
 from garmin_routes import rules
+from garmin_routes.exceptions import RoutingError
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import OverpassClient, edge_linestring, make_cache_key
 
@@ -34,6 +35,7 @@ ENV_SWITCH = "GARMIN_ROUTES_BORDERS"
 RETRY_AFTER_FAILURE_S = 600.0  # a failed query is not repeated within ten minutes
 # Edges at the rim of the map reach beyond its radius: look for borders this much further.
 QUERY_MARGIN_M = 2000.0
+MAX_AGE_S = 30 * 86_400.0  # crossing points open and close: ask again after a month
 UNKNOWN = "?"
 _CACHE_VERSION = 1
 _QUERY_TIMEOUT_S = 25
@@ -110,22 +112,26 @@ class BorderLines:
     def has_open_control(self) -> bool:
         return len(self._open) > 0
 
-    def at_open_control(self, geom: Any) -> bool:
-        """The way passes a border crossing point that lets walkers through."""
+    def at_open_control(self, way: Any, line: BorderLine) -> bool:
+        """Every place where the way meets the line is at a crossing point open to walkers."""
         if not self.has_open_control:
             return False
-        lat0 = float(shapely.get_coordinates(geom)[0, 1])
-        near = shapely.dwithin(
-            _metres(self._open, lat0), _metres(geom, lat0), rules.BORDER_CONTROL_NEAR_M
+        lat0 = float(shapely.get_coordinates(way)[0, 1])
+        controls = _metres(self._open, lat0)
+        places = shapely.points(shapely.get_coordinates(way.intersection(line.geom)))
+        return all(
+            bool(np.any(shapely.dwithin(controls, place, rules.BORDER_CONTROL_NEAR_M)))
+            for place in _metres(places, lat0)
         )
-        return bool(np.any(near))
 
     def _may_cross(self, geom: Any, met: Sequence[BorderLine]) -> bool:
-        return all(line.internal for line in met) or self.at_open_control(geom)
+        return all(line.internal or self.at_open_control(geom, line) for line in met)
 
-    def forbidden(self, geoms: Sequence[Any]) -> list[bool]:
+    def forbidden(
+        self, geoms: Sequence[Any], met: dict[int, list[BorderLine]] | None = None
+    ) -> list[bool]:
         """For each way: it crosses an external border away from a crossing point."""
-        met = self.crossed(geoms)
+        met = self.crossed(geoms) if met is None else met
         return [i in met and not self._may_cross(geom, met[i]) for i, geom in enumerate(geoms)]
 
     def within(self, center: Coordinate, distance_m: float) -> list[BorderLine]:
@@ -241,27 +247,44 @@ class BorderSource:
     def load(self, center: Coordinate, radius_m: int) -> BorderLines | None:
         """The borders (empty: none near by), or None when they could not be found out."""
         path = self._dir / f"{make_cache_key(center, radius_m)}_borders.json"
+        old: BorderLines | None = None
         try:
             cached = jsonfile.read(path)
             if cached is not None and cached["version"] == _CACHE_VERSION:
-                return BorderLines.from_json(cached)
+                old = BorderLines.from_json(cached)
+                if time.time() - path.stat().st_mtime < MAX_AGE_S:
+                    return old
         except Exception:  # noqa: BLE001 - a damaged cache is simply fetched again
             logger.warning("Ignoring the unreadable border cache %s", path, exc_info=True)
         key = str(path)
         if time.monotonic() - self._failed.get(key, -math.inf) < RETRY_AFTER_FAILURE_S:
-            return None
+            return old
         try:
             found = parse_borders(self._fetch(borders_query(center, radius_m + QUERY_MARGIN_M)))
         except Exception as exc:  # noqa: BLE001 - the caller decides how to go on without them
             logger.warning("State borders not available: %s", exc)
             self._failed[key] = time.monotonic()
-            return None
+            return old
         self._failed.pop(key, None)
         try:
             jsonfile.write(path, found.to_json(), indent=None)
         except OSError:
             logger.warning("Borders could not be cached in %s", path, exc_info=True)
         return found
+
+
+def require_known(borders: BorderLines | None, country: str | None) -> None:
+    """Refuse to plan when the borders are not known and an external one may be near.
+
+    Only a start in a country without an external land border may go on (with a warning).
+    """
+    if borders is None and (country or "").strip().upper() not in rules.INNER_STATES:
+        raise RoutingError(BORDERS_REQUIRED)
+
+
+def query_radius_m(radius_m: int, max_km: float, tolerance: float) -> int:
+    """How far to look for borders: as far as the planner may route, whatever the map radius."""
+    return max(int(radius_m), round(0.65 * max_km * 1000.0 * (1.0 + tolerance)))
 
 
 # ---------------------------------------------------------------- the graph
@@ -285,7 +308,7 @@ def apply_borders(
     edges = list(graph.edges(keys=True, data=True))
     geoms = [edge_linestring(graph, u, v, data) for u, v, _, data in edges]
     met = borders.crossed(geoms)
-    forbidden = borders.forbidden(geoms)
+    forbidden = borders.forbidden(geoms, met)
     removed = []
     for i, lines in met.items():
         u, v, key, data = edges[i]
@@ -320,15 +343,15 @@ def start_component(
 ) -> set[int]:
     """The part of a graph cut by a border that the start is in.
 
-    Usually the largest part is the right one; next to a border the largest may lie abroad. Crumbs
-    of a few nodes do not count, and a part reached from the start without crossing a line wins.
+    The largest part reached from the start without crossing a line; the largest of all may lie
+    abroad. Crumbs of a few nodes count only when nothing else is on this side.
     """
     largest = max(len(part) for part in components)
     big = [part for part in components if len(part) >= min(_MIN_COMPONENT_NODES, largest)]
     kx = _LON_M * max(0.01, math.cos(math.radians(start.lat)))
     borders: BorderLines | None = graph.graph.get("borders")
 
-    def nearest(part: set[int]) -> tuple[bool, float]:
+    def nearest(part: set[int]) -> tuple[bool, int]:
         def distance(node: int) -> float:
             data = graph.nodes[node]
             return math.hypot(
@@ -339,9 +362,32 @@ def start_component(
         way = shapely.LineString(
             [(start.lon, start.lat), (graph.nodes[node]["x"], graph.nodes[node]["y"])]
         )
-        return bool(borders and borders.crossed([way])), distance(node)
+        return bool(borders and borders.crossed([way])), -len(part)
 
-    return min(big, key=nearest)
+    best = min(big, key=nearest)
+    if nearest(best)[0]:  # only crumbs are left on this side: better those than the other side
+        best = min(components, key=nearest)
+    return best
+
+
+def start_node(
+    graph: nx.MultiDiGraph | nx.Graph, start: Coordinate, nearest: Sequence[int]
+) -> int:
+    """The first of the nodes (nearest first) on the same side of every border as the start."""
+    borders: BorderLines | None = graph.graph.get("borders")
+    if not borders:
+        return nearest[0]
+    ways = [
+        shapely.LineString([(start.lon, start.lat), (graph.nodes[n]["x"], graph.nodes[n]["y"])])
+        for n in nearest
+    ]
+    met = borders.crossed(ways)
+    for i, node in enumerate(nearest):
+        if i not in met:
+            return node
+    if all(line.internal for line in met[0]):
+        return nearest[0]
+    raise RoutingError(START_BEHIND_BORDER)
 
 
 # ---------------------------------------------------------------- what the runner is told
@@ -349,6 +395,15 @@ def start_component(
 BORDERS_UNKNOWN = (
     "Polohu státní hranice se nepodařilo zjistit. Pokud je blízko, ověř si, že ji trasa "
     "nepřekračuje mimo hraniční přechod, nebo zkus úlohu za chvíli znovu."
+)
+
+BORDERS_REQUIRED = (
+    "Polohu státní hranice se teď nepodařilo zjistit a v této zemi může být blízko vnější hranice "
+    "Schengenu. Trasy proto nevznikly, zkus to za chvíli znovu."
+)
+START_BEHIND_BORDER = (
+    "Na této straně hranice není u startu žádná vhodná cesta. Zvol jiný start, nebo uvolni "
+    "omezení šířky cesty."
 )
 
 # "Hranice s ..." (the instrumental, with the right form of the preposition).
