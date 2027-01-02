@@ -1,36 +1,68 @@
 # BACKLOG garmin_routes
 
-Seřazená fronta (globální CLAUDE.md, oddíl „Trvalý chod“). Pořadí: chyby > co blokuje majitele nebo jinou
-aplikaci > zadání > generalizace do knihoven > nezávislá kontrola > refaktorizace a testy.
-Hotové se škrtá a přesouvá dolů; session si frontu doplňuje sama.
+Fronta podle globálního CLAUDE.md, oddíl „Trvalý chod“ bod 1 (2. 1. 2027): dělají se jen položky schválené rozhodčím
+fronty (podagent na Fable, jeden běh na celou frontu). Vlastní nápad jde nejdřív k němu. Žádný běh nad hodinu.
+Před novým úkolem přečti `C:\Users\ppast\keep-alive\state\usage-plan.json`; v `paused` nový úkol nezačínej.
 
-## Teď
-**ROZPOČET LIMITU (správa 2. 1. 2027, pokyn majitele; platí do odvolání).** Před každým novým úkolem a při každém
-probuzení smyčky přečti `C:\Users\ppast\keep-alive\state\usage-plan.json`. Je-li garmin_routes ve `working`, pracuj
-naplno. Je-li v `paused`, dokonči rozdělaný krok, commitni, pushni a nový úkol ani podagenty nespouštěj (smyčku nech,
-při probuzení jen přečti soubor). Pokyn majitele v záložce nebo odpověď v portálu má vždy přednost. Stavba map přes
-heavy.ps1 tokeny nestojí a běžet smí i v `paused`. Modely: programování Opus, slepá kontrola Fable, mechanika Sonnet,
-hledání Haiku. Celé znění: SPOLUPRACE.md, oddíl „Rozpočet týdenního limitu Claude Code“.
+## Kdy je aplikace dokončená
+Sepsal rozhodčí fronty 2. 1. 2027 podle zadání (docs/ACCEPTANCE.md, CLAUDE.md) a pokynů majitele z 31. 12. 2026 a
+2. 1. 2027. Aplikace je k tomu, aby majitel měl na hodinkách okruhy tam, kde skutečně běhá. Kritéria session nemění
+ani nepřidává; mění je jen nový pokyn majitele. Jsou-li splněná všechna, session ohlásí správě „aplikace dokončená“
+s důkazem ke každému bodu a končí.
 
-1. **Mapy Polska a Německa** po nasazení (nový kód po stavbě smaže stažený výtah):
-   `heavy.ps1 -Big -MinFreeGB 4 -WaitMin 600 -Cmd "uv run --no-sync python -m garmin_routes.tools.prebuild pl"`, pak zvlášť `de`.
-   Stavba drží naše jediné zaručené místo v zámku: nepouštět ji, když čekají testy. Stav „building“ po zabitém běhu
-   se teď pozná sám.
-2. **Přestavět mapy Česka, Slovenska a Rakouska** (až bude klid): teprve pak na nich platí zákaz běhu po silnici pro
-   motorová vozidla (`motorroad`), placené areály s `access=yes`/`foot=yes` a areály s vadným obrysem.
-3. **Značka `slow`**: změřit sadu v klidu a označit jen skutečně pomalé testy (pod zátěží vycházelo přes 5 s 57 testů).
+1. **Majitel běhá po trasách z aplikace.** Aspoň tři nahrané záznamy běhu aplikace přiřadí k okruhu, který sama
+   vygenerovala, a majitel je ohodnotil. (Počet tři je úsudek rozhodčího.)
+   Důkaz: výpis počtu takových běhů z úložiště učení (jen počet a data, bez souřadnic a názvů míst).
+2. **Na první trasu majitel nečeká déle než 10 minut.** Platí pro start v Česku, na Slovensku a v Rakousku, i když
+   okolí startu zasahuje do dvou zemí, a platí při plně vytíženém počítači. (Majitel: přes 20 minut je
+   „nepřijatelně pomalé“; hranice 10 minut je úsudek rozhodčího s rezervou.)
+   Důkaz: časy od odeslání po výsledky ze `status.json` dvou skutečných úloh pod zátěží, jedné uvnitř země a jedné
+   u hranice.
+3. **Od hranice dostane majitel okruh do sousední země a zpět.** Je-li vnitřní hranice Schengenu v dosahu, nabídne
+   profil „co nejdál“ aspoň jeden takový okruh a pojmenuje správnou zemi, i když majitel start zadal kliknutím do mapy.
+   Důkaz: výsledek jedné skutečné úlohy u hranice se startem zadaným kliknutím a
+   `tests/test_borders.py::test_far_offers_a_loop_over_an_internal_border`.
+4. **Tam, kde majitel běhá, se nečeká ani v cizině.** Z každého startu, který majitel už použil, včetně území za
+   hranicí v dosahu, vznikne další trasa bez stahování mapy. Z nového startu v zemi bez připravené mapy má první
+   trasu do 10 minut. Mapy celého Polska a Německa se kvůli tomu nestaví.
+   Důkaz: příkaz, který vypíše použité starty a u každého „připraveno“ (nula chybějících; bez souřadnic a názvů míst),
+   a čas ze `status.json` jedné úlohy z nového startu bez mapy země.
+5. **Nabídnutá trasa nevede tam, kam běžec nesmí.** Žádný okruh nabídnutý v Česku, na Slovensku a v Rakousku nevede
+   po silnici pro motorová vozidla, přes placený areál ani přes uzavřený areál.
+   Důkaz: nezávislá kontrola tras (`route_check.py`) nad výsledky skutečných úloh, aspoň jedné v každé z těchto zemí,
+   spočítaných z map postavených po commitu, který tato pravidla přidal: nula porušení.
+6. **Každý nahraný běh může majitel potvrdit, kdy chce.** Běh čekající na potvrzení jde potvrdit i později na stránce
+   běhu a portál majiteli ukáže, kolik jich čeká.
+   Důkaz: majitel (nebo test stránky běhu) potvrdí čekající běh mimo nahrání a `GET /api/owner/pending` na běžícím
+   serveru pak vrátí nulu.
+7. **Majitel otevře aplikaci a dostane to, co je hotové.** Server na portu 8004 běží z HEAD větve main včetně
+   sestaveného webu a `uv run python -m garmin_routes.tools.acceptance` vypíše HOTOVO.
+   Důkaz: hash commitu, odpověď `/api/health`, výpis příkazu.
 
-## Potom
-4. Země startu při kliknutí do mapy: web posílá zemi z filtru hledání, ne zemi bodu. Bezpečnost hlídá server, ale
-   popis „přes hranici do …“ může být obráceně.
-5. „Obnovit data“ stahuje celý výtah i beze změny: porovnat uložené datum a součet se serverem Geofabriku.
-6. Běh, který po nahrání čeká na potvrzení, jde potvrdit jen při nahrání: přidat potvrzení do stránky běhu, pak i
-   `GET /api/owner/pending` pro portál.
-7. Kypr do Schengenu asi 2027 (`rules.py`); Overpass private.coffee vrací 504 (asi 30 s navíc): přeměřit, případně
-   vyřadit.
-8. Čeká na správce web-kit (žádost v SPOLUPRACE.md): datum bez času, `num` s nejvýše N místy, text chyby 422,
-   `formatDuration`, `FriendlyErrorCard`. Po vydání nahradit vlastní kód.
-9. Záznam běhu majitele: doladit slevu značených tras, malé smyčky a rybníky (čeká na nahrání, úkol je v portálu).
+## Schváleno (rozhodčí 2. 1. 2027, v tomto pořadí)
+1. **Rychlost u hranice** (kritéria 2 a 3; chyba v nasazené verzi: příprava mapy ze dvou zemí přes 25 minut pod zátěží).
+   Hned náhradní cesta přes Overpass, najít pomalý krok, hromadný výpočet zeleně (větev `work/map-speed`). Konec: skutečná
+   úloha u hranice pod zátěží do 10 minut.
+2. **Dávka knihoven** (7): app-kit v0.30.0, polite-fetch v0.30.1, web-kit v0.25.0, devtool v0.6.0 (pak jednou
+   `devtool privacy install`). Jen zvednout tagy, testy, sestavit web, restart.
+3. **Země startu podle bodu, ne podle filtru hledání** (3; větev `work/owner-flow`).
+4. **Potvrzení běhu na jeho stránce a `GET /api/owner/pending`** (6; větev `work/owner-flow`).
+5. **Přestavba map Česka, pak Slovenska a Rakouska** (5): po jedné, v klidu, stop po 60 minutách. Nejdřív ověřit, že stará
+   mapa slouží, dokud nová není celá. Když Česko dvakrát nestihne 60 minut, vrátit rozhodčímu zrychlení stavby.
+   Verzi dlaždic do té doby nezvedat (`runner.py` by starou mapu přeskočil).
+6. **Okolí použitých startů předem** (4), po bodu 1: jeden běh na pozadí na start, i za hranicí, uložený, po změně
+   `RULES_VERSION` znovu; příkaz, který vypíše chybějící.
+7. **Nález kontroly výškového profilu a příběhu trasy**: jen skutečné chyby, nejvýš dvě kola.
+
+## Odloženo (rozhodčí; nedělá se)
+- Mapy celého Polska a Německa (majitel 2. 1.: starým postupem ne; nahrazuje bod 6).
+- „Obnovit data“ bez stahování nezměněného výtahu (jen když už je hotové). Značka `slow`. Kypr v Schengenu (až přistoupí)
+  a server Overpass s 504. Náhrada vlastního formátování částmi web-kit. Zrychlení stavby celé země (jen když bod 5
+  nestihne 60 minut).
+
+## Čeká na majitele
+- Kritérium 1: odběhnout trasy a nahrát záznamy (úkol je v portálu). Podle nich doladit slevu značených tras, malé smyčky
+  a rybníky.
 
 Zavrženo: Photon jako druhý zdroj adres (posílal by adresu startu další službě; volnější dotaz a hláška stačí).
 
