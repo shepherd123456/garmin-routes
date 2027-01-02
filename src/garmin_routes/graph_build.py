@@ -53,6 +53,11 @@ _LON_M = 111_320.0
 # would need an OSM id over 2^43 to get here) and within the whole numbers JavaScript can hold.
 _MIDPOINT_ID_BASE = 2**48
 _MAX_WAY_NODES = 2**11  # OSM allows 2000 nodes on a way
+_EARTH_M = 6_371_008.8
+# Gaps in a stretch inside closed areas: rounding within one; between two that touch, each
+# shrunk by the inset (wider where the way crosses their common fence at a slant).
+_SAME_STRETCH_M = 0.5
+_AREA_JOINT_M = 15.0
 _ALONGSIDE_RAD = math.radians(15.0)  # two ways this near in direction do not cross
 
 
@@ -293,24 +298,98 @@ def _motor_rules(
     return dict(blocked), mouths
 
 
-def _shares_inside(lines: np.ndarray, polygons: Sequence[Any]) -> np.ndarray:
-    """Share of every line's length that lies inside the polygons (shrunk by the inset)."""
+def _to_mercator(lonlat: np.ndarray) -> np.ndarray:
+    """Conformal plane: every length is too long by 1 / cos(latitude), in all directions."""
+    lat = np.radians(np.clip(lonlat[:, 1], -85.0, 85.0))
+    return np.column_stack((np.radians(lonlat[:, 0]), np.arcsinh(np.tan(lat)))) * _EARTH_M
+
+
+def _true_scale(geoms: np.ndarray) -> np.ndarray:
+    """What turns a Mercator length at each geometry (lon/lat) into metres."""
+    bounds = shapely.bounds(geoms)
+    return np.cos(np.radians((bounds[:, 1] + bounds[:, 3]) / 2.0))
+
+
+def _inside(lines: np.ndarray, polygons: Sequence[Any]) -> tuple[np.ndarray, np.ndarray]:
+    """(share of every line inside the polygons, its longest stretch inside in metres).
+
+    The polygons are shrunk by the inset. Where they overlap, a line counts once; a stretch
+    that passes from one of them into its neighbour goes on. The result depends only on the
+    line and the polygons it meets, so the planner and the checker always agree.
+    """
     shares = np.zeros(len(lines), dtype=np.float64)
-    if not len(lines) or not polygons:
-        return shares
-    inset_deg = rules.AREA_INSET_M / _LAT_M
-    shrunk = shapely.buffer(np.asarray(polygons, dtype=object), -inset_deg)
-    shrunk = shrunk[~shapely.is_empty(shrunk)]
-    if not len(shrunk):
-        return shares
-    tree = shapely.STRtree(shrunk)
-    line_idx, poly_idx = tree.query(lines, predicate="intersects")
+    longest = np.zeros(len(lines), dtype=np.float64)
+    if not len(lines) or not len(polygons):
+        return shares, longest
+    areas = np.asarray(polygons, dtype=object)
+    line_idx, area_idx = shapely.STRtree(areas).query(lines, predicate="intersects")
     if not len(line_idx):
-        return shares
-    inside = shapely.length(shapely.intersection(lines[line_idx], shrunk[poly_idx]))
-    np.add.at(shares, line_idx, inside)
-    lengths = shapely.length(lines)
-    return np.minimum(1.0, shares / np.where(lengths > 0.0, lengths, 1.0))
+        return shares, longest
+
+    near, area_at = np.unique(area_idx, return_inverse=True)
+    shrunk = shapely.buffer(
+        shapely.transform(areas[near], _to_mercator),
+        -rules.AREA_INSET_M / _true_scale(areas[near]),
+    )
+    met, line_at = np.unique(line_idx, return_inverse=True)
+    flat = shapely.transform(lines[met], _to_mercator)
+    scale = _true_scale(lines[met])
+    parts = shapely.intersection(flat[line_at], shrunk[area_at])
+    metres = shapely.length(parts) * scale[line_at]
+    total = np.bincount(line_at, weights=metres, minlength=len(met))
+    areas_met = np.bincount(line_at, weights=metres > 0.0, minlength=len(met))
+    # The sum is the answer for a line in one area; only a longer stretch needs a closer look.
+    closer = (areas_met > 1) | (total > rules.AREA_INSIDE_MAX_M)
+    stretch = total.copy()
+    pairs_of: dict[int, list[int]] = defaultdict(list)
+    for pair in np.flatnonzero(closer[line_at] & (metres > 0.0)).tolist():
+        pairs_of[int(line_at[pair])].append(pair)
+    for k, pairs in pairs_of.items():
+        spans = sorted(
+            (lo * scale[k], hi * scale[k], int(area_at[pair]))
+            for pair in pairs
+            for lo, hi in _spans_on(flat[k], parts[pair])
+        )
+        total[k], stretch[k] = _measure_spans(spans)
+    length = shapely.length(flat) * scale
+    shares[met] = np.minimum(1.0, total / np.where(length > 0.0, length, 1.0))
+    longest[met] = stretch
+    return shares, longest
+
+
+def _spans_on(line: Any, part: Any) -> list[tuple[float, float]]:
+    """Where the pieces of a line cut by an area begin and end along it."""
+    spans: list[tuple[float, float]] = []
+    for piece in shapely.get_parts(part):
+        length = float(piece.length)
+        if length <= 0.0:
+            continue
+        ends = shapely.get_point(piece, [0, -1])
+        spot = float(min(shapely.line_locate_point(line, ends)))
+        spans.append((spot, spot + length))
+    return spans
+
+
+def _measure_spans(spans: Sequence[tuple[float, float, int]]) -> tuple[float, float]:
+    """(metres covered, longest stretch) of sorted spans (begin, end, area)."""
+    covered = longest = 0.0
+    begin, end, area = spans[0]
+    covered = end - begin
+    for lo, hi, other in spans[1:]:
+        covered += max(0.0, hi - max(lo, end))
+        gap = _AREA_JOINT_M if other != area else _SAME_STRETCH_M
+        if lo - end > gap:
+            longest = max(longest, end - begin)
+            begin = lo
+        if hi >= end:
+            end, area = hi, other
+    return covered, max(longest, end - begin)
+
+
+def inside_closed_areas(lines: np.ndarray, polygons: Sequence[Any]) -> np.ndarray:
+    """True for every line (lon/lat) that closed areas shut: mostly inside, or far inside."""
+    shares, longest = _inside(lines, polygons)
+    return (shares > rules.AREA_INSIDE_SHARE) | (longest > rules.AREA_INSIDE_MAX_M)
 
 
 @dataclass(frozen=True, slots=True)
@@ -494,10 +573,9 @@ def build_graph(
     in_closed = np.zeros(len(segments), dtype=bool)
     in_restricted = np.zeros(len(segments), dtype=bool)
     if judged.any():
-        in_closed[judged] = _shares_inside(lines[judged], closed_polys) > rules.AREA_INSIDE_SHARE
-        in_restricted[judged] = (
-            _shares_inside(lines[judged], restricted_polys) > rules.AREA_INSIDE_SHARE
-        )
+        in_closed[judged] = inside_closed_areas(lines[judged], closed_polys)
+        shares, _ = _inside(lines[judged], restricted_polys)
+        in_restricted[judged] = shares > rules.AREA_INSIDE_SHARE
 
     graph = nx.MultiDiGraph(crs="epsg:4326")
     graph.graph["closed_areas"] = closed_polys

@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import geopandas as gpd
 import net_support
@@ -24,7 +25,7 @@ from learning_support import lonlat, make_grid, nid
 from garmin_routes import osm, route_check, rules
 from garmin_routes.config import GREEN_TAGS, LoopProfile
 from garmin_routes.exceptions import OverpassError
-from garmin_routes.extract import OsmExtractReader, OsmTileStore
+from garmin_routes.extract import OsmExtractReader, OsmTileStore, _extract_area_polygons
 from garmin_routes.graph_build import (
     Area,
     MapFeatures,
@@ -351,6 +352,72 @@ def test_loops_never_enter_a_zoo_but_run_around_it(tmp_path: Path) -> None:
     assert along_fence, "a loop still runs along the zoo's fence"
 
 
+def _past_an_area(
+    path: list[tuple[float, float]], *outlines: list[tuple[float, float]], **tags: str
+) -> tuple[bool, bool]:
+    """(the graph keeps the path, the checker lets it pass) with zoos of these outlines.
+
+    Without the zoos the graph always has the path; the checker judges that one.
+    """
+    way = ([_pt(k, *ij) for k, ij in enumerate(path, 1)], {"highway": "footway", **tags})
+    zoos = [Area(shapely.Polygon([lonlat(*c) for c in o]), {"tourism": "zoo"}) for o in outlines]
+    kept = build_graph([way], features=MapFeatures(areas=zoos)).has_edge(1, len(path))
+    free = build_graph([way])
+    free.graph["closed_areas"] = [z.geom for z in zoos]
+    # A cached map may come without the lines of its straight edges.
+    if len(path) == 2:
+        for _, _, d in free.edges(data=True):
+            del d["geometry"]
+    codes = {v.code for v in check_route(free, [1, len(path)])}
+    return kept, route_check.CLOSED_AREA not in codes
+
+
+def _block(j0: float, j1: float, i0: float = -1.0, i1: float = 1.0) -> list[tuple[float, float]]:
+    return [(i0, j0), (i0, j1), (i1, j1), (i1, j0)]
+
+
+LONG = [(0.0, 0.0), (0.0, 20.0)]  # 2 km without a junction
+
+
+def test_a_long_way_through_a_closed_area_is_closed() -> None:
+    assert _past_an_area(LONG, _block(4, 8)) == (False, False)  # 400 m, a fifth of it
+    # About 100 m decide, the same from west to east and from south to north.
+    north = [(0.0, 0.0), (20.0, 0.0)]
+    for metres, stays in ((1.02, True), (1.18, False)):  # less the 5 m at either fence
+        assert _past_an_area(LONG, _block(4, 4 + metres)) == (stays, stays)
+        assert _past_an_area(north, _block(-1, 1, 4, 4 + metres)) == (stays, stays)
+    # Explicitly public, or a street of a village inside: stays (the owner's decision).
+    assert _past_an_area(LONG, _block(4, 8), foot="yes") == (True, True)
+    assert _past_an_area(LONG, _block(-1, 21), highway="residential") == (True, True)
+
+
+def test_a_way_along_the_fence_or_across_corners_stays() -> None:
+    # 1 km along a fence drawn up to 4 m on the wrong side of the path.
+    fence = [(-0.04, 4.0), (-0.04, 14.0), (3.0, 14.0), (3.0, 4.0)]
+    assert _past_an_area(LONG, fence) == (True, True)
+    # Three corners of 80 m each: no stretch is long, though together they are.
+    assert _past_an_area(LONG, *(_block(j, j + 0.8) for j in (2, 7, 12))) == (True, True)
+
+
+def test_areas_that_touch_or_overlap_count_as_one() -> None:
+    assert _past_an_area(LONG, _block(4, 4.8), _block(4.8, 5.6)) == (False, False)
+    # 40 % of a short path, mapped twice (a pitch within a sports ground), is not 80 %.
+    short = [(0.0, 0.0), (0.0, 2.0)]
+    assert _past_an_area(short, _block(0.5, 1.3), _block(0.5, 1.3)) == (True, True)
+
+
+def test_a_broken_outline_keeps_its_area() -> None:
+    # Two pieces joined by a line there and back: made valid, they are a collection.
+    ring = [(0, 0), (0, 2), (2, 2), (2, 0), (0, 0), (0, -2), (0, 0)]
+    made = shapely.make_valid(shapely.Polygon(ring))
+    assert made.geom_type == "GeometryCollection"
+    outline = [SimpleNamespace(lon=float(x), lat=float(y)) for x, y in ring]
+    area = SimpleNamespace(outer_rings=lambda: [outline], inner_rings=lambda _: [])
+    polygons = _extract_area_polygons(area)
+    assert [p.geom_type for p in polygons] == ["Polygon"]
+    assert polygons[0].area == pytest.approx(4.0)
+
+
 def test_restricted_areas_stay_but_cost_more() -> None:
     lon0, lat0 = lonlat(-0.5, 0.5)
     lon1, lat1 = lonlat(0.5, 2.5)
@@ -495,6 +562,19 @@ def test_the_checker_knows_the_middle_of_a_bridge_from_the_map(tmp_path: Path) -
     for g in (graph, osm.load_graph(tmp_path / "map.graphml")):
         codes = {v.code for v in hard_violations(check_route(g, [4, 2, 1, 4]))}
         assert codes == {route_check.LEVEL_JUMP}
+
+
+def test_the_checker_sees_a_motorway_also_at_a_level_copy_of_its_node() -> None:
+    # Node 2: a footbridge, and below it a street on the level of a motorway that runs there.
+    graph = _crossing(ONE_PIECE)
+    copy = level_node_id(2, 0)
+    lon, lat = lonlat(0, 0)
+    graph.add_node(copy, x=lon, y=lat)
+    for a, b in ((4, copy), (copy, 5)):
+        graph.add_edge(a, b, length=200.0, highway="residential")
+    graph.graph["motor_blocked"] = {2: [0]}
+    assert route_check.MOTOR_CROSSING in {v.code for v in check_route(graph, [4, copy, 5])}
+    assert route_check.MOTOR_CROSSING not in {v.code for v in check_route(graph, [1, 3])}
 
 
 def test_steps_join_a_bridge_wherever_they_meet_it() -> None:

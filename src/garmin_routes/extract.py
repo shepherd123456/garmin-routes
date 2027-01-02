@@ -446,6 +446,13 @@ def _tiles_for_bbox(
     return [(ty, tx) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
 
 
+def _polygon_parts(geom: Any) -> list[shapely.Polygon]:
+    """The polygons of a geometry; make_valid may leave lines and points beside them."""
+    if isinstance(geom, shapely.Polygon):
+        return [] if geom.is_empty else [geom]
+    return [p for part in getattr(geom, "geoms", ()) for p in _polygon_parts(part)]
+
+
 def _extract_area_polygons(area_obj: Any) -> list[shapely.Polygon]:
     polys: list[shapely.Polygon] = []
     for outer in area_obj.outer_rings():
@@ -460,12 +467,7 @@ def _extract_area_polygons(area_obj: Any) -> list[shapely.Polygon]:
         poly = shapely.Polygon(outer_coords, inners)
         if not poly.is_valid:
             poly = shapely.make_valid(poly)
-        if isinstance(poly, shapely.Polygon) and not poly.is_empty:
-            polys.append(poly)
-        elif isinstance(poly, shapely.MultiPolygon):
-            polys.extend(
-                p for p in poly.geoms if isinstance(p, shapely.Polygon) and not p.is_empty
-            )
+        polys.extend(_polygon_parts(poly))
     return polys
 
 

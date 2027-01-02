@@ -84,7 +84,8 @@ likely unwelcome stays and costs four times as much (`restricted`).
   a private gate; lift gates and bollards stop cars only.
 - **Closed areas.** Zoos, theme parks, aquariums, water parks and military areas, and schools,
   gardens, industrial sites and the like with paid or private entry, are left out: an edge with
-  more than half of its length inside (the outline shrunk by 5 m) is dropped, unless the way
+  more than half of its length inside (the outline shrunk by 5 m), or with a stretch of more
+  than 100 m inside however long it is, is dropped, unless the way
   itself is open to walkers or is a public street. Loops run around them. Cemeteries, botanical
   gardens and customers-only areas are restricted. Forests, protected areas, housing estates,
   camp sites, car parks and buildings never count: their `access` is meant for vehicles.

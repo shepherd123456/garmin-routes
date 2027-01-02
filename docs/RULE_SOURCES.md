@@ -27,6 +27,7 @@ Vygenerováno z `src/garmin_routes/rule_sources.py` (`uv run python -m garmin_ro
 | `rules.NEVER_AREA_AMENITY` | **vlastní úsudek** | Parkoviště nikdy: jejich fee a access platí pro auta, ne pro chodce. |
 | `rules.PUBLIC_STREETS` | **vlastní úsudek** | Obrys areálu bývá kreslen středem ulice kolem něj; veřejnou ulici (residential a výše) proto areál nikdy neuzavře. |
 | `rules.AREA_INSIDE_SHARE` | **vlastní úsudek** | Cesta je v areálu, když v něm leží víc než polovina její délky. |
+| `rules.AREA_INSIDE_MAX_M` | **vlastní úsudek** | Dlouhou cestu uzavře i souvislý úsek přes 100 m uvnitř: říznout roh areálu nevadí, běžet jím ano. |
 | `rules.AREA_INSET_M` | **vlastní úsudek** | Obrys se zmenší o 5 m, aby cesta podél plotu nebyla uvnitř. |
 | `rules.BLOCKING_BARRIERS` | [OSM Wiki: Key:barrier](https://wiki.openstreetmap.org/wiki/Key:barrier), [OSM Wiki: Key:locked](https://wiki.openstreetmap.org/wiki/Key:locked), [OSM Wiki: Key:access](https://wiki.openstreetmap.org/wiki/Key:access) | Brány, turnikety, vchody, zdi a ploty zastaví chodce, když jsou zamčené, placené nebo access/foot říká ne. Závory (lift_gate) a sloupky (bollard) zastaví jen auta. |
 | `rules.LEVEL_CONNECTORS` | [OSM Wiki: Tag:highway=steps](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dsteps), [OSM Wiki: Key:layer](https://wiki.openstreetmap.org/wiki/Key:layer) | Schody spojují úrovně kdekoli. |

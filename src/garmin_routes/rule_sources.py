@@ -424,6 +424,10 @@ RULE_SOURCES: dict[str, RuleSource] = {
     "rules.AREA_INSIDE_SHARE": own(
         "Cesta je v areálu, když v něm leží víc než polovina její délky."
     ),
+    "rules.AREA_INSIDE_MAX_M": own(
+        "Dlouhou cestu uzavře i souvislý úsek přes 100 m uvnitř: říznout roh areálu nevadí, "
+        "běžet jím ano."
+    ),
     "rules.AREA_INSET_M": own("Obrys se zmenší o 5 m, aby cesta podél plotu nebyla uvnitř."),
     "rules.BLOCKING_BARRIERS": RuleSource(
         ("osm_barrier", "osm_locked", "osm_access"),

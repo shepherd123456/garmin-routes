@@ -21,7 +21,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from garmin_routes import rules
-from garmin_routes.graph_build import _shares_inside, osm_node_id
+from garmin_routes.graph_build import inside_closed_areas, osm_node_id
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import edge_linestring
 
@@ -248,14 +248,14 @@ def check_route(
 
     closed_areas = graph.graph.get("closed_areas") or []
     judged = [
-        d
-        for d in edges
-        if d is not None and d.get("geometry") is not None and not rules.passes_through_areas(d)
+        (u, v, d)
+        for u, v, d in zip(node_ids, node_ids[1:], edges, strict=False)
+        if d is not None and not rules.passes_through_areas(d)
     ]
     if closed_areas and judged:
-        lines = np.array([d["geometry"] for d in judged], dtype=object)
-        inside = _shares_inside(lines, closed_areas) > rules.AREA_INSIDE_SHARE
-        for d, is_inside in zip(judged, inside.tolist(), strict=True):
+        lines = np.array([edge_linestring(graph, u, v, d) for u, v, d in judged], dtype=object)
+        inside = inside_closed_areas(lines, closed_areas)
+        for (_, _, d), is_inside in zip(judged, inside.tolist(), strict=True):
             if is_inside:
                 found[CLOSED_AREA] += 1
                 metres[CLOSED_AREA] += float(d.get("length", 0.0))
