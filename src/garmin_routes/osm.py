@@ -23,6 +23,7 @@ from garmin_routes.config import (
     GREEN_TAGS,
     OVERPASS_ENDPOINTS,
     UNPAVED_SURFACES,
+    is_paved_edge,
     is_soft_surface,
     normalize_tag_values,
     resolve_edge_width,
@@ -32,7 +33,7 @@ from garmin_routes.models import Coordinate
 
 logger = logging.getLogger(__name__)
 
-ENRICHMENT_VERSION = 4  # Bump whenever enrich_graph_attributes or graph building changes.
+ENRICHMENT_VERSION = 5  # Bump whenever enrich_graph_attributes or graph building changes.
 
 
 def normalize_overpass_url(endpoint: str) -> str:
@@ -243,10 +244,12 @@ def filter_polygon_gdf(gdf: gpd.GeoDataFrame | None) -> gpd.GeoDataFrame:
 
 
 def is_unpaved_edge(edge_data: dict[str, Any]) -> bool:
-    """Return True if an edge has an unpaved surface or is a path/track."""
+    """True for an unpaved surface; a path or track counts as one unless its surface is paved."""
     surfaces = normalize_tag_values(edge_data.get("surface"))
     if any(surface in UNPAVED_SURFACES for surface in surfaces):
         return True
+    if is_paved_edge(edge_data):
+        return False
     highways = normalize_tag_values(edge_data.get("highway"))
     return any(hw in {"path", "track"} for hw in highways)
 

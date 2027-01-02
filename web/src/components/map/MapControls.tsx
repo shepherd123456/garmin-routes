@@ -87,7 +87,7 @@ export function MapControls({
             className="inline-flex items-center gap-1 rounded-md border bg-background/90 px-2 py-1 text-[11px] font-medium text-muted-foreground shadow-sm backdrop-blur-xs transition-colors hover:bg-muted hover:text-foreground"
           >
             <Info className="size-3" aria-hidden="true" />
-            <span>K čemu jsou podkladové mapy?</span>
+            <span className="sr-only sm:not-sr-only">K čemu jsou podkladové mapy?</span>
           </button>
 
           {infoOpen && (
@@ -105,8 +105,9 @@ export function MapControls({
         </div>
       )}
 
+      {/* On a phone it would cover the route; the filter above the map has the same colours. */}
       {showLegend && (
-        <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex flex-wrap items-center gap-3 rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs shadow-sm backdrop-blur-xs">
+        <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 hidden flex-wrap items-center gap-3 rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs shadow-sm backdrop-blur-xs sm:flex">
           {visibleProfiles.map((profile) => (
             <span key={profile} className="inline-flex items-center gap-1.5 font-medium">
               <span

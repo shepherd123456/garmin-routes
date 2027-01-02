@@ -39,7 +39,7 @@ from garmin_routes.gpx import GPX_NS
 from garmin_routes.loops import LoopPlanner, LoopResult
 from garmin_routes.loops_cli import main as loops_main
 from garmin_routes.models import Coordinate, Route, Waypoint
-from garmin_routes.osm import ENRICHMENT_VERSION, enrich_graph_attributes
+from garmin_routes.osm import ENRICHMENT_VERSION, enrich_graph_attributes, is_unpaved_edge
 
 STEP_LAT, STEP_LON = 0.001, 0.00155
 LAT0, LON0 = 49.5938, 17.2509
@@ -656,3 +656,10 @@ def test_the_planners_best_loop_of_each_profile_is_recommended() -> None:
     assert [f.properties.recommended for f in plain.features if isinstance(f, RouteFeature)] == [
         None
     ]
+
+
+def test_a_paved_path_is_not_unpaved() -> None:
+    assert not is_unpaved_edge({"highway": "path", "surface": "asphalt"})
+    assert is_unpaved_edge({"highway": "path"})
+    assert is_unpaved_edge({"highway": "track", "surface": ["asphalt", "ground"]})
+    assert not is_unpaved_edge({"highway": "footway"})
