@@ -113,6 +113,8 @@ _WAYS_ARROW_SCHEMA = pa.schema(
         pa.field("bridge", pa.string()),
         pa.field("tunnel", pa.string()),
         pa.field("layer", pa.string()),
+        # Added without a new tile version: older tiles lack it and the rule waits for a rebuild.
+        pa.field("motorroad", pa.string()),
         pa.field("marked_trail", pa.string()),
     ]
 )
@@ -748,6 +750,7 @@ class OsmTileStore:
                     "bridge": tags.get("bridge"),
                     "tunnel": tags.get("tunnel"),
                     "layer": tags.get("layer"),
+                    "motorroad": tags.get("motorroad"),
                     "marked_trail": "yes" if way_id in trail_ways else None,
                 }
                 for tile in touched_tiles:

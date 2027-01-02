@@ -15,6 +15,7 @@ import geopandas as gpd
 import net_support
 import networkx as nx
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 import scipy.sparse.csgraph
 import shapely
@@ -164,10 +165,53 @@ def _check_zoo_graph(graph: nx.MultiDiGraph) -> None:
         ({"highway": "path", "foot": "private", "access": "yes"}, rules.CLOSED),
         ({"highway": "service", "access": "customers"}, rules.RESTRICTED),
         ({"highway": "track", "access": "destination"}, rules.OPEN),
+        ({"highway": "path", "foot": "designated", "fee": "yes"}, rules.CLOSED),
+        ({"highway": "path", "access": "yes", "fee": "yes"}, rules.CLOSED),
+        ({"highway": "service", "access": "emergency"}, rules.CLOSED),
+        ({"highway": "service", "access": "emergency", "foot": "yes"}, rules.OPEN),
+        ({"highway": "primary", "motorroad": "yes"}, rules.CLOSED),
+        ({"highway": "primary", "motorroad": "yes", "foot": "yes"}, rules.OPEN),
+        ({"highway": "primary", "motorroad": "no"}, rules.OPEN),
+        ({"highway": "busway"}, rules.CLOSED),
+        ({"highway": "busway", "foot": "yes"}, rules.OPEN),
+        ({"highway": "path", "sac_scale": "difficult_alpine_hiking"}, rules.CLOSED),
+        ({"highway": "path", "sac_scale": "demanding_alpine_hiking", "foot": "yes"}, rules.CLOSED),
+        ({"highway": "path", "sac_scale": "alpine_hiking"}, rules.OPEN),
     ],
 )
 def test_way_access(tags: dict, expected: str) -> None:
     assert rules.way_access(tags) == expected
+
+
+@pytest.mark.parametrize("highway", sorted(rules.UNRUNNABLE_HIGHWAYS))
+def test_what_nobody_runs_on_is_closed_also_in_older_tiles(highway: str) -> None:
+    for tags in ({"highway": highway}, {"highway": highway, "foot": "yes"}):
+        assert not rules.could_be_walkable(tags)  # new tiles leave it out
+        assert rules.way_access(tags) == rules.CLOSED  # older ones still hold it
+
+
+def test_a_road_for_motor_vehicles_is_crossed_but_not_run_along(tmp_path: Path) -> None:
+    nodes = {1: (-1, 0), 2: (1, 0), 10: (0, -2), 11: (0, 0), 12: (0, 2)}
+    ways = [
+        (1, [10, 11, 12], {"highway": "primary", "motorroad": "yes"}),
+        (2, [1, 11, 2], {"highway": "footway"}),
+    ]
+    osm_path = tmp_path / "motorroad.osm"
+    osm_path.write_text(_osm(nodes, ways), encoding="utf-8")
+    store = OsmTileStore(data_dir=tmp_path / "data")
+    tile_dir = store.build(osm_path, tmp_path / "tiles")
+    graph, _ = store.load_tiles_from_dir(tile_dir, _coord(0, 0), 1000)
+    assert _joined(graph, 1, 2)
+    assert 10 not in graph and 12 not in graph
+
+    # Tiles written before the column existed are still valid and load as they did; the rule
+    # starts to work with their next rebuild.
+    for way_file in tile_dir.glob("ways_*.parquet"):
+        table = pq.read_table(way_file)
+        pq.write_table(table.drop_columns(["motorroad"]), way_file)
+    assert store.is_valid(osm_path, tile_dir) and store.has_cache(tile_dir)
+    graph, _ = store.load_tiles_from_dir(tile_dir, _coord(0, 0), 1000)
+    assert _joined(graph, 1, 2) and _joined(graph, 10, 12)
 
 
 @pytest.mark.parametrize(
@@ -175,6 +219,10 @@ def test_way_access(tags: dict, expected: str) -> None:
     [
         ({"tourism": "zoo"}, rules.CLOSED),
         ({"tourism": "zoo", "fee": "no"}, rules.OPEN),  # a free petting zoo in a park
+        ({"tourism": "zoo", "fee": "yes", "access": "yes"}, rules.CLOSED),  # open to who pays
+        ({"tourism": "theme_park", "fee": "yes", "foot": "yes"}, rules.CLOSED),
+        ({"leisure": "garden", "fee": "yes", "foot": "yes"}, rules.CLOSED),
+        ({"tourism": "zoo", "access": "yes"}, rules.OPEN),
         ({"leisure": "garden", "fee": "yes"}, rules.CLOSED),
         ({"landuse": "industrial", "access": "private"}, rules.CLOSED),
         ({"landuse": "military"}, rules.CLOSED),

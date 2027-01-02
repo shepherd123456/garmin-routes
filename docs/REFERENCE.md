@@ -74,9 +74,13 @@ the table in `rules.py` (`RULES_VERSION`), so a changed rule needs no rebuild of
 loop that breaks a hard rule is never handed out. What is certain is removed; what is only
 likely unwelcome stays and costs four times as much (`restricted`).
 
-- **Access.** Ways with `foot=no|private`, or `access=no|private|permit|military` or `fee=yes`
+- **Access.** Ways with `foot=no|private` or `fee=yes` (also when `foot` or `access` lets
+  walkers in: they let in who pays), or with `access=no|private|permit|military|emergency`
   without an explicit permission for walkers, are left out; `access=customers|delivery` is
-  restricted. A barrier cuts the way through it when it is locked, closed to walkers, paid or
+  restricted. Nobody runs on a via ferrata, inside a building (`corridor`), in a lift, on an
+  escape lane, an emergency bay, the outline of a rest or service area, or on a path of the two
+  hardest `sac_scale` grades (`demanding_alpine_hiking`, `difficult_alpine_hiking`), whatever
+  `foot` says; a `busway` only when `foot` allows it. A barrier cuts the way through it when it is locked, closed to walkers, paid or
   a private gate; lift gates and bollards stop cars only.
 - **Closed areas.** Zoos, theme parks, aquariums, water parks and military areas, and schools,
   gardens, industrial sites and the like with paid or private entry, are left out: an edge with
@@ -87,9 +91,11 @@ likely unwelcome stays and costs four times as much (`restricted`).
 - **Levels.** Ways join only at shared OSM nodes. A bridge or a tunnel (level = `layer`, else 1
   or -1) joins other ways at its ends. In its middle, also when it is drawn in several pieces
   that continue each other, a way on another level gets its own copy of the node, so a loop
-  never jumps between the levels. Steps and lifts join anywhere; boardwalks, building passages
+  never jumps between the levels. Steps join anywhere; boardwalks, building passages
   and culverts are ground level.
-- **Motor roads.** Loops never run along a motorway, a trunk road or their slip roads. A way
+- **Motor roads.** Loops never run along a motorway, a trunk road or their slip roads, nor
+  along another road with `motorroad=yes` (crossing it is fine; tiles built before rules
+  version 4 do not hold that tag, there the rule starts with their next rebuild). A way
   is cut where a motorway runs through its node on the same level; a motorway slip road may be
   crossed at a marked crossing or signals within 40 m; trunk roads are crossed anywhere (the
   owner's decision). Footbridges and underpasses stay. The mouth of a motorway slip road on an

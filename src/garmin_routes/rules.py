@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from typing import Any
 
-RULES_VERSION = 3
+RULES_VERSION = 4
 
 # Cost multiplier of a restricted edge (customers only, a cemetery, a garden with opening hours,
 # the mouth of a motorway slip road).
@@ -55,7 +55,7 @@ BORDER_CONTROL_NEAR_M = 50.0
 
 FOOT_ALLOWED = frozenset({"yes", "designated", "permissive", "official", "destination"})
 FOOT_CLOSED = frozenset({"no", "private"})
-ACCESS_CLOSED = frozenset({"no", "private", "permit", "military"})
+ACCESS_CLOSED = frozenset({"no", "private", "permit", "military", "emergency"})
 ACCESS_RESTRICTED = frozenset({"customers", "delivery"})
 NON_WALKABLE_HIGHWAYS = frozenset(
     {
@@ -64,6 +64,7 @@ NON_WALKABLE_HIGHWAYS = frozenset(
         "trunk",
         "trunk_link",
         "bus_guideway",
+        "busway",
         "raceway",
         "proposed",
         "construction",
@@ -71,6 +72,21 @@ NON_WALKABLE_HIGHWAYS = frozenset(
         "razed",
     }
 )
+# Not a way to run on at all, whatever foot says: climbing gear, the inside of a building, a
+# lift, a gravel bed for runaway trucks, a lay-by, the outline of a motorway service area.
+UNRUNNABLE_HIGHWAYS = frozenset(
+    {
+        "via_ferrata",
+        "corridor",
+        "elevator",
+        "escape",
+        "emergency_bay",
+        "rest_area",
+        "services",
+    }
+)
+# The two hardest grades of the SAC scale (T5, T6): climbing, ropes, glaciers.
+UNRUNNABLE_SAC_SCALE = frozenset({"demanding_alpine_hiking", "difficult_alpine_hiking"})
 MOTOR_ROADS = frozenset({"motorway", "motorway_link", "trunk", "trunk_link"})
 MOTOR_LINKS = frozenset({"motorway_link", "trunk_link"})
 # Motor roads a runner may cross on the level anywhere (never run along): all but the motorway.
@@ -91,7 +107,7 @@ PUBLIC_STREETS = frozenset(
     }
 )
 # Ways that join levels on purpose: they may meet a bridge or a tunnel anywhere along it.
-LEVEL_CONNECTORS = frozenset({"steps", "elevator"})
+LEVEL_CONNECTORS = frozenset({"steps"})
 # Bridge and tunnel kinds at ground level: side paths join them anywhere.
 GROUND_BRIDGES = frozenset({"boardwalk"})
 GROUND_TUNNELS = frozenset({"building_passage", "culvert", "covered", "flooded"})
@@ -128,7 +144,15 @@ BLOCKING_BARRIERS = frozenset(
 )
 
 # Tags kept in the tiles: of ways (besides what costs and names need), areas and barrier nodes.
-WAY_RULE_KEYS: tuple[str, ...] = ("access", "foot", "fee", "bridge", "tunnel", "layer")
+WAY_RULE_KEYS: tuple[str, ...] = (
+    "access",
+    "foot",
+    "fee",
+    "bridge",
+    "tunnel",
+    "layer",
+    "motorroad",
+)
 AREA_RULE_KEYS: tuple[str, ...] = (
     "natural",
     "water",
@@ -166,20 +190,29 @@ def tag(tags: Mapping[str, Any], key: str) -> str:
 def could_be_walkable(tags: Mapping[str, Any]) -> bool:
     """What the tiles keep: any way a rule might ever let a runner use."""
     highway = tag(tags, "highway")
-    if not highway:
+    if not highway or highway in UNRUNNABLE_HIGHWAYS:
         return False
     return highway not in NON_WALKABLE_HIGHWAYS or tag(tags, "foot") in FOOT_ALLOWED
 
 
 def way_access(tags: Mapping[str, Any]) -> str:
-    """OPEN, RESTRICTED or CLOSED for a runner; foot says more than access."""
-    foot = tag(tags, "foot")
-    if foot in FOOT_CLOSED:
+    """OPEN, RESTRICTED or CLOSED for a runner.
+
+    What nobody can run on and what costs money is closed whatever else is tagged; then foot
+    says more than access and the kind of the road. Tiles may still hold ways that
+    could_be_walkable leaves out today, so the kind is judged here again.
+    """
+    highway, foot = tag(tags, "highway"), tag(tags, "foot")
+    if highway in UNRUNNABLE_HIGHWAYS or tag(tags, "sac_scale") in UNRUNNABLE_SAC_SCALE:
+        return CLOSED
+    if foot in FOOT_CLOSED or tag(tags, "fee") == "yes":
         return CLOSED
     if foot in FOOT_ALLOWED:
         return OPEN
+    if highway in NON_WALKABLE_HIGHWAYS or tag(tags, "motorroad") == "yes":
+        return CLOSED
     access = tag(tags, "access")
-    if access in ACCESS_CLOSED or tag(tags, "fee") == "yes":
+    if access in ACCESS_CLOSED:
         return CLOSED
     return RESTRICTED if access in ACCESS_RESTRICTED else OPEN
 
@@ -222,7 +255,10 @@ def area_access(tags: Mapping[str, Any]) -> str:
     foot, access, fee = tag(tags, "foot"), tag(tags, "access"), tag(tags, "fee")
     tourism, leisure = tag(tags, "tourism"), tag(tags, "leisure")
     landuse, amenity = tag(tags, "landuse"), tag(tags, "amenity")
-    said_open = fee == "no" or access in ("yes", "permissive") or foot in FOOT_ALLOWED
+    # Open to everybody who pays is still closed to a runner: a fee wins over access and foot.
+    said_open = fee != "yes" and (
+        fee == "no" or access in ("yes", "permissive") or foot in FOOT_ALLOWED
+    )
     if tourism in CLOSED_TOURISM or leisure in CLOSED_LEISURE or landuse in CLOSED_LANDUSE:
         return OPEN if said_open else CLOSED
     is_place = bool(
@@ -231,8 +267,10 @@ def area_access(tags: Mapping[str, Any]) -> str:
         or leisure in PLACE_LEISURE
         or landuse in PLACE_LANDUSE
     )
+    if is_place and fee == "yes":
+        return CLOSED
     if is_place and foot not in FOOT_ALLOWED:
-        if fee == "yes" or access in ACCESS_CLOSED:
+        if access in ACCESS_CLOSED:
             return CLOSED
         if access in ACCESS_RESTRICTED:
             return RESTRICTED
@@ -314,7 +352,7 @@ def way_level(tags: Mapping[str, Any]) -> int:
 
 
 def joins_levels(tags: Mapping[str, Any]) -> bool:
-    """Steps and lifts: they meet a bridge or tunnel wherever they are drawn to."""
+    """Steps: they meet a bridge or tunnel wherever they are drawn to."""
     return tag(tags, "highway") in LEVEL_CONNECTORS
 
 
