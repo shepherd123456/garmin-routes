@@ -39,6 +39,22 @@ export const RESULTS_COPY = {
     resetFilters: "Zobrazit vše",
     allHiddenHint: "Všechny typy tras jsou skryté. Zapni alespoň jeden filtr.",
   },
+  profile: {
+    label: "Výškový profil a povrch trasy",
+    surfaceLabel: "Povrch trasy",
+    slider: "Místo na trase",
+    climb: (ascent: string, descent: string) => `Nastoupáš ${ascent} m, naklesáš ${descent} m`,
+    steepest: (grade: string, from: string, to: string) =>
+      `Nejprudší stoupání ${grade} % (${from}–${to} km)`,
+    height: (metres: string) => `${metres} m n. m.`,
+    paved: "zpevněný povrch",
+    unpaved: "nezpevněný povrch",
+    heightSource: "Výšky jsou z družicového modelu terénu.",
+    surfaceSource: "Kde mapa povrch neuvádí, je odhadnutý podle typu cesty.",
+  },
+  story: {
+    title: "Co tě na trase čeká",
+  },
   table: {
     title: "Všechny nalezené trasy",
     emptyFiltered: "Pro zvolené filtry nejsou žádné trasy.",

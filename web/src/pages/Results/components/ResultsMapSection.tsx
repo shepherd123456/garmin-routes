@@ -1,8 +1,12 @@
-import { MapView, PROFILE_COLORS } from "@/components/map"
+import { useCallback, useMemo, useState } from "react"
+import { MapView, PROFILE_COLORS, type RouteCursor } from "@/components/map"
 import { Button, Card, CardContent, CardHeader, CardTitle, cn } from "@ui"
 import type { RoutesGeoJson } from "@/lib/api"
 import type { BasemapId, RouteProfile } from "@/stores/ui"
 import { RESULTS_COPY } from "../copy"
+import { describePlace, hasProfile, type RouteProperties } from "../profile"
+import { extractRouteFeatures } from "../utils"
+import { RouteProfileChart } from "./RouteProfileChart"
 
 interface ResultsMapSectionProps {
   routes: RoutesGeoJson
@@ -10,7 +14,6 @@ interface ResultsMapSectionProps {
   selectedRouteId: string | null
   basemap: BasemapId
   showOtherRoutes: boolean
-  mapClassName?: string
   availableProfiles: RouteProfile[]
   onToggleProfile: (profile: RouteProfile) => void
   onResetProfiles: () => void
@@ -19,13 +22,20 @@ interface ResultsMapSectionProps {
   onSelectRoute: (routeId: string | null) => void
 }
 
+/** On a wide screen the map leaves room for the profile, so that both are seen at once. */
+function mapHeight(route: RouteProperties | undefined): string {
+  if (route?.elevation) return "lg:h-[max(17rem,calc(100vh-37rem))]"
+  return route && hasProfile(route)
+    ? "lg:h-[max(17rem,calc(100vh-28rem))]"
+    : "lg:h-[calc(100vh-14rem)]"
+}
+
 export function ResultsMapSection({
   routes,
   visibleProfiles,
   selectedRouteId,
   basemap,
   showOtherRoutes,
-  mapClassName,
   availableProfiles,
   onToggleProfile,
   onResetProfiles,
@@ -39,6 +49,29 @@ export function ResultsMapSection({
   const noneVisible = availableProfiles.every(
     (profile) => !visibleProfiles.includes(profile),
   )
+
+  const route = useMemo(
+    () => extractRouteFeatures(routes).find((r) => r.properties.id === selectedRouteId) ?? null,
+    [routes, selectedRouteId],
+  )
+  // The place the pointer shows, shared by the map and the profile; another route starts anew.
+  const [place, setPlace] = useState<{ routeId: string | null; at: number | null }>({
+    routeId: null,
+    at: null,
+  })
+  const onPlaceChange = useCallback(
+    (at: number | null) => setPlace({ routeId: selectedRouteId, at }),
+    [selectedRouteId],
+  )
+  const cursor: RouteCursor | undefined =
+    route && hasProfile(route.properties)
+      ? {
+          at: place.routeId === selectedRouteId ? place.at : null,
+          onChange: onPlaceChange,
+          lengthKm: route.properties.length_km,
+          describe: (at) => describePlace(route.properties, at),
+        }
+      : undefined
 
   return (
     <Card>
@@ -103,7 +136,7 @@ export function ResultsMapSection({
           </p>
         )}
         <MapView
-          className={mapClassName ?? "h-[28rem]"}
+          className={cn("h-[40vh]", mapHeight(route?.properties))}
           routes={routes}
           visibleProfiles={visibleProfiles}
           selectedRouteId={selectedRouteId}
@@ -111,7 +144,9 @@ export function ResultsMapSection({
           basemap={basemap}
           onBasemapChange={onBasemapChange}
           onSelectRoute={(routeId) => onSelectRoute(routeId)}
+          routeCursor={cursor}
         />
+        {route && cursor ? <RouteProfileChart route={route.properties} cursor={cursor} /> : null}
       </CardContent>
     </Card>
   )

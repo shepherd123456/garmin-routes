@@ -249,7 +249,9 @@ class _Teller:
         if slope == "up":
             return f"Nech si síly na závěr: domů se stoupá{through}."
         if slope == "flat":
-            return self.pick(f"Domů doběhneš po rovině{through}.", f"Závěr je rovina{through}.")
+            return self.pick(
+                f"Domů doběhneš po rovině{through}.", f"Závěr vede po rovině{through}."
+            )
         return self.pick(f"Domů se vracíš{through}.", f"Závěr vede{through}.")
 
     def highlight(self) -> tuple[float, str] | None:

@@ -10,6 +10,15 @@ export interface MapStartPoint extends MapCoordinate {
   label?: string | null
 }
 
+/** One place on the selected route, as a share of its length (0 start, 1 end). */
+export interface RouteCursor {
+  at: number | null
+  onChange: (at: number | null) => void
+  lengthKm: number
+  /** The place in words for a screen reader. */
+  describe: (at: number) => string
+}
+
 export const PROFILE_COLORS: Record<RouteProfile, string> = {
   nature: "#16a34a",
   mixed: "#2563eb",
@@ -37,6 +46,7 @@ export interface MapProviderProps {
   thumbnail?: boolean
   onMapClick?: (coord: MapCoordinate) => void
   onSelectRoute?: (routeId: string) => void
+  routeCursor?: RouteCursor
 }
 
 export type MapProviderComponent = React.ComponentType<MapProviderProps>
@@ -58,6 +68,8 @@ export interface MapViewProps {
   interactive?: boolean
   fitBoundsPadding?: number
   thumbnail?: boolean
+  /** The place on the selected route that the map shares with the elevation profile. */
+  routeCursor?: RouteCursor
   className?: string
   provider?: MapProviderComponent
 }

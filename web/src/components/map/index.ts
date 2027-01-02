@@ -9,6 +9,7 @@ export {
   type OverlayMarker,
 } from "./overlay"
 export { BASEMAP_CONFIGS, BASEMAP_OPTIONS, getBasemapConfig } from "./basemaps"
+export { cursorAfterKey } from "./routeTrack"
 export { computeGeoJsonBounds, extractStartFromRoutes, filterVisibleRouteFeatures } from "./bounds"
 export {
   PROFILE_COLORS,
@@ -18,4 +19,5 @@ export {
   type MapProviderProps,
   type MapStartPoint,
   type MapViewProps,
+  type RouteCursor,
 } from "./types"

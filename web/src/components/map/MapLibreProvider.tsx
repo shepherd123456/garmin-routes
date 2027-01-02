@@ -16,7 +16,12 @@ import { useCartoKey } from "@/lib/queries"
 import { getBasemapConfig } from "./basemaps"
 import { computeGeoJsonBounds, filterVisibleRouteFeatures } from "./bounds"
 import { computeKmMarkers } from "./kmMarkers"
+import { RouteCursorDot } from "./RouteCursorDot"
+import { buildTrack, nearestOnTrack, placeOnTrack } from "./routeTrack"
 import { PROFILE_COLORS, type MapProviderProps } from "./types"
+
+/** How near (in pixels) the pointer must be to the route to stand for a place on it. */
+const CURSOR_REACH_PX = 28
 
 type LineLayerProps = Extract<LayerProps, { type: "line" }>
 
@@ -99,6 +104,7 @@ export function MapLibreProvider({
   thumbnail = false,
   onMapClick,
   onSelectRoute,
+  routeCursor,
 }: MapProviderProps) {
   const mapRef = useRef<MapRef | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -141,13 +147,33 @@ export function MapLibreProvider({
   const othersVisible = showOtherRoutes || !selectedRouteId
   const casingFilter = selectedRouteId ? selectedFilter : unselectedFilter
 
-  const kmMarkers = useMemo(() => {
-    if (!selectedRouteId || thumbnail) return []
-    const selected = routeCollection.features.find(
-      (feature) => feature.properties.id === selectedRouteId,
-    )
-    return selected ? computeKmMarkers(selected.geometry.coordinates) : []
-  }, [routeCollection, selectedRouteId, thumbnail])
+  const selectedFeature = useMemo(
+    () =>
+      routeCollection.features.find((feature) => feature.properties.id === selectedRouteId) ?? null,
+    [routeCollection, selectedRouteId],
+  )
+  const kmMarkers = useMemo(
+    () =>
+      selectedFeature && !thumbnail ? computeKmMarkers(selectedFeature.geometry.coordinates) : [],
+    [selectedFeature, thumbnail],
+  )
+
+  const hasCursor = routeCursor !== undefined
+  const track = useMemo(
+    () => (selectedFeature && hasCursor ? buildTrack(selectedFeature.geometry.coordinates) : null),
+    [selectedFeature, hasCursor],
+  )
+  const cursorPlace = track && routeCursor ? placeOnTrack(track, routeCursor.at ?? 0) : null
+
+  const pointAt = (event: MapLayerMouseEvent) => {
+    const map = mapRef.current
+    if (!map || !track || !routeCursor) return
+    const found = nearestOnTrack(track, event.lngLat.lng, event.lngLat.lat, routeCursor.at)
+    const pixel = map.project([found.lon, found.lat])
+    const apart = Math.hypot(pixel.x - event.point.x, pixel.y - event.point.y)
+    const next = apart <= CURSOR_REACH_PX ? found.at : null
+    if (next !== routeCursor.at) routeCursor.onChange(next)
+  }
 
   // Until the runner moves the map, it keeps the routes in view when its box changes size
   // (cards in a grid get their final width after the map has already started).
@@ -181,6 +207,7 @@ export function MapLibreProvider({
   }, [loaded, center.lat, center.lon, routes])
 
   const handleClick = (event: MapLayerMouseEvent) => {
+    pointAt(event) // a tap on a touch screen
     const clickedRoute = event.features?.find((item) => typeof item.properties?.id === "string")
     if (clickedRoute && onSelectRoute) {
       onSelectRoute(String(clickedRoute.properties.id))
@@ -231,6 +258,8 @@ export function MapLibreProvider({
           if (!userMovedRef.current) fitToRoutes()
         }}
         onClick={handleClick}
+        onMouseMove={track ? pointAt : undefined}
+        onMouseOut={track ? () => routeCursor?.onChange(null) : undefined}
         cursor={onMapClick ? "crosshair" : "pointer"}
         style={{ width: "100%", height: "100%" }}
         attributionControl={{ compact: true }}
@@ -277,6 +306,20 @@ export function MapLibreProvider({
             </span>
           </Marker>
         ))}
+
+        {cursorPlace && routeCursor && selectedFeature ? (
+          <Marker
+            longitude={cursorPlace.lon}
+            latitude={cursorPlace.lat}
+            anchor="center"
+            style={{ zIndex: 2, pointerEvents: "none" }}
+          >
+            <RouteCursorDot
+              cursor={routeCursor}
+              color={PROFILE_COLORS[selectedFeature.properties.profile]}
+            />
+          </Marker>
+        ) : null}
       </Map>
 
       {hasRoutes && !hasVisibleRoutes && (

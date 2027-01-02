@@ -25,6 +25,7 @@ export function MapView({
   interactive = true,
   fitBoundsPadding = 40,
   thumbnail = false,
+  routeCursor,
   className,
   provider: Provider = MapLibreProvider,
 }: MapViewProps) {
@@ -64,6 +65,7 @@ export function MapView({
         thumbnail={thumbnail}
         onMapClick={onMapClick}
         onSelectRoute={onSelectRoute}
+        routeCursor={routeCursor}
       />
       <MapControls
         basemap={effectiveBasemap}

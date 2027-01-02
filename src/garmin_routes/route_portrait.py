@@ -27,7 +27,8 @@ PROFILE_POINTS = 240  # heights sent to the web: about one for every two pixels 
 STEEP_WINDOW_M = 200.0  # a slope is measured over this much; shorter ones are mostly SRTM noise
 STEEP_MIN_PCT = 3.0
 CLIMB_BREAK_M = 10.0  # going down this much ends a climb
-CLIMB_EDGE_M = 2.0  # a climb starts and ends where the height leaves its ends by this much
+CLIMB_EDGE_M = 2.0  # a climb starts and ends where the height leaves its ends by this much ...
+CLIMB_EDGE_SHARE = 0.05  # ... or by this share of the gain, whichever is more
 SURFACE_MIN_M = 30.0  # a shorter stretch (a crossing of a street) joins the one before it
 WATER_NEAR_M = 50.0
 POINT_NEAR_M = 50.0
@@ -110,8 +111,9 @@ def biggest_climb(at_km: np.ndarray, heights: np.ndarray) -> Climb | None:
     _, low, high = best
     span = heights[low : high + 1]
     # The flat run-up and the flat top belong to the climb only on paper.
-    first = low + int(np.flatnonzero(span <= span[0] + CLIMB_EDGE_M)[-1])
-    last = low + int(np.flatnonzero(span >= span[-1] - CLIMB_EDGE_M)[0])
+    edge = max(CLIMB_EDGE_M, CLIMB_EDGE_SHARE * float(span[-1] - span[0]))
+    first = low + int(np.flatnonzero(span <= span[0] + edge)[-1])
+    last = low + int(np.flatnonzero(span >= span[-1] - edge)[0])
     if last <= first:
         return None
     gain = float(heights[last] - heights[first])

@@ -11,7 +11,7 @@ function toRadians(degrees: number): number {
   return (degrees * Math.PI) / 180
 }
 
-function distanceMeters(a: number[], b: number[]): number {
+export function distanceMeters(a: number[], b: number[]): number {
   const dLat = toRadians(b[1] - a[1])
   const dLon = toRadians(b[0] - a[0])
   const lat1 = toRadians(a[1])

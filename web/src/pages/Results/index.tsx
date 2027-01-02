@@ -29,6 +29,7 @@ import {
   ResultsLoadingSkeleton,
   ResultsNotFoundState,
 } from "./components/ResultsStates"
+import { RouteStory } from "./components/RouteStory"
 import { RoutesTable } from "./components/RoutesTable"
 import { SelectedRouteBar } from "./components/SelectedRouteBar"
 import { useJobProgress } from "./hooks/useJobProgress"
@@ -207,6 +208,8 @@ export function ResultsPage() {
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
           <div className="order-2 min-w-0 space-y-6 lg:order-1">
+            <RouteStory route={selectedRoute} />
+
             {aiReviewEnabled ? (
               <AiReviewCard
                 jobId={jobId}
@@ -233,7 +236,7 @@ export function ResultsPage() {
 
           <div
             ref={mapSectionRef}
-            className="sticky top-0 z-20 order-1 min-w-0 space-y-3 bg-background pb-2 lg:top-4 lg:order-2"
+            className="order-1 min-w-0 scroll-mt-24 space-y-3 bg-background pb-2 lg:sticky lg:top-4 lg:z-20 lg:order-2"
           >
             <SelectedRouteBar
               route={selectedRoute}
@@ -247,7 +250,6 @@ export function ResultsPage() {
                 selectedRouteId={selectedRouteId}
                 basemap={basemap}
                 showOtherRoutes={showOtherRoutes}
-                mapClassName="h-[40vh] lg:h-[calc(100vh-14rem)]"
                 availableProfiles={availableProfiles}
                 onToggleProfile={toggleProfile}
                 onResetProfiles={() => setVisibleProfiles([...ALL_PROFILES])}

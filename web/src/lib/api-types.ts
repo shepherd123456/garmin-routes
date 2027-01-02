@@ -664,6 +664,12 @@ export interface components {
             /** Countries */
             countries: components["schemas"]["TileCacheStatus"][];
         };
+        /** ElevationProfile */
+        ElevationProfile: {
+            /** Heights M */
+            heights_m: number[];
+            steepest?: components["schemas"]["SteepStretch"] | null;
+        };
         /** EventOut */
         EventOut: {
             /** Id */
@@ -1059,6 +1065,11 @@ export interface components {
             ascent_m?: number | null;
             /** Descent M */
             descent_m?: number | null;
+            elevation?: components["schemas"]["ElevationProfile"] | null;
+            /** Surfaces */
+            surfaces?: components["schemas"]["SurfaceStretch"][] | null;
+            /** Story */
+            story?: string | null;
             /** Crosses Border */
             crosses_border?: string | null;
         };
@@ -1389,6 +1400,18 @@ export interface components {
             /** Country Code */
             country_code?: string | null;
         };
+        /**
+         * SteepStretch
+         * @description The steepest way up on the route.
+         */
+        SteepStretch: {
+            /** From Km */
+            from_km: number;
+            /** To Km */
+            to_km: number;
+            /** Grade Pct */
+            grade_pct: number;
+        };
         /** SuggestRequest */
         SuggestRequest: {
             /** Note */
@@ -1405,6 +1428,18 @@ export interface components {
             permanence?: ("permanent" | "occasional") | null;
             /** Summary */
             summary: string;
+        };
+        /**
+         * SurfaceStretch
+         * @description A stretch on one kind of surface; the stretches follow each other without gaps.
+         */
+        SurfaceStretch: {
+            /** From Km */
+            from_km: number;
+            /** To Km */
+            to_km: number;
+            /** Unpaved */
+            unpaved: boolean;
         };
         /** TileCacheStatus */
         TileCacheStatus: {
