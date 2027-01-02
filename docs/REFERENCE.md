@@ -124,9 +124,14 @@ likely unwelcome stays and costs four times as much (`restricted`).
   ways over it are removed for every profile, and the checker (`border_crossing`) judges the
   finished loop again. Opening hours and travel documents are not checked. When a border within
   the radius can be crossed, the map comes from Overpass, because a country's tiles end at its
-  border. `far` then offers a loop over the border for every length for which one passes the
+  border. `garmin-loops`
+  first puts the tiles of all the countries there together (`borders.load_map`) and asks Overpass
+  only when one of them is not ready; the analysis of a run takes the tiles of every ready country
+  the run touches. `far` then offers a loop over the border for every length for which one passes the
   other rules (`crosses_border` = the neighbour's ISO code, `?` when unknown), preferably on a
-  paved way. When there is none, `warnings` in `routes.geojson` says why. If the borders cannot
+  paved way. A place is abroad by the borders on the straight line to it from the start, and only
+  when it is more than 15 m behind the line (`ABROAD_MIN_M`): a path that weaves along a border is
+  at home. When there is no such loop, `warnings` in `routes.geojson` says why. If the borders cannot
   be found out, the job goes on with a warning. `GARMIN_ROUTES_BORDERS=0` switches all this off.
 - **Small loops.** A small loop is a stretch after which the track comes back within 25 m of
   itself on the same level: always when shorter than 1 km, up to a quarter of the loop when it
@@ -148,8 +153,11 @@ likely unwelcome stays and costs four times as much (`restricted`).
   ponds; an older tile cache is rebuilt once, about 20 minutes for `cz`) and to the Overpass
   fallback: it downloads raw OSM data around the start (`osm.overpass_map_query`: highways,
   closed, green and water areas, trail relations, every node with its barrier tags) and reads
-  it with the same `OsmExtractReader`. Its GraphML cache carries the rules version in its name
-  and keeps the closed and water areas and motor-road nodes for the checker.
+  it with the same `OsmExtractReader`. Its GraphML cache carries the rules version and
+  `_overpass` in its name and keeps the closed and water areas and motor-road nodes for the
+  checker. It never stands in for a country map that is ready. Cached tile graphs carry the
+  country in their key, because two countries share the tiles at their border; files named before
+  that are still used.
 
 ## Web app
 

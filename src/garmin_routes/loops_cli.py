@@ -13,8 +13,10 @@ from rich.table import Table
 
 from garmin_routes.borders import (
     BORDERS_UNKNOWN,
+    OTHER_SIDE_MISSING,
     BorderSource,
     apply_borders,
+    load_map,
     query_radius_m,
     require_known,
 )
@@ -264,24 +266,36 @@ def main(
     )
 
     try:
-        graph, _ = LoopMapLoader().load(
-            center=resolved.coord,
-            radius_m=effective_radius,
-            source=source.lower(),
-            osm_file=osm_file,
-            country_code=resolved.country_code or country,
-            region=region,
-            refresh_data=refresh_data,
-        )
+        home = resolved.country_code or country
+        borders = None
         if borders_enabled():
             borders = BorderSource(get_cache_dir()).load(
                 resolved.coord, query_radius_m(effective_radius, max_km, tolerance)
             )
-            require_known(borders, resolved.country_code or country)
+            require_known(borders, home)
             if borders is None:
                 click.echo(BORDERS_UNKNOWN, err=True)
-            else:
-                graph = apply_borders(graph, borders, resolved.country_code or country)
+        loader = LoopMapLoader()
+        if source.lower() == "auto" and osm_file is None and region is None and not refresh_data:
+            reach_m = 0.5 * max_km * 1000.0 * (1.0 + tolerance)
+            graph, both_sides = load_map(
+                loader, borders, resolved.coord, effective_radius, reach_m, home
+            )
+            if not both_sides:
+                click.echo(OTHER_SIDE_MISSING, err=True)
+        else:
+            graph, _ = loader.load(
+                center=resolved.coord,
+                radius_m=effective_radius,
+                source=source.lower(),
+                osm_file=osm_file,
+                country_code=home,
+                region=region,
+                refresh_data=refresh_data,
+                neighbours=True,
+            )
+        if borders:
+            graph = apply_borders(graph, borders, home)
         click.echo(f"Graph ready: {graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges")
 
         learned = _learned_model() if (hints or not no_learning) else None

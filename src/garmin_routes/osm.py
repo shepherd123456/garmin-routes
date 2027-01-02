@@ -263,7 +263,7 @@ def edge_linestring(
     graph: nx.MultiDiGraph | nx.Graph, u: int, v: int, data: dict[str, Any]
 ) -> shapely.LineString:
     geom = data.get("geometry")
-    if geom is not None and isinstance(geom, shapely.LineString) and len(geom.coords) >= 2:
+    if geom is not None and isinstance(geom, shapely.LineString) and not geom.is_empty:
         return geom
     u_data = graph.nodes[u]
     v_data = graph.nodes[v]

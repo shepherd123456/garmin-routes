@@ -304,6 +304,7 @@ def run_analysis(
                     source="auto",
                     country_code=code,
                     progress_cb=on_progress,
+                    neighbours=True,
                 )
                 write_tile_status(map_dir / "tiles", slug, "ready", None)
         else:
@@ -313,12 +314,17 @@ def run_analysis(
                 source="auto",
                 country_code=code,
                 progress_cb=on_progress,
+                neighbours=True,
             )
         if context_points is None:
             store = OsmTileStore(data_dir=map_dir)
-            tile_dir = store.find_tile_dir_for_area(center, radius_m)
-            context_points = (
-                store.load_context_points(tile_dir, center, radius_m) if tile_dir else []
+            # A run may cross a border; what both countries know counts once.
+            context_points = list(
+                dict.fromkeys(
+                    point
+                    for tile_dir in store.tile_dirs_for_area(center, radius_m)
+                    for point in store.load_context_points(tile_dir, center, radius_m)
+                )
             )
     say(f"Analýza běhu: mapa načtena za {time.perf_counter() - run_started:.1f} s")
     result = analyse_trace(trace, graph, plan, context_points or [], progress_cb)
