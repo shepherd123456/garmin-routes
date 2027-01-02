@@ -53,11 +53,11 @@ build-backend = "uv_build"
 # The AI gate's client, maintained by ai_gate (owner's decision 19. 12. 2026, SPOLUPRACE.md).
 gate-client = { git = "https://github.com/shepherd123456/gate-client", tag = "v0.13.0" }
 # The shared server parts (maintained by product_search).
-app-kit = { git = "https://github.com/shepherd123456/app-kit.git", tag = "v0.7.0" }
+app-kit = { git = "https://github.com/shepherd123456/app-kit.git", tag = "v0.29.0" }
 # The developer tool shared by the projects on this computer (maintained by product_search).
-devtool = { git = "https://github.com/shepherd123456/devtool.git", tag = "v0.1.2" }
+devtool = { git = "https://github.com/shepherd123456/devtool.git", tag = "v0.5.0" }
 # The polite HTTP client (robots.txt, pauses per host), maintained in its own repository.
-polite-fetch = { git = "https://github.com/shepherd123456/polite-fetch", tag = "v0.7.4" }
+polite-fetch = { git = "https://github.com/shepherd123456/polite-fetch", tag = "v0.28.1" }
 
 [tool.uv.build-backend]
 module-name = ["garmin_routes"]
@@ -89,10 +89,17 @@ dev = [
     "devtool",
     "httpx",
     "pytest",
+    "pytest-xdist",
     "pyyaml",
     "requests",
     "ruff",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# A test that hangs ends the run and prints where it stood.
+faulthandler_timeout = 300
+faulthandler_exit_on_timeout = true
 
 [tool.ruff]
 line-length = 100

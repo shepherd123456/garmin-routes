@@ -6,8 +6,9 @@ import pytest
 
 from garmin_routes.api.settings import Settings
 
-# Every test is offline: app_kit refuses any connection that leaves this computer.
-pytest_plugins = ["app_kit.testing"]
+# Every test is offline: app_kit refuses any connection that leaves this computer. Each run has its
+# own temporary folder; the number of workers follows the free memory (never write a fixed `-n`).
+pytest_plugins = ["app_kit.testing", "app_kit.testing_root", "app_kit.testing_run"]
 
 AI_ENV = (
     "GARMIN_AI_GATE_URL",

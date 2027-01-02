@@ -13,10 +13,11 @@ heavy.ps1 tokeny nestojí a běžet smí i v `paused`. Modely: programování Op
 hledání Haiku. Celé znění: SPOLUPRACE.md, oddíl „Rozpočet týdenního limitu Claude Code“.
 
 **STAV PŘI VYPNUTÍ 1. 1. 2027 (čti první).** Po zapnutí ověř server :8004 (1. 1. po startu neběžel), pak:
-1. **app-kit v0.7.0 → v0.29.0** (správa 2. 1., i v `paused`): SPOLUPRACE.md, oddíly v0.29.0 a v0.28.0 (plugin
-   `testing_run`, `slow`, `--touched`, žádné pevné `-n`).
-2. **Trasy přes hranici: NASAZENO 2. 1. 2027** (dotčené testy zelené; celá sada běžela až po sloučení, výsledek
-   zapsat sem; `web/dist` s větou o zemi se staví v témže běhu).
+1. **Knihovny na aktuálních tagech: HOTOVO 2. 1. 2027** (app-kit v0.29.0, polite-fetch v0.28.1, devtool v0.5.0,
+   gate-client v0.13.0; celá sada 612 zelených za 7 min). Při práci `uv run --no-sync pytest --touched`, celá sada bez
+   `-n` přes heavy.ps1. Zbývá: značka `slow` (57 testů nad 5 s, ale měřeno pod zátěží: změřit v klidu a označit jen
+   skutečně pomalé), náhrady vlastního kódu (bod „Knihovny“ níže) a web-kit v0.23.0 (bod 3).
+2. **Trasy přes hranici: NASAZENO 2. 1. 2027** (159997d; celá sada 612 a web 135 zelené, web s větou o zemi sestavený).
    Zbývá z kontrol (menší): „za hranicí“ se určuje podle propojení, ne strany čáry (cesta podél hranice může být
    mylně označená); rychlost u hranice (kopie grafu, až 190 hledání na délku, mapa z Overpass i u Ostravy);
    klíč cache mapy nerozlišuje zdroj (`extract.py`); `garmin-loops` bere jen mapu jedné země; rozbor běhu přes
