@@ -50,12 +50,12 @@ describe("useJobProgress", () => {
     await wait(10)
     expect(streams).toHaveLength(1)
     expect(streams[0].url).toBe("/api/jobs/job1/events")
-    expect(fetchJobStatus).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(1))
 
     act(() => streams[0].fail())
     await wait(10)
     expect(streams[0].closed).toBe(true)
-    expect(fetchJobStatus).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(2))
 
     await wait(RECONNECT_DELAY_MS)
     expect(streams).toHaveLength(2)

@@ -1,6 +1,7 @@
 """Job submission, status polling, SSE streaming, and route download endpoints."""
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Annotated
 
@@ -28,6 +29,8 @@ from garmin_routes.api.storage import (
     write_status,
 )
 from garmin_routes.learning.registry import PUBLIC_MARKER
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["jobs"])
 
@@ -112,7 +115,11 @@ async def stream_job_events(
 
     def read() -> JobStatus:
         nonlocal last_known
-        last_known = safe_status(settings, read_status(job_dir, last_known=last_known))
+        try:
+            last_known = safe_status(settings, read_status(job_dir, last_known=last_known))
+        except Exception:  # noqa: BLE001
+            # An error event would end the page's progress for good; the next look may succeed.
+            logger.warning("Could not read the status of job %s", job_id, exc_info=True)
         return last_known
 
     events = sse_poll(

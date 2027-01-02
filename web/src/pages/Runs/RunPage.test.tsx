@@ -281,7 +281,7 @@ describe("RunPage", () => {
     expect(screen.queryByRole("button", { name: "Klik do mapy" })).not.toBeInTheDocument()
     await user.click(within(tools).getByRole("button", { name: "Líbilo se mi tu" }))
     expect(screen.getByText("Teď klikni do mapy na místo na své trase.")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Klik do mapy" }))
+    await user.click(await screen.findByRole("button", { name: "Klik do mapy" }))
 
     await waitFor(() => {
       expect(markSpy).toHaveBeenCalledWith("run1", { lat: 49.595, lon: 17.255, label: "liked" })

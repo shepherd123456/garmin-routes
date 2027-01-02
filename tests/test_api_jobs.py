@@ -200,12 +200,14 @@ def test_job_sse_sends_every_change_once_and_ends(
     )
     steps = [
         ("queued", 0.0), ("queued", 0.0),  # the first read is the check before the answer
-        ("running", 0.5), ("running", 0.5), ("done", 1.0),
+        ("running", 0.5), ("fails", 0.0), ("running", 0.5), ("done", 1.0),
     ]
     reads = iter(steps)
 
     def fake_read(_job_dir: Path, last_known: JobStatus | None = None) -> JobStatus:
         state, progress = next(reads)
+        if state == "fails":  # one bad read must not end the stream
+            raise OSError("busy")
         return JobStatus(state=state, phase=state, progress=progress, message="čeká")  # type: ignore[arg-type]
 
     monkeypatch.setattr("garmin_routes.api.routers.jobs.read_status", fake_read)
