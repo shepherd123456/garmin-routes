@@ -13,6 +13,7 @@ from app_kit.awake import keep_awake
 
 from garmin_routes.api.locks import country_build_lock
 from garmin_routes.api.schemas import (
+    ElevationProfile,
     JobCreateRequest,
     JobStatus,
     LineStringGeometry,
@@ -22,6 +23,8 @@ from garmin_routes.api.schemas import (
     RoutesGeoJson,
     StartFeature,
     StartFeatureProperties,
+    SteepStretch,
+    SurfaceStretch,
 )
 from garmin_routes.api.storage import (
     load_or_build_routes_zip,
@@ -70,6 +73,8 @@ from garmin_routes.naming import (
     street_lengths,
 )
 from garmin_routes.osm import get_cache_dir
+from garmin_routes.route_portrait import Relief, RoutePortrait, route_portrait
+from garmin_routes.route_story import tell_story
 
 logger = logging.getLogger(__name__)
 
@@ -146,20 +151,53 @@ def _name_routes(
     return namings
 
 
-def _route_climbs(
-    results: list[LoopResult], source: ElevationSource | None
-) -> list[tuple[float, float] | None]:
-    """(ascent_m, descent_m) of every loop, None where the elevation is not known."""
-    if source is None:
-        return [None] * len(results)
-    climbs: list[tuple[float, float] | None] = []
+def _route_portraits(
+    results: list[LoopResult],
+    graph: Any,
+    landmarks: list[Any],
+    source: ElevationSource | None,
+) -> list[RoutePortrait | None]:
+    """Relief, surfaces and passed places of every loop; None where they cannot be told."""
+    portraits: list[RoutePortrait | None] = []
     for res in results:
         try:
-            climbs.append(route_climb(source, [(pt.lon, pt.lat) for pt in res.route.track]))
-        except Exception:  # noqa: BLE001 - elevation is a nicety, never a failed job
-            logger.warning("Elevation of a loop failed", exc_info=True)
-            climbs.append(None)
-    return climbs
+            coords = [(pt.lon, pt.lat) for pt in res.route.track]
+            portraits.append(
+                route_portrait(coords, res.length_km, res.node_ids, graph, landmarks, source)
+            )
+        except Exception:  # noqa: BLE001 - the portrait is a nicety, never a failed job
+            logger.warning("The portrait of a loop failed", exc_info=True)
+            portraits.append(None)
+    return portraits
+
+
+def _route_story(res: LoopResult, portrait: RoutePortrait) -> str | None:
+    try:
+        return tell_story(
+            portrait,
+            green_pct=res.green_share_pct,
+            unpaved_pct=res.unpaved_share_pct,
+            overlap_pct=res.overlap_pct,
+        )
+    except Exception:  # noqa: BLE001 - see _route_portraits
+        logger.warning("The story of a loop failed", exc_info=True)
+        return None
+
+
+def _elevation_profile(relief: Relief) -> ElevationProfile:
+    steepest = relief.steepest
+    return ElevationProfile(
+        heights_m=[round(h, 1) for h in relief.heights_m],
+        steepest=(
+            SteepStretch(
+                from_km=round(steepest.from_km, 2),
+                to_km=round(steepest.to_km, 2),
+                grade_pct=round(steepest.grade_pct, 1),
+            )
+            if steepest
+            else None
+        ),
+    )
 
 
 def _ascent_of(source: ElevationSource | None) -> Callable[[Sequence[Coordinate]], float | None]:
@@ -193,7 +231,7 @@ def _build_routes_geojson(
     request: JobCreateRequest,
     results: list[LoopResult],
     namings: dict[str, RouteNaming] | None = None,
-    climbs: list[tuple[float, float] | None] | None = None,
+    portraits: list[RoutePortrait | None] | None = None,
     warnings: Sequence[str] = (),
 ) -> RoutesGeoJson:
     start_feature = StartFeature(
@@ -205,7 +243,8 @@ def _build_routes_geojson(
     for idx, res in enumerate(results, start=1):
         route_id = f"{job_id}-{res.profile.value}-{idx}"
         naming = namings.get(route_id) if namings else None
-        climb = climbs[idx - 1] if climbs else None
+        portrait = portraits[idx - 1] if portraits else None
+        relief = portrait.relief if portrait else None
         features.append(
             RouteFeature(
                 geometry=LineStringGeometry(
@@ -240,8 +279,17 @@ def _build_routes_geojson(
                     expected_stop_s=round(res.expected_stop_s, 1),
                     learned_items_used=res.learned_items_used,
                     recommended=(idx - 1 in best) if best else None,
-                    ascent_m=round(climb[0]) if climb else None,
-                    descent_m=round(climb[1]) if climb else None,
+                    ascent_m=round(relief.ascent_m) if relief else None,
+                    descent_m=round(relief.descent_m) if relief else None,
+                    elevation=_elevation_profile(relief) if relief else None,
+                    surfaces=[
+                        SurfaceStretch(
+                            from_km=round(s.from_km, 3), to_km=round(s.to_km, 3), unpaved=s.unpaved
+                        )
+                        for s in (portrait.surfaces if portrait else ())
+                    ]
+                    or None,
+                    story=_route_story(res, portrait) if portrait else None,
                     crosses_border=res.crosses_border,
                     code=naming.code if naming else None,
                     title=naming.title if naming else None,
@@ -570,8 +618,8 @@ def execute_job(
 
         if elevation_source is not None:
             report("export", 0.95, "Počítám převýšení…")
-        climbs = _route_climbs(results, elevation_source)
-        geojson = _build_routes_geojson(job_id, request, results, namings, climbs, warnings)
+        portraits = _route_portraits(results, graph, landmarks, elevation_source)
+        geojson = _build_routes_geojson(job_id, request, results, namings, portraits, warnings)
         write_routes_geojson(job_dir, geojson)
 
         if registry is not None:

@@ -109,6 +109,29 @@ class JobStatus(BaseModel):
     error: str | None = None
 
 
+class SteepStretch(BaseModel):
+    """The steepest way up on the route."""
+
+    from_km: float
+    to_km: float
+    grade_pct: float
+
+
+class ElevationProfile(BaseModel):
+    # Heights in metres at evenly spaced places from the start to the end, both included.
+    heights_m: list[float] = Field(..., min_length=2)
+    # None on a route without a slope worth naming.
+    steepest: SteepStretch | None = None
+
+
+class SurfaceStretch(BaseModel):
+    """A stretch on one kind of surface; the stretches follow each other without gaps."""
+
+    from_km: float
+    to_km: float
+    unpaved: bool
+
+
 class RouteFeatureProperties(BaseModel):
     id: str
     profile: ProfileName
@@ -135,6 +158,13 @@ class RouteFeatureProperties(BaseModel):
     # Total climbing and descending in metres (SRTM); None when the elevation is unknown.
     ascent_m: float | None = None
     descent_m: float | None = None
+    # None when the elevation is unknown and in jobs made before the profile existed.
+    elevation: ElevationProfile | None = None
+    # None when the ways of the loop are not known, and in older jobs.
+    surfaces: list[SurfaceStretch] | None = None
+    # A few Czech sentences about the run, put together by code. It may name places, so it never
+    # goes to a language model (ai/review.py picks its facts one by one).
+    story: str | None = None
     # The neighbouring country the loop runs into (ISO 3166-1 alpha-2, "?" when not known).
     crosses_border: str | None = None
 

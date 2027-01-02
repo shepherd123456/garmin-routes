@@ -142,6 +142,8 @@ def test_execute_job_with_fake_core_writes_artifacts(tmp_path: Path) -> None:
     with zipfile.ZipFile(zip_path) as zf:
         assert zf.namelist() == [props.gpx_filename]
     assert props.ascent_m is None  # elevation is off in the tests unless a source is given
+    assert props.elevation is None
+    assert props.story is not None and "stoup" not in props.story
 
 
 def test_execute_job_adds_the_climb_of_each_loop(tmp_path: Path) -> None:
@@ -175,6 +177,10 @@ def test_execute_job_adds_the_climb_of_each_loop(tmp_path: Path) -> None:
     props = read_routes_geojson(job_dir).features[1].properties
     assert props.ascent_m is not None and props.ascent_m >= 0
     assert props.descent_m is not None
+    assert props.elevation is not None and len(props.elevation.heights_m) > 50
+    assert max(props.elevation.heights_m) > min(props.elevation.heights_m)
+    assert props.surfaces is None  # the fake planner gives no node path
+    assert props.story is not None and props.story.count(".") >= 2
 
 
 def test_execute_job_writes_czech_gpx_titles_for_all_profiles(tmp_path: Path) -> None:

@@ -125,6 +125,17 @@ class ElevationSource:
         return None if math.isnan(value) else float(value)
 
 
+def _segment_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Length in metres of a short segment between two (lon, lat) points."""
+    kx = 111_320.0 * math.cos(math.radians((a[1] + b[1]) / 2))
+    return math.hypot((b[0] - a[0]) * kx, (b[1] - a[1]) * 110_540.0)
+
+
+def line_length_m(coords: Sequence[tuple[float, float]]) -> float:
+    """Length of a (lon, lat) line in the measure of resample()."""
+    return sum(_segment_m(a, b) for a, b in zip(coords, coords[1:], strict=False))
+
+
 def resample(coords: Sequence[tuple[float, float]], step_m: float = SAMPLE_STEP_M) -> list[
     tuple[float, float]
 ]:
@@ -134,8 +145,7 @@ def resample(coords: Sequence[tuple[float, float]], step_m: float = SAMPLE_STEP_
     out = [coords[0]]
     carry = 0.0
     for (lon0, lat0), (lon1, lat1) in zip(coords, coords[1:], strict=False):
-        kx = 111_320.0 * math.cos(math.radians((lat0 + lat1) / 2))
-        seg = math.hypot((lon1 - lon0) * kx, (lat1 - lat0) * 110_540.0)
+        seg = _segment_m((lon0, lat0), (lon1, lat1))
         pos = step_m - carry
         while pos <= seg:
             f = pos / seg
@@ -147,15 +157,22 @@ def resample(coords: Sequence[tuple[float, float]], step_m: float = SAMPLE_STEP_
     return out
 
 
-def climb(heights: Sequence[float]) -> tuple[float, float]:
-    """Total ascent and descent in metres, smoothed and with a small hysteresis."""
+def smoothed(heights: Sequence[float]) -> np.ndarray:
+    """Heights without the noise of SRTM: a moving average of SMOOTH_SAMPLES."""
     values = np.asarray(heights, dtype=float)
-    if values.size < 2:
-        return 0.0, 0.0
+    if values.size == 0:
+        return values
     window = min(SMOOTH_SAMPLES, values.size)
     kernel = np.ones(window) / window
     padded = np.pad(values, (window // 2, window - 1 - window // 2), mode="edge")
-    smooth = np.convolve(padded, kernel, mode="valid")
+    return np.convolve(padded, kernel, mode="valid")
+
+
+def climb(heights: Sequence[float]) -> tuple[float, float]:
+    """Total ascent and descent in metres, smoothed and with a small hysteresis."""
+    smooth = smoothed(heights)
+    if smooth.size < 2:
+        return 0.0, 0.0
     ascent = descent = 0.0
     anchor = smooth[0]
     for value in smooth[1:]:
@@ -168,14 +185,22 @@ def climb(heights: Sequence[float]) -> tuple[float, float]:
     return ascent, descent
 
 
-def route_climb(
+def route_heights(
     source: ElevationSource, coords: Sequence[tuple[float, float]]
-) -> tuple[float, float] | None:
-    """(ascent_m, descent_m) of a line of (lon, lat), or None when a tile is missing."""
+) -> list[float] | None:
+    """Raw heights of the resample() points of a (lon, lat) line; None when a tile is missing."""
     heights = []
     for lon, lat in resample(coords):
         value = source.at(lat, lon)
         if value is None:
             return None
         heights.append(value)
-    return climb(heights)
+    return heights
+
+
+def route_climb(
+    source: ElevationSource, coords: Sequence[tuple[float, float]]
+) -> tuple[float, float] | None:
+    """(ascent_m, descent_m) of a line of (lon, lat), or None when a tile is missing."""
+    heights = route_heights(source, coords)
+    return None if heights is None else climb(heights)
