@@ -202,6 +202,9 @@ export function SelectedRouteBar({ route, registryRoute, aiVerdict }: SelectedRo
 
       <div className="w-full space-y-0.5 text-xs text-muted-foreground sm:w-auto">
         <p>Smyčka: cíl je stejný jako start. Čísla na trase jsou kilometry.</p>
+        {props.crosses_border ? (
+          <p className="font-medium text-foreground">{copy.crossesBorder(props.crosses_border)}</p>
+        ) : null}
         {props.small_loops ? (
           <p className="font-medium text-amber-700 dark:text-amber-400">
             {copy.smallLoops(props.small_loops)}

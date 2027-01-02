@@ -126,6 +126,8 @@ class RouteFeatureProperties(BaseModel):
     # Total climbing and descending in metres (SRTM); None when the elevation is unknown.
     ascent_m: float | None = None
     descent_m: float | None = None
+    # The neighbouring country the loop runs into (ISO 3166-1 alpha-2, "?" when not known).
+    crosses_border: str | None = None
 
 
 class StartFeatureProperties(BaseModel):
@@ -160,6 +162,8 @@ class RoutesGeoJson(BaseModel):
     features: list[RouteFeature | StartFeature]
     # The minimum path width the job asked for (None for older jobs and for "any width").
     min_path_width_m: float | None = None
+    # What the runner should know about the whole job, in Czech (why no loop crosses the border).
+    warnings: list[str] | None = None
 
 
 class TileCacheStatus(BaseModel):

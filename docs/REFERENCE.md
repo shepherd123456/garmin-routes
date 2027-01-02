@@ -94,6 +94,20 @@ likely unwelcome stays and costs four times as much (`restricted`).
   crossed at a marked crossing or signals within 40 m; trunk roads are crossed anywhere (the
   owner's decision). Footbridges and underpasses stay. The mouth of a motorway slip road on an
   ordinary street is restricted.
+- **State borders.** `borders.py` asks Overpass once per start and radius where the state
+  borders (`admin_level=2`) and the crossing points (`barrier=border_control`) are, and caches
+  the answer beside the maps, also when it is "no border here", for 30 days. A border between two Schengen
+  states may be crossed anywhere. Any other border, or one with an unknown side, may be crossed
+  only where the line is met within 50 m of a crossing point tagged as open to walkers (`foot`;
+  an untagged one counts as closed). When the borders cannot be found out, a job goes on only in
+  a country without an external land border (`rules.INNER_STATES`), elsewhere it fails. All other
+  ways over it are removed for every profile, and the checker (`border_crossing`) judges the
+  finished loop again. Opening hours and travel documents are not checked. When a border within
+  the radius can be crossed, the map comes from Overpass, because a country's tiles end at its
+  border. `far` then offers a loop over the border for every length for which one passes the
+  other rules (`crosses_border` = the neighbour's ISO code, `?` when unknown), preferably on a
+  paved way. When there is none, `warnings` in `routes.geojson` says why. If the borders cannot
+  be found out, the job goes on with a warning. `GARMIN_ROUTES_BORDERS=0` switches all this off.
 - **Small loops.** A small loop is a stretch after which the track comes back within 25 m of
   itself on the same level: always when shorter than 1 km, up to a quarter of the loop when it
   is thin (there and back along the same street or its other pavement). A bigger round lap

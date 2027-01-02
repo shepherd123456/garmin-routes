@@ -1541,7 +1541,8 @@ class LoopMapLoader:
         graph_cache = self._cache_dir / f"{key}.graphml"
         green_cache = self._cache_dir / f"{key}_green.geojson"
 
-        if source == "auto" and not refresh_data and graph_cache.exists() and green_cache.exists():
+        cached = graph_cache.exists() and green_cache.exists()
+        if source in ("auto", "overpass") and not refresh_data and cached:
             logger.info("Loading cached map: %s", graph_cache)
             graph = load_graph(graph_cache)
             green_gdf = load_green_geojson(green_cache)

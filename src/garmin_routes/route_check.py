@@ -23,6 +23,7 @@ from scipy.spatial import cKDTree
 from garmin_routes import rules
 from garmin_routes.graph_build import _shares_inside
 from garmin_routes.models import Coordinate
+from garmin_routes.osm import edge_linestring
 
 # Small loops: the track comes this near to itself again...
 SELF_NEAR_M = 25.0
@@ -43,8 +44,11 @@ CLOSED_WAY = "closed_way"
 CLOSED_AREA = "closed_area"
 LEVEL_JUMP = "level_jump"
 MOTOR_CROSSING = "motor_crossing"
+BORDER_CROSSING = "border_crossing"
 SMALL_LOOP = "small_loop"
-HARD_RULES = frozenset({NOT_AN_EDGE, CLOSED_WAY, CLOSED_AREA, LEVEL_JUMP, MOTOR_CROSSING})
+HARD_RULES = frozenset(
+    {NOT_AN_EDGE, CLOSED_WAY, CLOSED_AREA, LEVEL_JUMP, MOTOR_CROSSING, BORDER_CROSSING}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +259,19 @@ def check_route(
             if is_inside:
                 found[CLOSED_AREA] += 1
                 metres[CLOSED_AREA] += float(d.get("length", 0.0))
+
+    borders = graph.graph.get("borders")
+    if borders is not None:
+        pairs = [
+            (u, v, d)
+            for u, v, d in zip(node_ids, node_ids[1:], edges, strict=False)
+            if d is not None
+        ]
+        lines = [edge_linestring(graph, u, v, d) for u, v, d in pairs]
+        for (_, _, d), forbidden in zip(pairs, borders.forbidden(lines), strict=True):
+            if forbidden:
+                found[BORDER_CROSSING] += 1
+                metres[BORDER_CROSSING] += float(d.get("length", 0.0))
 
     motor_blocked = graph.graph.get("motor_blocked") or {}
     for before, node, after in zip(edges, node_ids[1:], edges[1:], strict=False):

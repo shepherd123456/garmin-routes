@@ -10,7 +10,7 @@ when nothing else leads through.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 RULES_VERSION = 3
@@ -40,6 +40,18 @@ FLOWING_WATER = frozenset({"river", "stream", "canal", "ditch", "drain", "wastew
 # Marked trails (in Czechia the trails of KČT) are route relations; their ways are cheaper in
 # the nature and mixed profiles (factors in config.MARKED_TRAIL_COST_FACTOR).
 TRAIL_ROUTES = frozenset({"hiking", "foot"})
+
+# States inside the area without checks at internal borders (ISO 3166-1 alpha-2): 25 EU states
+# (all but Ireland and Cyprus) and Iceland, Liechtenstein, Norway, Switzerland. A border between
+# two of them may be crossed anywhere; any other border only at a border crossing point.
+SCHENGEN_STATES = frozenset(
+    "AT BE BG CH CZ DE DK EE ES FI FR GR HR HU IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK".split()
+)
+# States whose every land neighbour is in the area: no external land border to walk over by mistake.
+INNER_STATES = frozenset("AT BE CH CZ DE DK LI LU NL PT".split())
+BORDER_CONTROL_BARRIERS = frozenset({"border_control"})
+# An external border is crossed at a crossing point when the line is met this near to it.
+BORDER_CONTROL_NEAR_M = 50.0
 
 FOOT_ALLOWED = frozenset({"yes", "designated", "permissive", "official", "destination"})
 FOOT_CLOSED = frozenset({"no", "private"})
@@ -254,6 +266,22 @@ def barrier_blocks(tags: Mapping[str, Any]) -> bool:
     if tag(tags, "locked") == "yes" or foot in FOOT_CLOSED or tag(tags, "fee") == "yes":
         return True
     return barrier in BLOCKING_BARRIERS and tag(tags, "access") in ACCESS_CLOSED
+
+
+# ---------------------------------------------------------------- state borders
+
+
+def is_internal_border(countries: Collection[str]) -> bool:
+    """Both sides are known and in the Schengen area: walkers may cross anywhere."""
+    return len(countries) >= 2 and SCHENGEN_STATES.issuperset(countries)
+
+
+def border_control_open(tags: Mapping[str, Any]) -> bool:
+    """A border crossing point whose tags say walkers may pass.
+
+    No `foot` tag is not enough: many crossing points are for vehicles only.
+    """
+    return tag(tags, "barrier") in BORDER_CONTROL_BARRIERS and tag(tags, "foot") in FOOT_ALLOWED
 
 
 # ---------------------------------------------------------------- levels

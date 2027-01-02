@@ -7,7 +7,7 @@ import math
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import networkx as nx
@@ -18,6 +18,7 @@ import scipy.sparse.csgraph
 import scipy.spatial
 from sklearn.cluster import DBSCAN, KMeans
 
+from garmin_routes.borders import neighbour, start_component, start_node
 from garmin_routes.config import (
     MARKED_TRAIL_COST_FACTOR,
     MAX_MIN_PATH_WIDTH_M,
@@ -72,6 +73,7 @@ _LEG_LIMIT_SLACK_M = 800.0
 _LEG_LIMIT_COST_PERCENTILE = 75.0
 _MAX_SHARED_EDGE_RATIO = 0.60
 _GREEN_SCORE_RADIUS_M = 400.0
+_START_NODES_TRIED = 200  # next to a border: how many nodes to look for one on this side
 _START_SNAP_MAX_M = 300.0
 _TURN_SCORE_WEIGHT = 0.01  # score lost per (turn per km) and straightness level
 _SHARP_TURN_REJECT_PER_KM = 1.5  # straightness 3 rejects candidates above this
@@ -84,6 +86,13 @@ _MAX_STRAIGHTNESS = 3
 _NEAR_USED_M = 40.0  # a later leg pays extra within this distance of an earlier leg ...
 _NEAR_USED_PENALTY = 2.0  # ... this many times, so it does not come back alongside it
 _SMALL_LOOP_SCORE = 0.25
+# Far loops across a state border: ways over it tried as the way out, searches for the turning
+# point behind each, and home points that lengthen a loop when the land behind is too small.
+_BORDER_ENTRIES = 8
+_BORDER_ENTRIES_ENOUGH = 3
+_BORDER_PAVED_ENTRIES = 3
+_BORDER_SEARCH_STEPS = 8
+_BORDER_HOME_BEARINGS_DEG: tuple[int, ...] = (60, 120, 180, 240, 300)
 _SHAPE_CHECK_TOLERANCE = 0.15  # the shape is judged only for loops this near the wanted length
 # Terrain wish: candidates gain or lose this much score per metre of climbing per kilometre.
 # Flat lowland is ~3-10 m/km, rolling hills 15-30 m/km, so the wish outweighs a modest difference
@@ -202,6 +211,17 @@ class _ProfileGraph:
     node_items: np.ndarray  # learned items behind each node
     learned: bool = False
     cost_per_m: float = np.inf
+    # CSR position of each edge over a state border -> the countries it joins ("AA-BB").
+    edge_border: dict[int, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _BorderEntry:
+    """A way over a state border and where a loop over it may turn back."""
+
+    nodes: np.ndarray  # turning points abroad, nearest first
+    dist: np.ndarray  # their distance from the start along ways, in metres
+    via: tuple[int, ...] = ()  # nodes that make the loop take this very way, out and home
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +247,8 @@ class LoopCandidate:
     expected_stop_s: float = 0.0
     learned_items_used: int = 0
     small_loops: int = 0
+    crosses_border: str | None = None
+    border_paved: bool = False  # every border crossing of the loop is on a paved way
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +277,8 @@ class LoopResult:
     score: float | None = None
     # Small loops left in the route (laps, spurs); 0 unless no loop without them was found.
     small_loops: int = 0
+    # The neighbouring country the loop runs into (ISO 3166-1 alpha-2, "?" when not known).
+    crosses_border: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,6 +424,7 @@ class LoopPlanner:
         self._through_tree: scipy.spatial.cKDTree | None = None
         self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
         self._learned: LearnedModel | None = None
+        self._abroad: np.ndarray | None = None  # node mask; None without a border near by
 
     @staticmethod
     def _filter_graph_by_width(
@@ -490,7 +515,7 @@ class LoopPlanner:
             )
         if self._learned is not None and self._learned.edges:
             working_graph = self._filter_graph_by_learning(working_graph, self._learned)
-        self._graph = self._largest_connected_component(working_graph)
+        self._graph = self._routing_component(working_graph, start)
         if "crs" not in self._graph.graph:
             self._graph.graph["crs"] = "epsg:4326"
 
@@ -534,8 +559,8 @@ class LoopPlanner:
         )
 
     @staticmethod
-    def _largest_connected_component(
-        graph: nx.MultiDiGraph | nx.Graph,
+    def _routing_component(
+        graph: nx.MultiDiGraph | nx.Graph, start: Coordinate
     ) -> nx.MultiDiGraph | nx.Graph:
         if graph.is_directed():
             components = list(nx.strongly_connected_components(graph))
@@ -543,8 +568,43 @@ class LoopPlanner:
             components = list(nx.connected_components(graph))
         if not components:
             raise RoutingError("Graph has no connected components.")
+        if graph.graph.get("borders"):
+            # Next to a border the largest component may lie abroad.
+            return graph.subgraph(start_component(components, graph, start)).copy()
         largest = max(components, key=len)
         return graph.subgraph(largest).copy()
+
+    def _nodes_abroad(self, start_idx: int) -> np.ndarray | None:
+        """Mask of the nodes behind a state border: those the start reaches only over it."""
+        borders = self._graph.graph.get("borders")
+        if not borders:
+            return None
+        n = len(self._node_ids)
+        pairs = [
+            (self._node_to_idx[u], self._node_to_idx[v])
+            for u, v, data in self._graph.edges(data=True)
+            if not data.get("border")
+        ]
+        rows, cols = np.array(pairs, dtype=np.int64).reshape(-1, 2).T
+        inland = scipy.sparse.csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n))
+        _, part = scipy.sparse.csgraph.connected_components(inland, directed=False)
+        abroad = part != part[start_idx]
+        for node_id, on_border in self._graph.nodes(data="on_border"):
+            if on_border:
+                abroad[self._node_to_idx[node_id]] = False
+        return abroad if abroad.any() else None
+
+    def _border_crossed(
+        self, pg: _ProfileGraph, route_nodes: Sequence[int], route_edges: Sequence[int]
+    ) -> tuple[str | None, bool]:
+        """(country a loop runs into, all its border crossings are paved); None: stays home."""
+        if self._abroad is None or not self._abroad[list(route_nodes)].any():
+            return None, False
+        over = [e for e in route_edges if e in pg.edge_border]
+        if not over:
+            return None, False
+        country = neighbour(pg.edge_border[over[0]], self._graph.graph.get("border_home"))
+        return country, not any(pg.edge_unpaved[e] for e in over)
 
     def _compute_node_green_scores(self, radius_m: float = _GREEN_SCORE_RADIUS_M) -> np.ndarray:
         """Compute once per graph the green length (m) of edges within radius_m of each node."""
@@ -623,6 +683,15 @@ class LoopPlanner:
     def _nearest_node_idx(self, coord: Coordinate) -> int:
         _, idx = self._kdtree.query([coord.lon * self._kx, coord.lat * self._ky])
         return int(idx)
+
+    def _start_idx(self, start: Coordinate) -> int:
+        """The node nearest to the start, next to a border one on the same side of it."""
+        if not self._graph.graph.get("borders"):
+            return self._nearest_node_idx(start)
+        count = min(_START_NODES_TRIED, len(self._node_ids))
+        _, found = self._kdtree.query([start.lon * self._kx, start.lat * self._ky], k=count)
+        nearest = [self._node_ids[int(i)] for i in np.atleast_1d(found)]
+        return self._node_to_idx[start_node(self._graph, start, nearest)]
 
     def _through_nodes(self) -> np.ndarray:
         """Indices of the nodes a loop can pass through: not in a dead-end branch.
@@ -898,6 +967,7 @@ class LoopPlanner:
         edge_width_estimated = np.empty(nnz, dtype=bool)
         edge_geom_coords: list[list[Coordinate] | None] = [None] * nnz
         edge_canonical: list[tuple[int, int]] = [(0, 0)] * nnz
+        edge_border: dict[int, str] = {}
 
         for (u_idx, v_idx), (_, data) in best_edges.items():
             pos = edge_idx_map[(u_idx, v_idx)]
@@ -913,6 +983,8 @@ class LoopPlanner:
             edge_width[pos], edge_width_estimated[pos] = _edge_width_info(data)
             edge_geom_coords[pos] = self._orient_geometry(u_idx, data)
             edge_canonical[pos] = _canonical_edge(u_idx, v_idx)
+            if data.get("border"):
+                edge_border[pos] = data["border"]
 
         return _ProfileGraph(
             base_csr=base_csr,
@@ -932,6 +1004,7 @@ class LoopPlanner:
             node_items=node_items,
             learned=learned is not None,
             cost_per_m=_typical_cost_per_m(edge_cost_arc, edge_length),
+            edge_border=edge_border,
         )
 
     def _edge_bearings(self, pg: _ProfileGraph) -> tuple[np.ndarray, np.ndarray]:
@@ -1041,6 +1114,20 @@ class LoopPlanner:
             kept.extend(c for c in candidates if c.small_loops == count)
         return kept
 
+    @staticmethod
+    def _keep_border_loop(
+        before: list[LoopCandidate], after: list[LoopCandidate]
+    ) -> list[LoopCandidate]:
+        """A filter never takes the last far loop over the border (the owner's wish)."""
+
+        def over(cands: list[LoopCandidate]) -> list[LoopCandidate]:
+            return [c for c in cands if c.profile == LoopProfile.FAR and c.crosses_border]
+
+        lost = over(before)
+        if not lost or over(after):
+            return after
+        return [*after, min(lost, key=lambda c: (c.small_loops, -c.score))]
+
     def _passes_hard_rules(self, cand: LoopCandidate) -> bool:
         """The independent check: a loop that breaks a hard rule is never handed out."""
         broken = hard_violations(check_route(self._graph, cand.node_ids))
@@ -1088,7 +1175,12 @@ class LoopPlanner:
         target_km: float,
         hotspots_used: int = 0,
         max_points: int = 3500,
+        direct: tuple[int, ...] = (),
+        mirror: bool = False,
     ) -> LoopCandidate | None:
+        """The loop start -> via points -> start. `direct`: two neighbouring nodes; a leg between
+        them takes the edge that joins them, also when coming back over it costs extra.
+        `mirror` (via points that read the same both ways): home exactly the way it went out."""
         n = len(self._node_ids)
         base_csr = profile_graph.base_csr
         work_data = base_csr.data.copy()
@@ -1109,12 +1201,17 @@ class LoopPlanner:
         route_nodes: list[int] = [start_idx]
         route_edges: list[int] = []
         near_used = np.zeros(n, dtype=bool)
+        leg_paths: dict[int, list[int]] = {}
 
         for leg_idx, (a, b) in enumerate(zip(legs, legs[1:], strict=False)):
             if a == b:
                 continue
 
-            if self._edge_graph is not None:
+            if mirror and leg_idx >= len(legs) // 2:
+                node_path = leg_paths[len(legs) - 2 - leg_idx][::-1]
+            elif a in direct and b in direct:
+                node_path = [a, b]
+            elif self._edge_graph is not None:
                 if leg_idx == 0 and not route_edges:
                     search = self._edge_start
                     node_path = None if search is None else self._edge_graph.path_to(search, b)
@@ -1135,6 +1232,7 @@ class LoopPlanner:
                 node_path = self._reconstruct_path(preds, a, b)
             if node_path is None:
                 return None
+            leg_paths[leg_idx] = node_path
 
             used_edge_positions: list[int] = []
             for u_idx, v_idx in zip(node_path, node_path[1:], strict=False):
@@ -1292,6 +1390,9 @@ class LoopPlanner:
             )
             score -= _SMALL_LOOP_SCORE * small_loops
 
+        crosses_border, border_paved = self._border_crossed(
+            profile_graph, route_nodes, route_edges
+        )
         route = Route(
             track=simplified_track,
             waypoints=[Waypoint("Start/Finish", start_coord)],
@@ -1320,6 +1421,8 @@ class LoopPlanner:
                 + sum(int(profile_graph.edge_items[e]) for e in learned_edges_seen)
             ),
             small_loops=small_loops,
+            crosses_border=crosses_border,
+            border_paved=border_paved,
         )
 
     def _find_green_hotspots(
@@ -1720,6 +1823,182 @@ class LoopPlanner:
             if best_in_tol is not None:
                 candidates.append(best_in_tol)
 
+        candidates.extend(
+            self._generate_border_candidates(
+                profile_graph, start_idx, start_coord, start_predecessors, target_km, tolerance
+            )
+        )
+        return candidates
+
+    def _border_entries(
+        self, pg: _ProfileGraph, start_idx: int, reach_m: float
+    ) -> tuple[list[_BorderEntry], list[_BorderEntry]]:
+        """(all, paved) ways over the border within reach, paved ones first, then the nearest.
+
+        Behind the first lie the nodes whose shortest way from the start leads over them. The
+        second are the nearest paved ways with everything behind them: the shortest way may
+        well lead over a field path next to them.
+        """
+        assert self._abroad is not None
+        csr = pg.base_csr
+        lengths = scipy.sparse.csr_matrix(
+            (np.maximum(pg.edge_length, 0.01), csr.indices, csr.indptr), shape=csr.shape
+        )
+
+        def distances(source: int, limit: float) -> tuple[np.ndarray, np.ndarray]:
+            return scipy.sparse.csgraph.dijkstra(
+                lengths, directed=True, indices=source, return_predecessors=True, limit=limit
+            )
+
+        through = np.zeros(len(self._node_ids), dtype=bool)
+        through[self._through_idx] = True
+
+        def turning_points(nodes: np.ndarray) -> np.ndarray:
+            """Turn back in a dead end only when there is nothing else."""
+            return nodes[through[nodes]] if through[nodes].any() else nodes
+
+        dist, preds = distances(start_idx, reach_m)
+        entry = np.full(len(dist), -1, dtype=np.int64)  # CSR position of the way over the border
+        behind: dict[int, list[int]] = {}
+        order = np.argsort(dist, kind="stable")
+        for idx in order[: int(np.isfinite(dist).sum())].tolist():
+            before = int(preds[idx])
+            if before < 0:
+                continue
+            entry[idx] = entry[before]
+            if entry[idx] < 0:
+                pos = pg.edge_idx_map[(before, idx)]
+                if pos in pg.edge_border:
+                    entry[idx] = pos
+            if entry[idx] >= 0 and self._abroad[idx]:
+                behind.setdefault(int(entry[idx]), []).append(idx)
+        ranked = sorted(behind, key=lambda pos: (bool(pg.edge_unpaved[pos]), dist[behind[pos][0]]))
+        nearest = []
+        for pos in ranked[:_BORDER_ENTRIES]:
+            nodes = turning_points(np.asarray(behind[pos], dtype=np.int64))
+            nearest.append(_BorderEntry(nodes, dist[nodes]))
+
+        tails = np.repeat(np.arange(csr.shape[0]), np.diff(csr.indptr))
+        over = [
+            (float(dist[tails[pos]] + pg.edge_length[pos]), int(tails[pos]), int(csr.indices[pos]))
+            for pos in pg.edge_border
+            if not pg.edge_unpaved[pos]
+            and self._abroad[csr.indices[pos]]
+            and not self._abroad[tails[pos]]
+        ]
+        paved = []
+        for so_far, home_end, far_end in sorted(over)[:_BORDER_PAVED_ENTRIES]:
+            if so_far > reach_m:
+                break
+            beyond, _ = distances(far_end, reach_m - so_far)
+            nodes = np.flatnonzero(np.isfinite(beyond) & self._abroad)
+            nodes = turning_points(nodes[np.argsort(beyond[nodes], kind="stable")])
+            paved.append(_BorderEntry(nodes, so_far + beyond[nodes], (home_end, far_end)))
+        return nearest, paved
+
+    def _generate_border_candidates(
+        self,
+        profile_graph: _ProfileGraph,
+        start_idx: int,
+        start_coord: Coordinate,
+        start_predecessors: np.ndarray,
+        target_km: float,
+        tolerance: float,
+    ) -> list[LoopCandidate]:
+        """Far loops that turn back behind a state border (none without a border near by)."""
+        if self._abroad is None:
+            return []
+        target_m = target_km * 1000.0
+        reach_m = 0.5 * target_m * (1.0 + tolerance)
+        nearest, paved = self._border_entries(profile_graph, start_idx, reach_m)
+        too_short: list[int] = []  # turning points whose loop needs a longer way home
+
+        def evaluate(
+            via: list[int], direct: tuple[int, ...] = (), mirror: bool = False
+        ) -> LoopCandidate | None:
+            return self._evaluate_leg_sequence(
+                profile_graph,
+                via,
+                start_idx,
+                start_predecessors,
+                LoopProfile.FAR,
+                target_km,
+                direct=direct,
+                mirror=mirror,
+            )
+
+        def fits(cand: LoopCandidate) -> bool:
+            in_length = abs(cand.route.length_m - target_m) / target_m <= tolerance
+            return (
+                in_length and cand.crosses_border is not None and self._passes_hard_rules(cand)
+            )
+
+        def farthest(entry: _BorderEntry, back_same: bool = False) -> LoopCandidate | None:
+            """The loop of the wanted length that turns back farthest behind one way over."""
+            lo, hi = 0.0, reach_m
+            best: LoopCandidate | None = None
+            tried: dict[int, bool] = {}  # turning point -> its loop was too short
+            for _ in range(_BORDER_SEARCH_STEPS):
+                mid = 0.5 * (lo + hi)
+                at = min(int(np.searchsorted(entry.dist, mid)), len(entry.nodes) - 1)
+                turn = int(entry.nodes[at])
+                if turn not in tried:
+                    via = [*entry.via, turn, *reversed(entry.via)]
+                    cand = evaluate(via, direct=entry.via, mirror=back_same)
+                    if entry.via and cand is not None and cand.small_loops:
+                        # Laps on either side of the one way over: rather there and back.
+                        cand = evaluate(via, direct=entry.via, mirror=True)
+                    tried[turn] = cand is not None and cand.route.length_m < target_m
+                    if cand is not None and fits(cand):
+                        if (
+                            best is None
+                            or cand.max_distance_from_start_km > best.max_distance_from_start_km
+                        ):
+                            best = cand
+                    elif tried[turn] and cand is not None and cand.crosses_border is not None:
+                        too_short.append(turn)
+                if tried[turn]:
+                    lo = mid
+                else:
+                    hi = mid
+            return best
+
+        candidates: list[LoopCandidate] = []
+        for entry in nearest:
+            if len(candidates) >= _BORDER_ENTRIES_ENOUGH:
+                break
+            if (best := farthest(entry)) is not None:
+                candidates.append(best)
+        if not any(c.border_paved for c in candidates):
+            # There and back over the same paved way (a far loop may do that).
+            found = (farthest(entry) for entry in paved)
+            candidates.extend(c for c in found if c is not None)
+        if not candidates:
+            # The next way over is too far for a loop: there and back over the only one.
+            for entry in [*nearest, *paved]:
+                if (best := farthest(entry, back_same=True)) is not None:
+                    candidates.append(best)
+                    break
+        if candidates or not too_short:
+            return candidates
+
+        # The land behind the border is too small for the length: come home the long way round.
+        for turn in dict.fromkeys((too_short[-1], too_short[0])):
+            # _bearing_from_start counts from the east leftwards, a compass bearing does not.
+            out = 90.0 - math.degrees(self._bearing_from_start(start_idx, turn))
+            for aside in _BORDER_HOME_BEARINGS_DEG:
+                lo, hi = 0.0, 0.5 * target_m
+                for _ in range(_BORDER_SEARCH_STEPS):
+                    mid = 0.5 * (lo + hi)
+                    point = _destination_point(start_coord, (out + aside) % 360.0, mid)
+                    cand = evaluate([turn, self._via_idx(point)])
+                    if cand is not None and fits(cand):
+                        candidates.append(cand)
+                        break
+                    if cand is not None and cand.route.length_m < target_m:
+                        lo = mid
+                    else:
+                        hi = mid
         return candidates
 
     @staticmethod
@@ -1783,14 +2062,19 @@ class LoopPlanner:
         candidates: list[LoopCandidate],
         variants: int,
     ) -> list[LoopCandidate]:
+        """The best loops that differ enough. When a far loop crosses the border, one such is
+        always among them, on a paved crossing if there is one (the owner's wish)."""
         ordered = sorted(candidates, key=lambda c: c.score, reverse=True)
         chosen: list[LoopCandidate] = []
+        over = [c for c in ordered if c.profile == LoopProfile.FAR and c.crosses_border]
+        if over:
+            chosen.append(max(over, key=lambda c: (c.border_paved, c.score)))
         for cand in ordered:
+            if len(chosen) >= variants:
+                break
             if all(cls._shared_edge_ratio(cand, prev) < _MAX_SHARED_EDGE_RATIO for prev in chosen):
                 chosen.append(cand)
-                if len(chosen) >= variants:
-                    break
-        return chosen
+        return sorted(chosen, key=lambda c: c.score, reverse=True)
 
     def build_loops(
         self,
@@ -1843,8 +2127,9 @@ class LoopPlanner:
             else None
         )
         self._prepare_for_area(start, pad_m, min_path_width_m, avoid_soft_surfaces)
-        start_idx = self._nearest_node_idx(start)
+        start_idx = self._start_idx(start)
         start_coord = self._node_coords[start_idx]
+        self._abroad = self._nodes_abroad(start_idx)
         if width_limited:
             snap_m = haversine(start, start_coord)
             if snap_m > _START_SNAP_MAX_M:
@@ -1930,11 +2215,11 @@ class LoopPlanner:
 
                 completed_tasks += 1
                 if self._straightness >= _MAX_STRAIGHTNESS:
-                    cands = self._reject_sharp_turn_candidates(cands)
+                    cands = self._keep_border_loop(cands, self._reject_sharp_turn_candidates(cands))
                 if terrain_wanted and climb_of is not None:
                     cands, terrain_used = self._score_terrain(cands, terrain, climb_of)
                     terrain_missed = terrain_missed or (bool(cands) and not terrain_used)
-                cands = self._fewest_small_loops(cands, variants)
+                cands = self._keep_border_loop(cands, self._fewest_small_loops(cands, variants))
                 picked = self._select_variants(cands, variants)
                 while picked and not all(self._passes_hard_rules(c) for c in picked):
                     cands = [c for c in cands if self._passes_hard_rules(c)]
@@ -1972,6 +2257,7 @@ class LoopPlanner:
                             learned_items_used=cand.learned_items_used,
                             score=cand.score,
                             small_loops=cand.small_loops,
+                            crosses_border=cand.crosses_border,
                         )
                     )
 

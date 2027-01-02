@@ -98,6 +98,10 @@ export const RESULTS_COPY = {
     renameCancel: "Zrušit",
     renameFailed: "Název se nepodařilo uložit.",
     chooseFailed: "Trasu se nepodařilo označit jako vybranou.",
+    crossesBorder: (country: string) =>
+      country === "?"
+        ? "Vede přes státní hranici a zpět. Vezmi si doklad totožnosti."
+        : `Vede přes hranici a zpět (${countryName(country)}). Vezmi si doklad totožnosti.`,
     smallLoops: (count: number) =>
       count === 1
         ? "Pozor: na trase zůstala 1 malá smyčka (bez ní se okruh najít nepodařilo)"
@@ -142,6 +146,11 @@ export function formatRoutesCountHeadline(count: number): string {
 /** "Min. šířka cest: 1,5 m" for the width the job asked for. */
 export function formatMinWidthChip(metres: number): string {
   return `Min. šířka cest: ${metres.toLocaleString("cs-CZ", { maximumFractionDigits: 1 })} m`
+}
+
+/** The Czech name of a country from its ISO code ("HU" -> "Maďarsko"). */
+function countryName(code: string): string {
+  return new Intl.DisplayNames(["cs"], { type: "region" }).of(code) ?? code
 }
 
 export function mapErrorToPlainCzech(raw: string | null | undefined): string {

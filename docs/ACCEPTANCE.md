@@ -60,6 +60,8 @@ Stav ověříš příkazem `uv run python -m garmin_routes.tools.acceptance` (vy
 | AC-51 | Okruh nemá malé smyčky (kolečko kolem bloku kratší než 1 km, odbočka tam a zpět nebo návrat podél téže ulice do čtvrtiny okruhu); větší okruh kolem něčeho zůstane. | tests/test_route_shape.py::test_generated_loops_have_no_small_loops |
 | AC-52 | Okruh nikdy nevede do placeného nebo uzavřeného areálu (ZOO, zábavní park, vstup za poplatek nebo soukromý), ale okolo; veřejná pěšina přes areál zůstane. | tests/test_route_shape.py::test_loops_never_enter_a_zoo_but_run_around_it |
 | AC-53 | Cesta pod mostem se s mostem nespojí uprostřed (ani když je most zakreslen po částech): na most se jde jen po jeho koncích, rampou nebo schody. Dálnici nelze přejít v úrovni. | tests/test_route_shape.py::test_a_street_under_a_bridge_never_joins_it_in_the_middle |
+| AC-54 | Blízko vnitřní hranice Schengenu nabídne profil „co nejdál“ aspoň jeden okruh do sousední země a zpět a řekne, do které. | tests/test_borders.py::test_far_offers_a_loop_over_an_internal_border |
+| AC-55 | Vnější hranici Schengenu překročí trasa kteréhokoli profilu jen na hraničním přechodu, který pouští chodce. | tests/test_borders.py::test_an_external_border_is_crossed_only_at_a_crossing_point_for_walkers |
 
 ## Ručně před předáním (nejde automatizovat)
 

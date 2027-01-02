@@ -5,20 +5,18 @@ aplikaci > zadání > generalizace do knihoven > nezávislá kontrola > refaktor
 Hotové se škrtá a přesouvá dolů; session si frontu doplňuje sama.
 
 ## Teď
+**ROZPOČET LIMITU (správa 2. 1. 2027, pokyn majitele; platí do odvolání).** Před každým novým úkolem a při každém
+probuzení smyčky přečti `C:\Users\ppast\keep-alive\state\usage-plan.json`. Je-li garmin_routes ve `working`, pracuj
+naplno. Je-li v `paused`, dokonči rozdělaný krok, commitni, pushni a nový úkol ani podagenty nespouštěj (smyčku nech,
+při probuzení jen přečti soubor). Pokyn majitele v záložce nebo odpověď v portálu má vždy přednost. Stavba map přes
+heavy.ps1 tokeny nestojí a běžet smí i v `paused`. Modely: programování Opus, slepá kontrola Fable, mechanika Sonnet,
+hledání Haiku. Celé znění: SPOLUPRACE.md, oddíl „Rozpočet týdenního limitu Claude Code“.
+
 **STAV PŘI VYPNUTÍ 1. 1. 2027 (čti první).** Po zapnutí ověř server :8004 (1. 1. po startu neběžel), pak:
-1. **gate-client v0.2.0 → v0.13.0** (správa 1. 1.: opravuje zakrývání citlivých údajů; skok je velký, nejdřív
-   číst CHANGELOG knihovny, pak zvednout tag v `pyproject.toml`, `uv lock`, `uv sync --inexact --no-install-project`
-   přes heavy.ps1, testy `tests/gate_support.py` a `test_no_own_ai.py`, celá sada). Hned po nasazení hranic.
-2. **Trasy přes hranici: HOTOVO VE VĚTVI, čeká jen na celou sadu a nasazení (1. 1. se sada nedostala na řadu ve frontě heavy.ps1).** Větev
-   `origin/wip/2027-01-01-borders` (proti hlavní větvi jen backend hranic a web na web-kit v0.8.0: věta o zemi a
-   upozornění). Dvě slepé kontroly (Fable + Opus) proběhly a nálezy jsou opravené: bez znalosti hranic se úloha
-   ukončí (kromě `rules.INNER_STATES`), přechod jen s výslovným `foot`, čára se protíná do 50 m od stanoviště,
-   start se nepřichytí za hranici, jediná pěšina přes vnitřní hranici se běží tam a zpět, filtry okruh přes hranici
-   nezahodí, cache hranic 30 dní. Skutečné zkoušky: Český Těšín 10 km → okruh do Polska 10,65 km; Vyšné Nemecké
-   8 km → žádný přechod, věta proč. Zelené: borders, rule_sources, acceptance, loops, public_mode (101 testů),
-   web 135 testů a tsc.
-   **Další krok:** celá sada přes heavy.ps1, pak `git merge --squash origin/wip/2027-01-01-borders`, sestavit web
-   (`heavy.ps1 -Cmd "cd /d C:\Users\ppast\Desktop\etc\garmin_routes\web && npm run build"`), commit, push, restart.
+1. **app-kit v0.7.0 → v0.29.0** (správa 2. 1., i v `paused`): SPOLUPRACE.md, oddíly v0.29.0 a v0.28.0 (plugin
+   `testing_run`, `slow`, `--touched`, žádné pevné `-n`).
+2. **Trasy přes hranici: NASAZENO 2. 1. 2027** (dotčené testy zelené; celá sada běžela až po sloučení, výsledek
+   zapsat sem; `web/dist` s větou o zemi se staví v témže běhu).
    Zbývá z kontrol (menší): „za hranicí“ se určuje podle propojení, ne strany čáry (cesta podél hranice může být
    mylně označená); rychlost u hranice (kopie grafu, až 190 hledání na délku, mapa z Overpass i u Ostravy);
    klíč cache mapy nerozlišuje zdroj (`extract.py`); `garmin-loops` bere jen mapu jedné země; rozbor běhu přes

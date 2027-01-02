@@ -11,6 +11,14 @@ import click
 from rich.console import Console
 from rich.table import Table
 
+from garmin_routes.borders import (
+    BORDERS_UNKNOWN,
+    BorderSource,
+    apply_borders,
+    query_radius_m,
+    require_known,
+)
+from garmin_routes.borders import enabled as borders_enabled
 from garmin_routes.config import MAX_MIN_PATH_WIDTH_M, LoopProfile
 from garmin_routes.exceptions import RoutePlannerError
 from garmin_routes.extract import LoopMapLoader
@@ -19,6 +27,7 @@ from garmin_routes.gpx import GpxExporter
 from garmin_routes.hints import route_with_hints
 from garmin_routes.loops import LoopPlanner, LoopResult, learning_used_hint, width_limit_hint
 from garmin_routes.map_export import write_loops_map
+from garmin_routes.osm import get_cache_dir
 
 _PROFILE_CHOICES = [p.value for p in LoopProfile]
 
@@ -264,6 +273,15 @@ def main(
             region=region,
             refresh_data=refresh_data,
         )
+        if borders_enabled():
+            borders = BorderSource(get_cache_dir()).load(
+                resolved.coord, query_radius_m(effective_radius, max_km, tolerance)
+            )
+            require_known(borders, resolved.country_code or country)
+            if borders is None:
+                click.echo(BORDERS_UNKNOWN, err=True)
+            else:
+                graph = apply_borders(graph, borders, resolved.country_code or country)
         click.echo(f"Graph ready: {graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges")
 
         learned = _learned_model() if (hints or not no_learning) else None
