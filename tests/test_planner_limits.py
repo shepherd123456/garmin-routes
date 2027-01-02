@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 import networkx as nx
 import pytest
 import shapely
@@ -14,6 +16,7 @@ from garmin_routes.geometry import haversine
 from garmin_routes.loops import LoopPlanner, LoopResult
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import enrich_graph_attributes
+from garmin_routes.route_check import SMALL_LOOP, check_route
 
 
 def _at(row: float, col: float) -> Coordinate:
@@ -79,3 +82,24 @@ def test_a_start_by_a_border_stays_on_its_side_of_it() -> None:
     graph = apply_borders(graph, BorderLines([BorderLine(line, frozenset({"SK", "UA"}))]), "sk")
     loops = _loops(graph, _at(9, 6), [1.0])
     assert loops and all(max(loop.node_ids) < 1000 for loop in loops)
+
+
+# ---------------------------------------------------------------- small loops
+
+
+def test_small_loops_are_counted_in_every_loop_a_wide_tolerance_lets_in() -> None:
+    rng = random.Random(3)  # a third of the blocks miss a side: dead ends and detours
+    graph = make_grid(14)
+    for u, v in [(u, v) for u, v in graph.edges() if u < v]:
+        if rng.random() < 0.33:
+            graph.remove_edges_from([(u, v), (v, u)])
+    enrich_graph_attributes(graph)
+    planner = LoopPlanner(graph)
+    loops = planner.build_loops(
+        _at(7, 7), [3.0, 4.0, 5.0], (LoopProfile.NATURE, LoopProfile.MIXED),
+        tolerance=0.5, straightness=0,
+    )  # fmt: skip
+    assert any(abs(loop.length_km / loop.target_km - 1.0) > 0.15 for loop in loops)
+    for loop in loops:
+        found = check_route(graph, loop.node_ids)
+        assert loop.small_loops == sum(v.count for v in found if v.code == SMALL_LOOP)

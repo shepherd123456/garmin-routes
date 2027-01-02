@@ -98,7 +98,8 @@ _BORDER_ENTRIES_ENOUGH = 3
 _BORDER_PAVED_ENTRIES = 3
 _BORDER_SEARCH_STEPS = 8
 _BORDER_HOME_BEARINGS_DEG: tuple[int, ...] = (60, 120, 180, 240, 300)
-_SHAPE_CHECK_TOLERANCE = 0.15  # the shape is judged only for loops this near the wanted length
+# The shape is judged only for loops this near the wanted length, or as near as the runner allows.
+_SHAPE_CHECK_TOLERANCE = 0.15
 # Terrain wish: candidates gain or lose this much score per metre of climbing per kilometre.
 # Flat lowland is ~3-10 m/km, rolling hills 15-30 m/km, so the wish outweighs a modest difference
 # in green share. Above the cap more climbing is not "more hilly" any more, just steeper.
@@ -419,6 +420,7 @@ class LoopPlanner:
         self._through_tree: scipy.spatial.cKDTree | None = None
         self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
         self._learned: LearnedModel | None = None
+        self._tolerance = _SHAPE_CHECK_TOLERANCE  # of the wanted length, from build_loops
         self._abroad: Abroad | None = None  # None when everything is at home
 
     @staticmethod
@@ -1437,7 +1439,8 @@ class LoopPlanner:
             score -= _TURN_SCORE_WEIGHT * self._straightness * turn_metrics.turns_per_km
 
         small_loops = 0
-        if abs(length_m / (target_km * 1000.0) - 1.0) <= _SHAPE_CHECK_TOLERANCE:
+        judged = max(self._tolerance, _SHAPE_CHECK_TOLERANCE) + 1e-9
+        if abs(length_m / (target_km * 1000.0) - 1.0) <= judged:
             xy, levels = route_shape(self._graph, route_node_ids)
             small_loops = len(
                 find_small_loops(
@@ -2242,6 +2245,7 @@ class LoopPlanner:
         if not 0 <= straightness <= _MAX_STRAIGHTNESS:
             raise RoutingError(f"Hladkost tras musí být v rozmezí 0 až {_MAX_STRAIGHTNESS}.")
         self._straightness = int(straightness)
+        self._tolerance = float(tolerance)
         if not 0.0 <= min_path_width_m <= MAX_MIN_PATH_WIDTH_M:
             raise RoutingError(
                 f"Minimální šířka cesty musí být v rozmezí 0 až {MAX_MIN_PATH_WIDTH_M:g} m."
