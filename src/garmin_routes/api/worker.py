@@ -654,8 +654,11 @@ def execute_data_build(
     tiles_dir: Path,
     downloader_factory: Callable[[Path], Any] | None = None,
     tile_store_factory: Callable[[Path], Any] | None = None,
-) -> None:
-    """Download Geofabrik extract and rebuild Parquet tile cache under per-country lock."""
+) -> bool:
+    """Download Geofabrik extract and rebuild Parquet tile cache under per-country lock.
+
+    False when the build failed; the reason is in the status file and the log.
+    """
     with country_build_lock(tiles_dir, country_slug, blocking=True):
         try:
             write_tile_status(
@@ -693,9 +696,11 @@ def execute_data_build(
             )
             discard_built_extract(extract_path, tile_dir)
             write_tile_status(tiles_dir, country_slug, "ready", "Mapa je připravená")
+            return True
         except Exception as exc:  # noqa: BLE001
             logger.exception("Tile build failed for %s", country_slug)
             write_tile_status(tiles_dir, country_slug, "error", str(exc))
+            return False
 
 
 def run_data_build_task(

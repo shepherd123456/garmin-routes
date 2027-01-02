@@ -1120,7 +1120,9 @@ def test_a_job_in_a_country_without_a_map_starts_its_build_beside_the_job(tmp_pa
 
     # With the map ready nothing is built again.
     (settings.tiles_dir / "europe_slovakia").mkdir(parents=True, exist_ok=True)
-    (settings.tiles_dir / "europe_slovakia" / "manifest.json").write_text("{}", encoding="utf-8")
+    (settings.tiles_dir / "europe_slovakia" / "manifest.json").write_text(
+        json.dumps({"version": _TILE_CACHE_VERSION}), encoding="utf-8"
+    )
     runner.submit("job2", request, job_dir)
     runner.shutdown(wait=True)
     assert built == ["europe_slovakia"]

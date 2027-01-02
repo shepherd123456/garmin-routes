@@ -27,6 +27,7 @@ from garmin_routes.api.worker import (
     run_job_task,
     warm_worker,
 )
+from garmin_routes.extract import OsmTileStore
 from garmin_routes.learning.registry import RouteRegistry
 from garmin_routes.learning.store import LearningStore
 
@@ -116,7 +117,9 @@ class ProcessJobRunner:
             return
         try:
             slug, region_path, approx_size = resolve_country_region(country_code)
-            if (self._settings.tiles_dir / slug / "manifest.json").is_file():
+            tile_dir = self._settings.tiles_dir / slug
+            store = OsmTileStore(data_dir=self._settings.data_dir)
+            if (tile_dir / "manifest.json").is_file() and not store.is_outdated(tile_dir):
                 return
             self.submit_data_build(slug, region_path, approx_size)
         except Exception:  # noqa: BLE001 - the job itself must not fail on this

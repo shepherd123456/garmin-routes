@@ -169,6 +169,31 @@ def test_a_prebuild_holds_the_lock_the_server_looks_at(
     assert _status(client)["state"] == "error"
 
 
+def test_a_prebuild_says_which_country_failed_and_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from garmin_routes.tools import prebuild
+
+    monkeypatch.setenv("GARMIN_ROUTES_DATA_DIR", str(tmp_path))
+    asked: list[str] = []
+
+    def build(slug: str, *_args: Any, **_kw: Any) -> bool:
+        asked.append(slug)
+        return slug != "europe_slovakia"
+
+    monkeypatch.setattr(prebuild, "execute_data_build", build)
+    # A map in an old tile format is no map: it is built again, not skipped.
+    old = tmp_path / "tiles" / "europe_poland"
+    old.mkdir(parents=True)
+    (old / "manifest.json").write_text('{"version": 1}', encoding="utf-8")
+    assert prebuild.main(["sk", "pl"]) == 1
+    assert asked == ["europe_slovakia", "europe_poland"]
+    printed = capsys.readouterr()
+    text = printed.out + printed.err
+    assert "europe/slovakia: stavba selhala" in text
+    assert "europe/poland: hotovo" in text
+
+
 class _Pool:
     """A process pool whose worker was killed: the running task and every later one fail."""
 
