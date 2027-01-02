@@ -12,53 +12,35 @@ při probuzení jen přečti soubor). Pokyn majitele v záložce nebo odpověď 
 heavy.ps1 tokeny nestojí a běžet smí i v `paused`. Modely: programování Opus, slepá kontrola Fable, mechanika Sonnet,
 hledání Haiku. Celé znění: SPOLUPRACE.md, oddíl „Rozpočet týdenního limitu Claude Code“.
 
-**STAV PŘI VYPNUTÍ 1. 1. 2027 (čti první).** Po zapnutí ověř server :8004 (1. 1. po startu neběžel), pak:
-1. **Knihovny na aktuálních tagech: HOTOVO 2. 1. 2027** (app-kit v0.29.0, polite-fetch v0.28.1, devtool v0.5.0,
-   gate-client v0.13.0; celá sada 612 zelených za 7 min). Při práci `uv run --no-sync pytest --touched`, celá sada bez
-   `-n` přes heavy.ps1. Zbývá: značka `slow` (57 testů nad 5 s, ale měřeno pod zátěží: změřit v klidu a označit jen
-   skutečně pomalé), náhrady vlastního kódu (bod „Knihovny“ níže) a web-kit v0.23.0 (bod 3).
-2. **Trasy přes hranici: NASAZENO 2. 1. 2027** (159997d; celá sada 612 a web 135 zelené, web s větou o zemi sestavený).
-   Zbývá z kontrol (menší): „za hranicí“ se určuje podle propojení, ne strany čáry (cesta podél hranice může být
-   mylně označená); rychlost u hranice (kopie grafu, až 190 hledání na délku, mapa z Overpass i u Ostravy);
-   klíč cache mapy nerozlišuje zdroj (`extract.py`); `garmin-loops` bere jen mapu jedné země; rozbor běhu přes
-   hranici (`learning/analysis.py`); Kypr do Schengenu asi 2027; Overpass private.coffee vrací 504 (30 s navíc).
-3. **web-kit v0.23.0 (kód přepsaný, knihovna NEnainstalovaná):** z větve `origin/wip/2026-12-31` vzít `web/` (sloučit s větou o hranici), pak
-   `heavy.ps1 -Cmd "cd /d C:\Users\ppast\Desktop\etc\garmin_routes\web && npm install && npx tsc -b && npm test && npm run build"`,
-   zkontrolovat, že `package-lock.json` ukazuje na v0.23.0. Žádosti pro správce web-kit (zapsané 1. 1. v SPOLUPRACE.md):
-   datum bez času v místním pásmu, `num` s nejvýše N desetinnými místy, vlastní text chyby 422 v `unwrap` a
-   `uploadFile`, `formatDuration`, `FriendlyErrorCard`. Chybná čeština „Čeká na záznam: 3 tras“ v copy.ts opravit.
-   Pozor: kopie `%TEMP%\claude\s\056642871832\scratchpad\kitcheck` má v `node_modules` junctiony do skutečného
-   `web\node_modules`: nemazat rekurzivně přes odkazy (nejdřív `rmdir` junctionů).
-4. Mapy Rakouska a Polska se nestavěly (správa 1. 1.: Rakousko první, jen když se celé stihne, asi 30 min): `heavy.ps1 -Big -MinFreeGB 4 -Cmd "uv run --no-sync python -m
-   garmin_routes.tools.prebuild at pl"`; po stavbě smazat stažený výtah a nechat jen datum, velikost a součet
-   (pokyn správy, zatím nenapsáno; `OsmTileStore.is_valid` dnes výtah potřebuje).
-
-0. **Rychlost úlohy bez připravené mapy** (majitel 31. 12.: „nepřijatelně pomalé“). Rychlá cesta přes Overpass
-   hotová (616e52f): 227 s místo 20+ min. Zbývá zkrátit: start pracovního procesu (24 s ve frontě: předehřát
-   proces při startu serveru), výšky (115 s při prvním běhu v nové oblasti: stahovat souběžně s hledáním tras,
-   nebo doplnit až po výsledku), obohacení zelení (32 s). Průběh psát česky („Overpass fallback…“ je anglicky).
-0b. **Mapy předem** (majitel 31. 12., správa schválila disk): Rakousko a Polsko, jedna stavba po druhé přes
-   `heavy.ps1 -Big -MinFreeGB 4`; stažený výtah po stavbě smazat a pro kontrolu aktuálnosti nechat jen datum,
-   velikost a kontrolní součet. Německo ne, dokud se správa neozve. Slovensko se staví na pozadí.
-1. **Ověřit stavbu mapy Slovenska do konce** (31. 12.: úloha padala na kódování konzole, opraveno db3fdc1;
-   stav dlaždic zůstal „building“ po spadlém běhu). Zkontrolovat, že se stavba po dalším zadání dokončí a že
-   uvízlý stav „building“ po pádu procesu web neukazuje donekonečna.
-2. **Knihovny na aktuální tagy** (app-kit v0.28.0 má rychlé testy: návod na konci SPOLUPRACE.md, oddíl „app-kit v0.28.0: rychlé testy“; převzít jako první, testy jsou tu úzké hrdlo) (žádosti v SPOLUPRACE.md, `keep-alive\state\libs-last.txt`): app-kit,
-   web-kit, gate-client, polite-fetch, devtool. Nahradit vlastní kód: `useJobProgress` → `useJobEvents`,
-   `useThemeSync` → knihovní, `learning/store.py` PRAGMA → `app_kit.db.sqlite_connect`, `_now()` →
-   `clock.now_iso()`, české skloňování počtů a formát data/čísel z web-kit, FakeFetcher z polite-fetch.
-3. **`scope.yaml`** v kořeni (oddíl „Mantinely aplikací“ v SPOLUPRACE.md) a test citlivých dat; portál nás
-   bez něj hlásí jako nepořádek.
-4. **Otázky pro majitele na portál**: `keep-alive\state\decisions\garmin_routes.json` (bez poloh a tras).
-5. **Hledání adres**: u výsledku z volnějšího dotazu říct „adresu jsme nenašli, tady je obec, start upřesni
-   kliknutím do mapy“ (pole ve schématu + text ve webu). Zvážit druhý zdroj (Photon) pro překlepy.
+1. **Nasadit velkou dávku z 2. 1. 2027** (větev `work/backend-libs`: knihovny, web-kit v0.23.0, pravidla tras, hranice,
+   plánovač). Dvě slepé kontroly, celá sada testů, pak main a restart.
+2. **Mapy Polska a Německa** po nasazení (nový kód po stavbě smaže stažený výtah):
+   `heavy.ps1 -Big -MinFreeGB 4 -WaitMin 600 -Cmd "uv run --no-sync python -m garmin_routes.tools.prebuild pl de"`.
+   Stavba drží naše jediné zaručené místo v zámku: nepouštět ji, když čekají testy. Stav „building“ po zabitém běhu
+   se teď pozná sám.
+3. **Přestavět mapy Česka, Slovenska a Rakouska** (až bude klid): teprve pak na nich platí zákaz běhu po silnici pro
+   motorová vozidla (`motorroad`), placené areály s `access=yes`/`foot=yes` a areály s vadným obrysem.
+4. **Značka `slow`**: změřit sadu v klidu a označit jen skutečně pomalé testy (pod zátěží vycházelo přes 5 s 57 testů).
 
 ## Potom
-6. Nezávislá kontrola kódu (Fable podagent, jen kód): pravidla tras (`rules.py`, `route_check.py`, `loops.py`).
-7. Záznam běhu majitele: doladit slevu značených tras, malé smyčky, rybníky (čeká na nahrání záznamu).
-8. Tvůrčovství: podání výsledků (profil stoupání, příběh trasy z faktů bez poloh do modelu).
-9. Rychlost plánovače: orientace geometrie jen u použitých hran (~5 s z 53 s).
-10. `/api/health` přes `app_kit` s polem `status` (portál čte jen to), `GET /api/owner/pending`, bude-li co.
+5. Podání výsledků: výškový profil a krátký příběh trasy z faktů (rozpracováno ve větvi `work/results-story`).
+6. Země startu při kliknutí do mapy: web posílá zemi z filtru hledání, ne zemi bodu. Bezpečnost hlídá server, ale
+   popis „přes hranici do …“ může být obráceně.
+7. „Obnovit data“ stahuje celý výtah i beze změny: porovnat uložené datum a součet se serverem Geofabriku.
+8. Běh, který po nahrání čeká na potvrzení, jde potvrdit jen při nahrání: přidat potvrzení do stránky běhu, pak i
+   `GET /api/owner/pending` pro portál.
+9. Kypr do Schengenu asi 2027 (`rules.py`); Overpass private.coffee vrací 504 (asi 30 s navíc): přeměřit, případně
+   vyřadit.
+10. Čeká na správce web-kit (žádost v SPOLUPRACE.md): datum bez času, `num` s nejvýše N místy, text chyby 422,
+   `formatDuration`, `FriendlyErrorCard`. Po vydání nahradit vlastní kód.
+11. Záznam běhu majitele: doladit slevu značených tras, malé smyčky a rybníky (čeká na nahrání, úkol je v portálu).
+
+Zavrženo: Photon jako druhý zdroj adres (posílal by adresu startu další službě; volnější dotaz a hláška stačí).
 
 ## Hotovo
+- 2. 1. 2027: vlastní kód nahrazený knihovnami, `/api/health` s `status`, přerušená stavba mapy se pozná, výtah se po
+  stavbě maže, průběh úloh česky, hláška u nepřesné adresy, nezávislá kontrola pravidel tras a její opravy (okruh kolem
+  rybníka s jedním vstupem, uzavřené areály, středy mostů, start v oddělené síti), u hranice mapy obou zemí místo
+  stahování, plánovač u hranice asi dvakrát rychlejší. Dřív hotové a v seznamu zapomenuté: `scope.yaml`, předehřátí
+  procesu, souběžné výšky, portál, mapa Slovenska.
 - 31. 12.: pád úlohy na cp1250 konzoli (spinner stavby mapy) a hledání adresy s volnějším dotazem (db3fdc1).
