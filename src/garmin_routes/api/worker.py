@@ -33,6 +33,7 @@ from garmin_routes.borders import (
     BORDERS_UNKNOWN,
     BorderSource,
     apply_borders,
+    load_map,
     missing_crossing_warnings,
     query_radius_m,
     require_known,
@@ -374,18 +375,30 @@ def execute_job(
             require_known(borders, request.start.country_code)
         borders_failed = border_source is not None and borders is None
         # A country's tiles end at its border: a loop over it needs the map of both sides.
-        both_sides_wanted = borders is not None and borders.crossable(
-            start_coord, 0.5 * request.max_km * 1000.0 * (1.0 + request.tolerance)
-        )
+        border_reach_m = 0.5 * request.max_km * 1000.0 * (1.0 + request.tolerance)
+        both_sides_wanted = borders is not None and borders.crossable(start_coord, border_reach_m)
 
         graph = None
+        both_sides = False
         tiles_ready = getattr(loader, "tiles_ready", None)
         tiles_missing = (
             country_slug is not None
             and tiles_ready is not None
             and not tiles_ready(request.start.country_code)
         )
-        if both_sides_wanted or tiles_missing:
+        if both_sides_wanted and not tiles_missing:
+            # From the tiles of both countries when they are built, else from Overpass.
+            report("graph", 0.08, "Načítám mapu obou stran hranice…")
+            graph, both_sides = load_map(
+                loader,
+                borders,
+                start_coord,
+                radius_m,
+                border_reach_m,
+                request.start.country_code,
+                on_core_progress,
+            )
+        elif tiles_missing:
             # The country's map is not built yet (about 20 minutes, once): the runner does not
             # wait for it. The surroundings come straight from Overpass (the same rules), the
             # country is built in the background by the runner (ProcessJobRunner.submit).
@@ -393,9 +406,7 @@ def execute_job(
                 report(
                     "graph",
                     0.08,
-                    "Stahuji mapu okolí startu (mapa celé země se chystá)…"
-                    if tiles_missing
-                    else "Stahuji mapu obou stran hranice…",
+                    "Stahuji mapu okolí startu (mapa celé země se chystá)…",
                 )
                 graph, _ = loader.load(
                     center=start_coord,
@@ -404,11 +415,11 @@ def execute_job(
                     country_code=request.start.country_code,
                     progress_cb=on_core_progress,
                 )
+                both_sides = True
             except Exception:  # noqa: BLE001 - the slow way below still works
                 logger.warning("Quick map failed; waiting for the tiles", exc_info=True)
                 graph = None
 
-        both_sides = graph is not None
         if graph is not None:
             pass
         elif country_slug is not None:

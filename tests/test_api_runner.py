@@ -77,7 +77,7 @@ class _FakePlanner:
         progress_cb: Any = None,
     ) -> list[LoopResult]:
         if progress_cb is not None:
-            progress_cb("routing", 1.0, "Generated 1 loop(s)")
+            progress_cb("routing", 1.0, "Nalezené trasy: 1")
         route = Route(
             track=[start, Coordinate(lat=start.lat + 0.01, lon=start.lon + 0.01), start],
             waypoints=[Waypoint("Start/Finish", start)],

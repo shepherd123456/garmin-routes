@@ -558,19 +558,23 @@ def test_borders_can_be_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
 class _Loader:
     """A loader whose country map ends at the border and whose Overpass map does not."""
 
-    def __init__(self, tiles: bool = True, overpass_down: bool = False) -> None:
-        self.tiles, self.overpass_down = tiles, overpass_down
+    def __init__(
+        self, tiles: bool = True, overpass_down: bool = False, countries: tuple[str, ...] = ("SK",)
+    ) -> None:
+        self.countries = countries if tiles else ()
+        self.overpass_down = overpass_down
         self.sources: list[str] = []
 
     def tiles_ready(self, country_code: str | None) -> bool:
-        return self.tiles
+        return (country_code or "").upper() in self.countries
 
-    def load(self, center: Coordinate, radius_m: int, source: str = "auto", **_: Any) -> Any:
+    def load(self, center: Coordinate, radius_m: int, source: str = "auto", **options: Any) -> Any:
         self.sources.append(source)
         graph = _grid()
         if source == "overpass" and self.overpass_down:
             raise OverpassError("down")
-        if source != "overpass":
+        whole = options.get("neighbours") and len(self.countries) > 1
+        if source != "overpass" and not whole:
             graph.remove_nodes_from([n for n in list(graph) if n // 100 > BORDER_ROW])
         return graph, gpd.GeoDataFrame({"geometry": []}, crs="EPSG:4326")
 
@@ -614,6 +618,15 @@ def test_a_job_near_an_internal_border_takes_the_map_of_both_sides(tmp_path: Pat
     loader = _Loader()
     geojson, countries = _run_job(tmp_path, loader, _answer("SK", "HU"))
     assert loader.sources == ["overpass"]
+    assert "HU" in countries and geojson.warnings == []
+
+
+def test_a_job_near_a_border_downloads_nothing_when_both_countries_are_ready(
+    tmp_path: Path,
+) -> None:
+    loader = _Loader(countries=("SK", "HU"), overpass_down=True)
+    geojson, countries = _run_job(tmp_path, loader, _answer("SK", "HU"))
+    assert loader.sources == ["auto"]
     assert "HU" in countries and geojson.warnings == []
 
 

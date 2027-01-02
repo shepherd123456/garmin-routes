@@ -81,6 +81,18 @@ _THIN_MAX_LOSS = 0.005
 _GREEN_SCORE_RADIUS_M = 400.0
 _START_NODES_TRIED = 200  # next to a border: how many nodes to look for one on this side
 _START_SNAP_MAX_M = 300.0
+# The profiles as the progress texts name them.
+_PROFILE_CS = {
+    LoopProfile.NATURE: "přírodou",
+    LoopProfile.MIXED: "smíšeným terénem",
+    LoopProfile.FAR: "co nejdál",
+}
+
+
+def _cs(value: float) -> str:
+    return f"{value:.1f}".replace(".", ",")
+
+
 # A separate part of the map is worth planning in when it has this many times more streets than the
 # shortest wanted loop is long (own judgement).
 _COMPONENT_STREETS = 2.0
@@ -2326,7 +2338,7 @@ class LoopPlanner:
                     progress_cb(
                         "routing",
                         completed_tasks / total_tasks,
-                        f"Searching {profile.value} loops ({target_km:.1f} km)...",
+                        f"Hledám trasy {_PROFILE_CS[profile]} ({_cs(target_km)} km)…",
                     )
                 if profile == LoopProfile.FAR:
                     cands = self._generate_far_candidates(
@@ -2426,7 +2438,7 @@ class LoopPlanner:
                 progress_cb(
                     "routing",
                     completed_tasks / total_tasks,
-                    f"Routing {profile.value}: {prof_elapsed:.1f}s",
+                    f"Trasy {_PROFILE_CS[profile]}: hotovo za {_cs(prof_elapsed)} s",
                 )
 
         self._edge_graph = None
@@ -2462,7 +2474,7 @@ class LoopPlanner:
                 )
             else:
                 progress_cb(
-                    "routing", 1.0, f"Generated {len(results)} loop(s) ({total_elapsed:.1f}s)"
+                    "routing", 1.0, f"Nalezené trasy: {len(results)} (za {_cs(total_elapsed)} s)"
                 )
             used = sum(r.learned_items_used for r in results)
             if self._learned is not None and used:

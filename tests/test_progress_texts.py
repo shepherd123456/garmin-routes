@@ -20,8 +20,6 @@ ENGLISH = re.compile(
     r"first|already|scanned|[a-z]+ing)\b",
     re.IGNORECASE,
 )
-# TODO: the planner's own progress ("Searching ... loops") is still English.
-NOT_YET = {"loops.py"}
 
 
 def _texts(call: ast.Call) -> list[str]:
@@ -40,8 +38,6 @@ def _texts(call: ast.Call) -> list[str]:
 def test_progress_texts_are_czech() -> None:
     seen, english = 0, []
     for path in sorted(SRC.rglob("*.py")):
-        if path.name in NOT_YET:
-            continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not isinstance(node, ast.Call):
                 continue

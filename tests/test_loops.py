@@ -151,8 +151,8 @@ class LoopsAndExtractTests(unittest.TestCase):
         )
         self.assertGreater(len(results), 0)
         self.assertLess(planner._graph.number_of_nodes(), big_graph.number_of_nodes())
-        self.assertTrue(any("Routing nature:" in msg and "s" in msg for _, _, msg in events))
-        self.assertTrue(any("Routing far:" in msg and "s" in msg for _, _, msg in events))
+        self.assertTrue(any("Trasy přírodou: hotovo za" in msg for _, _, msg in events))
+        self.assertTrue(any("Trasy co nejdál: hotovo za" in msg for _, _, msg in events))
 
     def test_csr_dijkstra_multi_target_closure_and_tolerance(self) -> None:
         planner = LoopPlanner(self.graph)
