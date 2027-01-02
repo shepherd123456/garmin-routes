@@ -191,7 +191,7 @@ def width_limit_hint(min_path_width_m: float, avoid_soft_surfaces: bool) -> str:
     return "Žádná trasa nevyhovuje."
 
 
-NO_STREETS_HINT = "V okolí startu není na mapě žádná cesta. Zvol jiný start."
+NO_STREETS_HINT = "V okolí startu není na mapě žádné místo, kde se cesty spojují. Zvol jiný start."
 TERRAIN_MISSED_HINT = "Výšková data nejsou k dispozici, trasy nejsou vybrané podle kopců."
 
 
