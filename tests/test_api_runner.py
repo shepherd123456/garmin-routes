@@ -381,6 +381,8 @@ def test_spa_static_files_and_fallback(tmp_path: Path) -> None:
     health = client.get("/api/health").json()
     assert health == {
         "status": "ok",
+        "app": "garmin_routes",
+        "version": "0.1.0",
         "public": False,
         "llm": False,
         "ai_review": False,
@@ -831,8 +833,8 @@ def test_second_job_different_start_and_max_km_in_same_tiles_skips_enrichment(
         max_km=4.0,
     )
     assert enrich_calls["count"] == 1
-    assert any("Tiles to graph:" in msg for _, msg in recorded_messages["job1"])
-    assert any("Surface & green enrichment:" in msg for _, msg in recorded_messages["job1"])
+    assert any("Mapa okolí sestavená za" in msg for _, msg in recorded_messages["job1"])
+    assert any("Povrch cest a zeleň doplněné" in msg for _, msg in recorded_messages["job1"])
 
     # Second job: different start & different max_km, same tile (198, 69) -> memory cache hit
     run_for(
