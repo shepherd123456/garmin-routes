@@ -134,7 +134,9 @@ def test_an_address_the_map_spells_differently_still_finds_the_place() -> None:
     fake = PlaceOnlyGeocoder()
     service = GeocodeService(geocoder=fake, min_interval_s=0.0)
     found = service.search("Zahradni 18, Dolni Lhota")
-    assert [c.label for c in found] == ["Dolni Lhota"]
+    assert [(c.label, c.approximate) for c in found] == [("Dolni Lhota", True)]
+    assert [c.approximate for c in service.search("Dolni Lhota")] == [False]
+    fake.calls.pop()
     assert fake.calls == ["Zahradni 18, Dolni Lhota", "Zahradni, Dolni Lhota", "Dolni Lhota"]
     service.search("Zahradni 18, Dolni Lhota")
     assert len(fake.calls) == 3, "the answer is cached under the query as typed"

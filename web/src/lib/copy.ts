@@ -16,6 +16,8 @@ export const copy = {
       searchingButton: "Hledám...",
       emptyQueryError: "Zadej adresu, název místa nebo souřadnice 'lat, lon'.",
       notFoundError: "Nic jsme nenašli. Zkus název upřesnit nebo klikni přímo do mapy.",
+      approximateHint:
+        "Přesnou adresu mapa nezná. Tohle je nejbližší známá ulice nebo obec, start upřesni kliknutím do mapy.",
       searchFailedError: "Vyhledání místa se nezdařilo.",
       resultsHeading: "Výsledky hledání (vyber jeden):",
       selectedPrefix: "Vybráno:",

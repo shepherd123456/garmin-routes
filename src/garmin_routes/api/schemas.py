@@ -51,6 +51,8 @@ class GeocodeCandidate(BaseModel):
     lat: float
     lon: float
     country_code: str | None = None
+    approximate: bool = False
+    """Found only by a looser query: a street or a town, not the address as typed."""
 
 
 class StartPoint(BaseModel):

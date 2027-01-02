@@ -2,11 +2,14 @@ import { Compass, Moon, Sun, Upload } from "lucide-react"
 import { NavLink, Outlet } from "react-router"
 import { Button, Toaster } from "@ui"
 import { AppShell, type NavItem } from "web-kit/shell"
+import { useThemeSync } from "@kit"
 import { usePublicMode } from "@/lib/queries"
-import { useThemeSync } from "./hooks/useThemeSync"
+import { useUiStore } from "@/stores/ui"
 
 export function Layout() {
-  const { resolvedTheme, toggleTheme } = useThemeSync()
+  const theme = useUiStore((state) => state.theme)
+  const setTheme = useUiStore((state) => state.setTheme)
+  const { resolvedTheme, toggleTheme } = useThemeSync(theme, setTheme)
   const isPublic = usePublicMode()
   const themeLabel =
     resolvedTheme === "dark" ? "Přepnout na světlý režim" : "Přepnout na tmavý režim"
