@@ -4,7 +4,9 @@ Ways join only at shared OSM nodes. On top of that:
 - closed ways, ways inside closed areas and ways through closed barriers are left out;
 - in the middle of a bridge or tunnel, ways on another level get their own copy of the node;
 - a walkable way is cut where a motorway or trunk road runs through its node on the same level;
-- restricted ways and areas stay, marked `restricted` (the planner makes them expensive).
+- restricted ways and areas stay, marked `restricted` (the planner makes them expensive);
+- two nodes are joined by one edge at most and no edge returns to its own node: a ring and the
+  longer of two streets between the same junctions are split at inner nodes.
 
 The graph remembers what the route checker needs: graph.graph["closed_areas"],
 graph.graph["motor_blocked"], graph.graph["mid_structures"] (nodes in the middle of a bridge or
@@ -16,7 +18,7 @@ from __future__ import annotations
 import math
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import networkx as nx
@@ -47,6 +49,10 @@ KEEP_WAY_KEYS: tuple[str, ...] = (
 )
 _LAT_M = 110_540.0
 _LON_M = 111_320.0
+# Ids of nodes put in the middle of a straight street: below those of all level copies (which
+# would need an OSM id over 2^43 to get here) and within the whole numbers JavaScript can hold.
+_MIDPOINT_ID_BASE = 2**48
+_MAX_WAY_NODES = 2**11  # OSM allows 2000 nodes on a way
 _ALONGSIDE_RAD = math.radians(15.0)  # two ways this near in direction do not cross
 
 
@@ -100,7 +106,7 @@ def level_node_id(node_id: int, level: int) -> int:
 
 def osm_node_id(node_id: int) -> int:
     """The OSM node a graph node stands for (level copies lead back to theirs)."""
-    return -node_id // 32 if node_id < 0 else node_id
+    return -node_id // 32 if -_MIDPOINT_ID_BASE < node_id < 0 else node_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,6 +313,92 @@ def _shares_inside(lines: np.ndarray, polygons: Sequence[Any]) -> np.ndarray:
     return np.minimum(1.0, shares / np.where(lengths > 0.0, lengths, 1.0))
 
 
+@dataclass(frozen=True, slots=True)
+class _Segment:
+    """A stretch of one way between two junctions: an edge of the graph."""
+
+    nodes: WayNodes
+    attrs: dict[str, Any]
+    through_areas: bool
+    way_id: int
+    at: int  # index of its first node on the way
+
+    def part(self, first: int, last: int) -> _Segment:
+        return replace(self, nodes=self.nodes[first : last + 1], at=self.at + first)
+
+    def along(self) -> list[float]:
+        """Metres from its beginning to every node."""
+        metres = [0.0]
+        for a, b in zip(self.nodes, self.nodes[1:], strict=False):
+            metres.append(
+                metres[-1]
+                + haversine(Coordinate(lat=a[2], lon=a[1]), Coordinate(lat=b[2], lon=b[1]))
+            )
+        return metres
+
+
+def _nearest_index(metres: Sequence[float], target: float, first: int, last: int) -> int:
+    return min(range(first, last + 1), key=lambda i: (abs(metres[i] - target), i))
+
+
+def _without_parallels(segments: Sequence[_Segment]) -> list[_Segment]:
+    """Split rings and parallel streets so that at most one segment joins two nodes.
+
+    The planner and the run matcher know an edge by its two nodes: of two streets between the
+    same junctions they would see one, and a ring that returns to its only junction not at all.
+    The shorter street keeps its pair of nodes (what runs taught about the pair was learned on
+    it); the others get one of their own OSM nodes in the middle as a graph node. Such a node
+    lies on no other way, or the segment would end there. A straight street has none and gets a
+    midpoint, whose id comes from the way and the place on it.
+    """
+    opened: list[_Segment] = []
+    for seg in segments:
+        last = len(seg.nodes) - 1
+        if seg.nodes[0][0] != seg.nodes[-1][0]:
+            opened.append(seg)
+        elif last == 2:  # out to one node and back along the same line
+            opened.append(seg.part(0, 1))
+        else:
+            metres = seg.along()
+            one = _nearest_index(metres, metres[-1] / 3.0, 1, last - 2)
+            two = _nearest_index(metres, metres[-1] * 2.0 / 3.0, one + 1, last - 1)
+            opened += [seg.part(0, one), seg.part(one, two), seg.part(two, last)]
+
+    by_pair: dict[tuple[int, int], list[_Segment]] = defaultdict(list)
+    for seg in opened:
+        u, v = seg.nodes[0][0], seg.nodes[-1][0]
+        by_pair[(min(u, v), max(u, v))].append(seg)
+    result: list[_Segment] = []
+    midpoints: set[int] = set()
+    for group in by_pair.values():
+        if len(group) == 1:
+            result.append(group[0])
+            continue
+        measured = [(seg, seg.along()) for seg in group]
+        # To 10 cm, so that two drawings of one line do not take turns by rounding errors.
+        measured.sort(
+            key=lambda m: (round(m[1][-1], 1), len(m[0].nodes) > 2, m[0].way_id, m[0].at)
+        )
+        result.append(measured[0][0])
+        for seg, metres in measured[1:]:
+            last = len(seg.nodes) - 1
+            if last > 1:
+                mid = _nearest_index(metres, metres[-1] / 2.0, 1, last - 1)
+                result += [seg.part(0, mid), seg.part(mid, last)]
+                continue
+            (_, lon, lat), (_, lon2, lat2) = seg.nodes
+            node_id = -(_MIDPOINT_ID_BASE + seg.way_id * _MAX_WAY_NODES + seg.at)
+            while node_id in midpoints:  # only ways without an id
+                node_id -= 1
+            midpoints.add(node_id)
+            middle = (node_id, (lon + lon2) / 2.0, (lat + lat2) / 2.0)
+            result += [
+                replace(seg, nodes=[seg.nodes[0], middle]),
+                replace(seg, nodes=[middle, seg.nodes[1]]),
+            ]
+    return result
+
+
 def build_graph(
     ways: Sequence[Way],
     center: Coordinate | None = None,
@@ -362,7 +454,7 @@ def build_graph(
         for (nid, _, _), is_cut in zip(nodes[1:-1], cut[1:-1], strict=True):
             node_counts[nid] += 2 if is_cut else 1
 
-    segments: list[tuple[WayNodes, dict[str, Any], bool]] = []  # nodes, attrs, through areas
+    segments: list[_Segment] = []
     for nodes, tags, cut, mouth in usable:
         split_indices = [0]
         for idx in range(1, len(nodes) - 1):
@@ -390,13 +482,15 @@ def build_graph(
                     continue
             # Only the stretch that touches the mouth, not the whole street.
             attrs = {**edge_attrs, "restricted": True} if any(mouth[i0 : i1 + 1]) else edge_attrs
-            segments.append((seg, attrs, through_areas))
+            way_id = int(edge_attrs.get("way_id", 0))
+            segments.append(_Segment(seg, attrs, through_areas, way_id, i0))
+    segments = _without_parallels(segments)
 
     lines = np.array(
-        [shapely.LineString([(lon, lat) for _, lon, lat in seg]) for seg, _, _ in segments],
+        [shapely.LineString([(lon, lat) for _, lon, lat in s.nodes]) for s in segments],
         dtype=object,
     )
-    judged = np.array([not through for _, _, through in segments], dtype=bool)
+    judged = np.array([not s.through_areas for s in segments], dtype=bool)
     in_closed = np.zeros(len(segments), dtype=bool)
     in_restricted = np.zeros(len(segments), dtype=bool)
     if judged.any():
@@ -411,16 +505,15 @@ def build_graph(
     graph.graph["motor_blocked"] = {nid: sorted(levels) for nid, levels in motor_blocked.items()}
     graph.graph["mid_structures"] = {nid: sorted(lvs) for nid, lvs in mid_levels.items()}
     graph.graph["rules_version"] = rules.RULES_VERSION
-    for k, (seg, edge_attrs, _) in enumerate(segments):
+    for k, segment in enumerate(segments):
         if in_closed[k]:
             continue
-        attrs = {**edge_attrs, "restricted": True} if in_restricted[k] else edge_attrs
+        seg, attrs = segment.nodes, segment.attrs
+        if in_restricted[k]:
+            attrs = {**attrs, "restricted": True}
         u_id, u_lon, u_lat = seg[0]
         v_id, v_lon, v_lat = seg[-1]
-        length_m = sum(
-            haversine(Coordinate(lat=a[2], lon=a[1]), Coordinate(lat=b[2], lon=b[1]))
-            for a, b in zip(seg, seg[1:], strict=False)
-        )
+        length_m = segment.along()[-1]
         geom_fwd = lines[k]
         geom_rev = shapely.LineString([(lon, lat) for _, lon, lat in reversed(seg)])
         graph.add_node(u_id, x=u_lon, y=u_lat)

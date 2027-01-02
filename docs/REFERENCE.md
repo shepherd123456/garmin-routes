@@ -88,6 +88,12 @@ likely unwelcome stays and costs four times as much (`restricted`).
   itself is open to walkers or is a public street. Loops run around them. Cemeteries, botanical
   gardens and customers-only areas are restricted. Forests, protected areas, housing estates,
   camp sites, car parks and buildings never count: their `access` is meant for vehicles.
+- **Rings and parallel streets.** Two nodes of the graph are joined by one edge at most and no
+  edge returns to its own node, because the planner, the checker and the run matcher know an
+  edge by its two nodes. A ring with a single junction is split at two of its inner nodes; of
+  several streets between the same two junctions the shortest keeps the pair and every other
+  one is split at an inner node (a real OSM node, so its id is stable), or, when it is straight,
+  at a midpoint with an id made from the way (below -2^48; copies for levels lie above it).
 - **Levels.** Ways join only at shared OSM nodes. A bridge or a tunnel (level = `layer`, else 1
   or -1, also with `layer=0`) joins other ways at its ends. In its middle, also when it is drawn
   in several pieces that continue each other, a way on another level gets its own copy of the

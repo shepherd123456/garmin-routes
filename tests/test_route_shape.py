@@ -25,8 +25,16 @@ from garmin_routes import osm, route_check, rules
 from garmin_routes.config import GREEN_TAGS, LoopProfile
 from garmin_routes.exceptions import OverpassError
 from garmin_routes.extract import OsmExtractReader, OsmTileStore
-from garmin_routes.graph_build import Area, MapFeatures, build_graph, motor_nodes_of_way
+from garmin_routes.graph_build import (
+    Area,
+    MapFeatures,
+    build_graph,
+    level_node_id,
+    motor_nodes_of_way,
+    osm_node_id,
+)
 from garmin_routes.learning.matcher import match_polyline
+from garmin_routes.learning.model import LearnedEdge, LearnedModel
 from garmin_routes.loops import LoopPlanner, cut_spurs
 from garmin_routes.models import Coordinate
 from garmin_routes.route_check import check_route, find_small_loops, hard_violations
@@ -700,6 +708,95 @@ def test_motorways_cut_footways_in_a_map_read_from_a_file(tmp_path: Path) -> Non
     store = OsmTileStore(data_dir=tmp_path / "data")
     tiled, _ = store.load_tiles_from_dir(store.build(osm_path, tmp_path / "tiles"), center, 1000)
     assert not _joined(tiled, 3, 4)
+
+
+# ---------------------------------------------------------------- rings and parallel streets
+
+
+def _ring_map(side_paths: tuple[int, ...], n: int = 40) -> list[tuple[list, dict]]:
+    """A path in a circle of 300 m radius (nodes 100..), 200 m from the start (node 1)."""
+
+    def at(k: int, r: float = 3.0) -> tuple[float, float]:
+        return r * math.sin(math.tau * k / n), r * math.cos(math.tau * k / n)
+
+    ring = [_pt(100 + k % n, *at(k % n)) for k in range(n + 1)]
+    ways = [
+        (ring, {"highway": "path", "way_id": "1"}),
+        ([_pt(1, 0, 5), ring[0]], {"highway": "path", "way_id": "2"}),
+    ]
+    for k in side_paths:
+        ways.append(([ring[k], _pt(900 + k, *at(k, 3.5))], {"highway": "path", "way_id": str(k)}))
+    return ways
+
+
+def _simple(graph: nx.MultiDiGraph) -> bool:
+    return nx.number_of_selfloops(graph) == 0 and not [e for e in graph.edges(keys=True) if e[2]]
+
+
+@pytest.mark.parametrize("side_paths", [(), (20,), (13, 27)])
+def test_a_ring_gives_a_loop_however_few_junctions_it_has(side_paths: tuple[int, ...]) -> None:
+    graph = build_graph(_ring_map(side_paths))
+    assert _simple(graph)
+    assert all(n == 1 or 100 <= n < 140 or n >= 900 for n in graph)  # OSM nodes, no new ids
+    ring_m = sum(d["length"] for _, _, d in graph.edges(data=True) if d["way_id"] == 1) / 2
+    assert ring_m == pytest.approx(math.tau * 300, rel=0.01)
+
+    osm.enrich_graph_attributes(graph, None)
+    results = LoopPlanner(graph).build_loops(
+        _coord(0, 5), [2.3], [LoopProfile.NATURE], tolerance=0.1, variants=1
+    )
+    assert len(results) == 1
+    assert results[0].overlap_pct < 20.0  # once round, not there and back
+    assert hard_violations(check_route(graph, results[0].node_ids)) == []
+
+
+def test_of_two_streets_between_two_junctions_the_shorter_keeps_its_identity() -> None:
+    street = ([_pt(1, 0, 0), _pt(2, 0, 2)], {"highway": "primary", "way_id": "5"})
+    path = (
+        [_pt(1, 0, 0), _pt(11, 0.5, 0.2), _pt(12, 0.5, 1), _pt(13, 0.5, 1.8), _pt(2, 0, 2)],
+        {"highway": "path", "way_id": "6"},
+    )
+    for ways in ([street, path], [path, street]):
+        graph = build_graph(ways)
+        assert _simple(graph)
+        assert graph[1][2][0]["way_id"] == 5
+        assert {graph[1][12][0]["way_id"], graph[12][2][0]["way_id"]} == {6}
+
+    # So the checker judges the very street the planner took: here the path, not the road.
+    xy, _ = route_check.route_shape(graph, [1, 12, 2])
+    drawn = float(np.hypot(*np.diff(xy, axis=0).T).sum())
+    assert drawn == pytest.approx(graph[1][12][0]["length"] + graph[12][2][0]["length"], rel=0.01)
+
+
+def test_a_street_drawn_twice_gets_a_midpoint_with_a_stable_id(tmp_path: Path) -> None:
+    road = ([_pt(1, 0, 0), _pt(2, 0, 2)], {"highway": "residential", "way_id": "7"})
+    track = ([_pt(2, 0, 2), _pt(1, 0, 0)], {"highway": "footway", "way_id": str(2**33)})
+    graph = build_graph([road, track])
+    assert _simple(graph)
+    assert graph[1][2][0]["way_id"] == 7
+    (middle,) = set(graph) - {1, 2}
+    assert set(build_graph([track, road])) == set(graph)  # whatever comes first in the tiles
+    assert -(2**53) < middle < level_node_id(2**43 - 1, 15)  # apart from every level copy
+    assert osm_node_id(middle) == middle and osm_node_id(level_node_id(123, -2)) == 123
+    assert graph[1][middle][0]["length"] == pytest.approx(100.0, rel=0.01)
+
+    osm.save_graph(graph, tmp_path / "map.graphml")
+    loaded = osm.load_graph(tmp_path / "map.graphml")
+    assert set(loaded) == set(graph) and loaded.has_edge(1, middle)
+
+
+def test_what_was_learned_about_a_ring_or_a_pair_still_applies() -> None:
+    graph = build_graph(_ring_map(()))
+    osm.enrich_graph_attributes(graph, None)
+    # The whole ring used to be one edge from its junction to itself, known by its way.
+    entry = LearnedEdge(multiplier=2.0, items=1)
+    learned = LearnedModel(edges={(100, 100): entry}, ways={1: entry}, items=1)
+    planner = LoopPlanner(graph)
+    planner._prepare_for_area(_coord(0, 5), None)
+    plain = planner._prepare_profile_graph(LoopProfile.FAR).base_csr.sum()
+    planner._learned = learned
+    taught = planner._prepare_profile_graph(LoopProfile.FAR).base_csr.sum()
+    assert taught > 1.5 * plain
 
 
 # ---------------------------------------------------------------- the checker
