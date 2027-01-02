@@ -22,6 +22,7 @@ _WIKI = "https://wiki.openstreetmap.org/wiki/"
 _WIKI_LICENCE = "CC BY-SA 2.0 (OSM Wiki)"
 _CHECKED = "2026-12-19"
 _CHECKED_BORDERS = "2026-12-31"
+_CHECKED_KINDS = "2027-01-02"
 _EU_LICENCE = "© Evropská unie; podmínky dalšího užití neověřeny, citován jen fakt"
 
 AUTHORITIES: dict[str, Authority] = with_ids({
@@ -59,6 +60,25 @@ AUTHORITIES: dict[str, Authority] = with_ids({
         "construction).",
         _WIKI_LICENCE,
         _CHECKED,
+    ),
+    "osm_motorroad": Authority(
+        "OSM Wiki: Key:motorroad",
+        _WIKI + "Key:motorroad",
+        "map",
+        "Silnice, která není dálnice, ale platí na ní obdobná pravidla a omezení přístupu; "
+        "obvykle znamená foot=no, přesný význam závisí na zemi.",
+        _WIKI_LICENCE,
+        _CHECKED_KINDS,
+    ),
+    "osm_sac_scale": Authority(
+        "OSM Wiki: Key:sac_scale",
+        _WIKI + "Key:sac_scale",
+        "map",
+        "Obtížnost horských cest. demanding_alpine_hiking (T5): lezecké úseky UIAA I-II, "
+        "exponovaný terén, lano, mačky a cepín; difficult_alpine_hiking (T6): delší lezení "
+        "UIAA II, velmi exponované.",
+        _WIKI_LICENCE,
+        _CHECKED_KINDS,
     ),
     "osm_cz_highway": Authority(
         "OSM Wiki: Cs:Key:highway",
@@ -318,11 +338,15 @@ RULE_SOURCES: dict[str, RuleSource] = {
     # ------------------------------------------------------------ rules.py: access
     "rules.FOOT_ALLOWED": RuleSource(
         ("osm_foot", "osm_access"),
-        "Hodnoty foot, které chodce výslovně pouštějí; foot má přednost před access.",
+        "Hodnoty foot, které chodce výslovně pouštějí; foot má přednost před access, ne však "
+        "před fee=yes: kdo zaplatí, smí, běžec v okruhu platit nemá (náš úsudek).",
     ),
     "rules.FOOT_CLOSED": RuleSource(("osm_foot",), "foot=no a foot=private chodce nepouští."),
     "rules.ACCESS_CLOSED": RuleSource(
-        ("osm_access",), "access=no, private, permit (jen s povolením) a military nikoho nepouští."
+        ("osm_access",),
+        "access=no, private, permit (jen s povolením) a military nikoho nepouští. "
+        "access=emergency wiki uvádí jen jako častou chybu místo emergency=yes; že znamená "
+        "„jen pro záchranáře“, je náš výklad.",
     ),
     "rules.ACCESS_RESTRICTED": RuleSource(
         ("osm_access",),
@@ -330,10 +354,22 @@ RULE_SOURCES: dict[str, RuleSource] = {
         "je náš úsudek: chodce tam obvykle nikdo nevyhodí.",
     ),
     "rules.NON_WALKABLE_HIGHWAYS": RuleSource(
-        ("cz_361_2000_s35", "osm_cz_highway", "osm_highway"),
+        ("cz_361_2000_s35", "osm_cz_highway", "osm_highway", "osm_motorroad"),
         "Po dálnici a silnici pro motorová vozidla (motorway, trunk a jejich nájezdy) chodit "
-        "zakazuje zákon; raceway je závodní dráha; proposed, construction, abandoned a razed "
-        "jsou cesty mimo provoz (náš výklad).",
+        "zakazuje zákon; raceway je závodní dráha; busway a bus_guideway jen pro autobusy; "
+        "proposed, construction, abandoned a razed jsou cesty mimo provoz (náš výklad). "
+        "Stejně se zachází se silnicí s motorroad=yes "
+        "(silnice pro motorová vozidla bez highway=trunk): podél ne, přes ni ano.",
+    ),
+    "rules.UNRUNNABLE_HIGHWAYS": RuleSource(
+        ("osm_highway",),
+        "Zajištěná lezecká cesta, chodba v budově, výtah, únikový pruh pro kamiony, nouzové "
+        "stání, odpočívka a areál čerpací stanice. Že se tam neběhá ani s foot=yes, je náš "
+        "úsudek.",
+    ),
+    "rules.UNRUNNABLE_SAC_SCALE": RuleSource(
+        ("osm_sac_scale",),
+        "Dva nejtěžší stupně (T5 a T6) chtějí lezení a lano; že tam okruh nevede, je náš úsudek.",
     ),
     "rules.MOTOR_ROADS": RuleSource(
         ("cz_361_2000_s35", "osm_cz_highway"),
@@ -388,6 +424,10 @@ RULE_SOURCES: dict[str, RuleSource] = {
     "rules.AREA_INSIDE_SHARE": own(
         "Cesta je v areálu, když v něm leží víc než polovina její délky."
     ),
+    "rules.AREA_INSIDE_MAX_M": own(
+        "Dlouhou cestu uzavře i souvislý úsek přes 100 m uvnitř: říznout roh areálu nevadí, "
+        "běžet jím ano."
+    ),
     "rules.AREA_INSET_M": own("Obrys se zmenší o 5 m, aby cesta podél plotu nebyla uvnitř."),
     "rules.BLOCKING_BARRIERS": RuleSource(
         ("osm_barrier", "osm_locked", "osm_access"),
@@ -396,7 +436,7 @@ RULE_SOURCES: dict[str, RuleSource] = {
     ),
     # ------------------------------------------------------------ rules.py: levels
     "rules.LEVEL_CONNECTORS": RuleSource(
-        ("osm_steps", "osm_layer"), "Schody a výtahy spojují úrovně kdekoli."
+        ("osm_steps", "osm_layer"), "Schody spojují úrovně kdekoli."
     ),
     "rules.GROUND_BRIDGES": RuleSource(
         ("osm_bridge",), "bridge=boardwalk je lávka v úrovni terénu, ne most nad něčím."
@@ -411,6 +451,10 @@ RULE_SOURCES: dict[str, RuleSource] = {
     "rules.THROUGH_MAX_COS": own(
         "Dva kusy mostu se v uzlu navazují (uzel je uprostřed mostu), když z něj vedou "
         "aspoň o 120° od sebe; ostřejší úhel znamená dva mosty z jednoho předmostí."
+    ),
+    "rules.BENT_THROUGH_MAX_COS": own(
+        "Most se v uzlu smí i lomit, nejvýš do pravého úhlu: kusy jsou pak jeden most, když "
+        "jsou téže silnice (druh a název) a pod uzlem mezi nimi prochází jiná cesta."
     ),
     "rules.WATER_LOOP_SHARE": RuleSource(
         ("owner_2026_12_16",),
@@ -469,6 +513,10 @@ RULE_SOURCES: dict[str, RuleSource] = {
     ),
     "route_check.SELF_MIN_GAP_M": own(
         "Návrat se počítá až po 150 m, aby se nepočítala obyčejná zatáčka."
+    ),
+    "route_check.SHORT_LAP_MIN_M": own(
+        "Kratší kolečko (od 50 m) se počítá, jen když se stopa vrátí přesně do stejného bodu: "
+        "blízko sebe jsou i ramena každé křižovatky."
     ),
     # ------------------------------------------------------------ config.py: suitability
     "config.MARKED_TRAIL_COST_FACTOR": RuleSource(

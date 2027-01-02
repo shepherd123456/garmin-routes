@@ -21,7 +21,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from garmin_routes import rules
-from garmin_routes.graph_build import _shares_inside
+from garmin_routes.graph_build import inside_closed_areas, osm_node_id
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import edge_linestring
 
@@ -29,6 +29,9 @@ from garmin_routes.osm import edge_linestring
 SELF_NEAR_M = 25.0
 # ... after more than this (less is one bend) ...
 SELF_MIN_GAP_M = 150.0
+# ... or to the very same point after more than this: a lap of a small block or a green. Near
+# is not enough here, the arms of every crossing and the two sides of a bend are near.
+SHORT_LAP_MIN_M = 50.0
 # ... and the stretch in between is always too small below SMALL_LOOP_MIN_M, and up to
 # SMALL_LOOP_SHARE of the loop when it is thin (there and back) rather than around something.
 SMALL_LOOP_MIN_M = 1000.0
@@ -155,7 +158,8 @@ def find_small_loops(
     The way out of the start and back into it may run together: that is no lobe. With levels
     (one per point of xy), passing under a bridge the track crossed before closes no lobe.
     With water, a round lobe around a pond (rules.WATER_LOOP_SHARE of it is water) is fine:
-    the runner recognises it.
+    the runner recognises it. A lap shorter than SELF_MIN_GAP_M counts when the track comes
+    back to the very same point (a junction it passed) after SHORT_LAP_MIN_M.
     """
     if len(xy) < 3:
         return []
@@ -167,17 +171,13 @@ def find_small_loops(
     s = np.arange(0.0, total, _RESAMPLE_M)
     pts = np.column_stack((np.interp(s, cum, xy[:, 0]), np.interp(s, cum, xy[:, 1])))
     pairs = cKDTree(pts).query_pairs(SELF_NEAR_M, output_type="ndarray")
-    if not len(pairs):
-        return []
     gap = s[pairs[:, 1]] - s[pairs[:, 0]]
     limit = min(max(SMALL_LOOP_MIN_M, SMALL_LOOP_SHARE * total), 0.5 * total)
     keep = (gap >= SELF_MIN_GAP_M) & (gap < limit)
     if levels is not None and len(levels) == len(xy):
         level_at = np.asarray(levels)[np.clip(np.searchsorted(cum, s, side="left"), 0, len(xy) - 1)]
         keep &= level_at[pairs[:, 0]] == level_at[pairs[:, 1]]
-    pairs, gap = pairs[keep], gap[keep]
-    if not len(pairs):
-        return []
+    pairs = pairs[keep]
 
     # Pairs of one lobe nest or overlap: merge them, the widest pair spans the lobe.
     order = np.argsort(pairs[:, 0], kind="stable")
@@ -199,15 +199,62 @@ def find_small_loops(
             i, j = int(widest[0]), int(widest[1])
             length = float(s[j] - s[i])
         x, y = pts[i : j + 1, 0], pts[i : j + 1, 1]
-        area = 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
-        thin = 4.0 * math.pi * area / max(length * length, 1.0) < THIN_ROUNDNESS
+        thin = _is_thin(x, y, length)
         if thin and allow_out_and_back:
             continue
         if not thin and water is not None and _around_water(x, y, water):
             continue
         if length < SMALL_LOOP_MIN_M or thin:
             found.append(SmallLoop(at_m=float(s[i]), length_m=length, thin=thin))
-    return found
+    found += [
+        lap
+        for lap in _short_laps(xy, cum, allow_out_and_back, levels, water)
+        if all(
+            lap.at_m + lap.length_m <= other.at_m or other.at_m + other.length_m <= lap.at_m
+            for other in found
+        )
+    ]
+    return sorted(found, key=lambda loop: loop.at_m)
+
+
+def _short_laps(
+    xy: np.ndarray,
+    cum: np.ndarray,
+    allow_out_and_back: bool,
+    levels: np.ndarray | None,
+    water: WaterIndex | None,
+) -> list[SmallLoop]:
+    """Laps of SHORT_LAP_MIN_M to SELF_MIN_GAP_M that end at the very point they began."""
+    if levels is None or len(levels) != len(xy):
+        levels = np.zeros(len(xy), dtype=np.int64)
+    laps: list[SmallLoop] = []
+    seen: dict[tuple[float, float, int], int] = {}
+    after = 0  # laps do not overlap: the next one begins where the last one ended, or later
+    points = zip(xy[:, 0].tolist(), xy[:, 1].tolist(), levels.tolist(), strict=True)
+    for j, key in enumerate(points):
+        i = seen.get(key)
+        seen[key] = j
+        if i is None or i < after:
+            continue
+        length = float(cum[j] - cum[i])
+        if not SHORT_LAP_MIN_M <= length < SELF_MIN_GAP_M:
+            continue
+        x, y = xy[i : j + 1, 0], xy[i : j + 1, 1]
+        thin = _is_thin(x, y, length)
+        if (thin and allow_out_and_back) or (
+            not thin and water is not None and _around_water(x, y, water)
+        ):
+            continue
+        laps.append(SmallLoop(at_m=float(cum[i]), length_m=length, thin=thin))
+        after = j
+    return laps
+
+
+def _is_thin(x: np.ndarray, y: np.ndarray, length: float) -> bool:
+    """There and back rather than around something (see THIN_ROUNDNESS)."""
+    x, y = x - x[0], y - y[0]
+    area = 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+    return 4.0 * math.pi * area / max(length * length, 1.0) < THIN_ROUNDNESS
 
 
 def _around_water(x: np.ndarray, y: np.ndarray, water: WaterIndex) -> bool:
@@ -248,14 +295,14 @@ def check_route(
 
     closed_areas = graph.graph.get("closed_areas") or []
     judged = [
-        d
-        for d in edges
-        if d is not None and d.get("geometry") is not None and not rules.passes_through_areas(d)
+        (u, v, d)
+        for u, v, d in zip(node_ids, node_ids[1:], edges, strict=False)
+        if d is not None and not rules.passes_through_areas(d)
     ]
     if closed_areas and judged:
-        lines = np.array([d["geometry"] for d in judged], dtype=object)
-        inside = _shares_inside(lines, closed_areas) > rules.AREA_INSIDE_SHARE
-        for d, is_inside in zip(judged, inside.tolist(), strict=True):
+        lines = np.array([edge_linestring(graph, u, v, d) for u, v, d in judged], dtype=object)
+        inside = inside_closed_areas(lines, closed_areas)
+        for (_, _, d), is_inside in zip(judged, inside.tolist(), strict=True):
             if is_inside:
                 found[CLOSED_AREA] += 1
                 metres[CLOSED_AREA] += float(d.get("length", 0.0))
@@ -274,16 +321,23 @@ def check_route(
                 metres[BORDER_CROSSING] += float(d.get("length", 0.0))
 
     motor_blocked = graph.graph.get("motor_blocked") or {}
+    mid_structures = graph.graph.get("mid_structures") or {}
     for before, node, after in zip(edges, node_ids[1:], edges[1:], strict=False):
         if before is None or after is None:
             continue
         level_in, level_out = rules.way_level(before), rules.way_level(after)
-        blocked_levels = motor_blocked.get(node, ())
+        # A way on another level than the bridge at this node runs through the node's copy.
+        blocked_levels = motor_blocked.get(osm_node_id(node), ())
         if level_in in blocked_levels or level_out in blocked_levels:
             found[MOTOR_CROSSING] += 1
         if level_in == level_out or rules.joins_levels(before) or rules.joins_levels(after):
             continue
-        if _mid_structure(graph, node, {level_in, level_out}):
+        structure = mid_structures.get(osm_node_id(node))
+        if structure is not None:
+            # The map said so when the graph was built, also from pieces closed to walkers.
+            if level_in not in structure or level_out not in structure:
+                found[LEVEL_JUMP] += 1
+        elif _mid_structure(graph, node, {level_in, level_out}):
             found[LEVEL_JUMP] += 1
 
     if track is not None or NOT_AN_EDGE not in found:

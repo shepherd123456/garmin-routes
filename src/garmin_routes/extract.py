@@ -114,6 +114,8 @@ _WAYS_ARROW_SCHEMA = pa.schema(
         pa.field("bridge", pa.string()),
         pa.field("tunnel", pa.string()),
         pa.field("layer", pa.string()),
+        # Added without a new tile version: older tiles lack it and the rule waits for a rebuild.
+        pa.field("motorroad", pa.string()),
         pa.field("marked_trail", pa.string()),
     ]
 )
@@ -496,6 +498,13 @@ def _tiles_for_bbox(
     return [(ty, tx) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
 
 
+def _polygon_parts(geom: Any) -> list[shapely.Polygon]:
+    """The polygons of a geometry; make_valid may leave lines and points beside them."""
+    if isinstance(geom, shapely.Polygon):
+        return [] if geom.is_empty else [geom]
+    return [p for part in getattr(geom, "geoms", ()) for p in _polygon_parts(part)]
+
+
 def _extract_area_polygons(area_obj: Any) -> list[shapely.Polygon]:
     polys: list[shapely.Polygon] = []
     for outer in area_obj.outer_rings():
@@ -510,12 +519,7 @@ def _extract_area_polygons(area_obj: Any) -> list[shapely.Polygon]:
         poly = shapely.Polygon(outer_coords, inners)
         if not poly.is_valid:
             poly = shapely.make_valid(poly)
-        if isinstance(poly, shapely.Polygon) and not poly.is_empty:
-            polys.append(poly)
-        elif isinstance(poly, shapely.MultiPolygon):
-            polys.extend(
-                p for p in poly.geoms if isinstance(p, shapely.Polygon) and not p.is_empty
-            )
+        polys.extend(_polygon_parts(poly))
     return polys
 
 
@@ -809,6 +813,7 @@ class OsmTileStore:
                     "bridge": tags.get("bridge"),
                     "tunnel": tags.get("tunnel"),
                     "layer": tags.get("layer"),
+                    "motorroad": tags.get("motorroad"),
                     "marked_trail": "yes" if way_id in trail_ways else None,
                 }
                 for tile in touched_tiles:

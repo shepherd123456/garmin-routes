@@ -10,11 +10,13 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import geopandas as gpd
 import net_support
 import networkx as nx
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 import scipy.sparse.csgraph
 import shapely
@@ -23,9 +25,17 @@ from learning_support import lonlat, make_grid, nid
 from garmin_routes import osm, route_check, rules
 from garmin_routes.config import GREEN_TAGS, LoopProfile
 from garmin_routes.exceptions import OverpassError
-from garmin_routes.extract import OsmExtractReader, OsmTileStore
-from garmin_routes.graph_build import Area, MapFeatures, build_graph, motor_nodes_of_way
+from garmin_routes.extract import OsmExtractReader, OsmTileStore, _extract_area_polygons
+from garmin_routes.graph_build import (
+    Area,
+    MapFeatures,
+    build_graph,
+    level_node_id,
+    motor_nodes_of_way,
+    osm_node_id,
+)
 from garmin_routes.learning.matcher import match_polyline
+from garmin_routes.learning.model import LearnedEdge, LearnedModel
 from garmin_routes.loops import LoopPlanner, cut_spurs
 from garmin_routes.models import Coordinate
 from garmin_routes.route_check import check_route, find_small_loops, hard_violations
@@ -164,10 +174,53 @@ def _check_zoo_graph(graph: nx.MultiDiGraph) -> None:
         ({"highway": "path", "foot": "private", "access": "yes"}, rules.CLOSED),
         ({"highway": "service", "access": "customers"}, rules.RESTRICTED),
         ({"highway": "track", "access": "destination"}, rules.OPEN),
+        ({"highway": "path", "foot": "designated", "fee": "yes"}, rules.CLOSED),
+        ({"highway": "path", "access": "yes", "fee": "yes"}, rules.CLOSED),
+        ({"highway": "service", "access": "emergency"}, rules.CLOSED),
+        ({"highway": "service", "access": "emergency", "foot": "yes"}, rules.OPEN),
+        ({"highway": "primary", "motorroad": "yes"}, rules.CLOSED),
+        ({"highway": "primary", "motorroad": "yes", "foot": "yes"}, rules.OPEN),
+        ({"highway": "primary", "motorroad": "no"}, rules.OPEN),
+        ({"highway": "busway"}, rules.CLOSED),
+        ({"highway": "busway", "foot": "yes"}, rules.OPEN),
+        ({"highway": "path", "sac_scale": "difficult_alpine_hiking"}, rules.CLOSED),
+        ({"highway": "path", "sac_scale": "demanding_alpine_hiking", "foot": "yes"}, rules.CLOSED),
+        ({"highway": "path", "sac_scale": "alpine_hiking"}, rules.OPEN),
     ],
 )
 def test_way_access(tags: dict, expected: str) -> None:
     assert rules.way_access(tags) == expected
+
+
+@pytest.mark.parametrize("highway", sorted(rules.UNRUNNABLE_HIGHWAYS))
+def test_what_nobody_runs_on_is_closed_also_in_older_tiles(highway: str) -> None:
+    for tags in ({"highway": highway}, {"highway": highway, "foot": "yes"}):
+        assert not rules.could_be_walkable(tags)  # new tiles leave it out
+        assert rules.way_access(tags) == rules.CLOSED  # older ones still hold it
+
+
+def test_a_road_for_motor_vehicles_is_crossed_but_not_run_along(tmp_path: Path) -> None:
+    nodes = {1: (-1, 0), 2: (1, 0), 10: (0, -2), 11: (0, 0), 12: (0, 2)}
+    ways = [
+        (1, [10, 11, 12], {"highway": "primary", "motorroad": "yes"}),
+        (2, [1, 11, 2], {"highway": "footway"}),
+    ]
+    osm_path = tmp_path / "motorroad.osm"
+    osm_path.write_text(_osm(nodes, ways), encoding="utf-8")
+    store = OsmTileStore(data_dir=tmp_path / "data")
+    tile_dir = store.build(osm_path, tmp_path / "tiles")
+    graph, _ = store.load_tiles_from_dir(tile_dir, _coord(0, 0), 1000)
+    assert _joined(graph, 1, 2)
+    assert 10 not in graph and 12 not in graph
+
+    # Tiles written before the column existed are still valid and load as they did; the rule
+    # starts to work with their next rebuild.
+    for way_file in tile_dir.glob("ways_*.parquet"):
+        table = pq.read_table(way_file)
+        pq.write_table(table.drop_columns(["motorroad"]), way_file)
+    assert store.is_valid(osm_path, tile_dir) and store.has_cache(tile_dir)
+    graph, _ = store.load_tiles_from_dir(tile_dir, _coord(0, 0), 1000)
+    assert _joined(graph, 1, 2) and _joined(graph, 10, 12)
 
 
 @pytest.mark.parametrize(
@@ -175,6 +228,10 @@ def test_way_access(tags: dict, expected: str) -> None:
     [
         ({"tourism": "zoo"}, rules.CLOSED),
         ({"tourism": "zoo", "fee": "no"}, rules.OPEN),  # a free petting zoo in a park
+        ({"tourism": "zoo", "fee": "yes", "access": "yes"}, rules.CLOSED),  # open to who pays
+        ({"tourism": "theme_park", "fee": "yes", "foot": "yes"}, rules.CLOSED),
+        ({"leisure": "garden", "fee": "yes", "foot": "yes"}, rules.CLOSED),
+        ({"tourism": "zoo", "access": "yes"}, rules.OPEN),
         ({"leisure": "garden", "fee": "yes"}, rules.CLOSED),
         ({"landuse": "industrial", "access": "private"}, rules.CLOSED),
         ({"landuse": "military"}, rules.CLOSED),
@@ -228,6 +285,9 @@ def test_barriers(tags: dict, blocks: bool) -> None:
         ({"tunnel": "building_passage"}, 0, False),
         ({"bridge": "yes", "layer": "inf"}, 1, True),
         ({"bridge": "yes", "layer": "nonsense"}, 1, True),
+        ({"bridge": "yes", "layer": "0"}, 1, True),  # a bridge is never on the ground
+        ({"tunnel": "yes", "layer": "0"}, -1, True),
+        ({"bridge": "boardwalk", "layer": "0"}, 0, False),
     ],
 )
 def test_levels(tags: dict, level: int, structure: bool) -> None:
@@ -292,6 +352,72 @@ def test_loops_never_enter_a_zoo_but_run_around_it(tmp_path: Path) -> None:
     assert along_fence, "a loop still runs along the zoo's fence"
 
 
+def _past_an_area(
+    path: list[tuple[float, float]], *outlines: list[tuple[float, float]], **tags: str
+) -> tuple[bool, bool]:
+    """(the graph keeps the path, the checker lets it pass) with zoos of these outlines.
+
+    Without the zoos the graph always has the path; the checker judges that one.
+    """
+    way = ([_pt(k, *ij) for k, ij in enumerate(path, 1)], {"highway": "footway", **tags})
+    zoos = [Area(shapely.Polygon([lonlat(*c) for c in o]), {"tourism": "zoo"}) for o in outlines]
+    kept = build_graph([way], features=MapFeatures(areas=zoos)).has_edge(1, len(path))
+    free = build_graph([way])
+    free.graph["closed_areas"] = [z.geom for z in zoos]
+    # A cached map may come without the lines of its straight edges.
+    if len(path) == 2:
+        for _, _, d in free.edges(data=True):
+            del d["geometry"]
+    codes = {v.code for v in check_route(free, [1, len(path)])}
+    return kept, route_check.CLOSED_AREA not in codes
+
+
+def _block(j0: float, j1: float, i0: float = -1.0, i1: float = 1.0) -> list[tuple[float, float]]:
+    return [(i0, j0), (i0, j1), (i1, j1), (i1, j0)]
+
+
+LONG = [(0.0, 0.0), (0.0, 20.0)]  # 2 km without a junction
+
+
+def test_a_long_way_through_a_closed_area_is_closed() -> None:
+    assert _past_an_area(LONG, _block(4, 8)) == (False, False)  # 400 m, a fifth of it
+    # About 100 m decide, the same from west to east and from south to north.
+    north = [(0.0, 0.0), (20.0, 0.0)]
+    for metres, stays in ((1.02, True), (1.18, False)):  # less the 5 m at either fence
+        assert _past_an_area(LONG, _block(4, 4 + metres)) == (stays, stays)
+        assert _past_an_area(north, _block(-1, 1, 4, 4 + metres)) == (stays, stays)
+    # Explicitly public, or a street of a village inside: stays (the owner's decision).
+    assert _past_an_area(LONG, _block(4, 8), foot="yes") == (True, True)
+    assert _past_an_area(LONG, _block(-1, 21), highway="residential") == (True, True)
+
+
+def test_a_way_along_the_fence_or_across_corners_stays() -> None:
+    # 1 km along a fence drawn up to 4 m on the wrong side of the path.
+    fence = [(-0.04, 4.0), (-0.04, 14.0), (3.0, 14.0), (3.0, 4.0)]
+    assert _past_an_area(LONG, fence) == (True, True)
+    # Three corners of 80 m each: no stretch is long, though together they are.
+    assert _past_an_area(LONG, *(_block(j, j + 0.8) for j in (2, 7, 12))) == (True, True)
+
+
+def test_areas_that_touch_or_overlap_count_as_one() -> None:
+    assert _past_an_area(LONG, _block(4, 4.8), _block(4.8, 5.6)) == (False, False)
+    # 40 % of a short path, mapped twice (a pitch within a sports ground), is not 80 %.
+    short = [(0.0, 0.0), (0.0, 2.0)]
+    assert _past_an_area(short, _block(0.5, 1.3), _block(0.5, 1.3)) == (True, True)
+
+
+def test_a_broken_outline_keeps_its_area() -> None:
+    # Two pieces joined by a line there and back: made valid, they are a collection.
+    ring = [(0, 0), (0, 2), (2, 2), (2, 0), (0, 0), (0, -2), (0, 0)]
+    made = shapely.make_valid(shapely.Polygon(ring))
+    assert made.geom_type == "GeometryCollection"
+    outline = [SimpleNamespace(lon=float(x), lat=float(y)) for x, y in ring]
+    area = SimpleNamespace(outer_rings=lambda: [outline], inner_rings=lambda _: [])
+    polygons = _extract_area_polygons(area)
+    assert [p.geom_type for p in polygons] == ["Polygon"]
+    assert polygons[0].area == pytest.approx(4.0)
+
+
 def test_restricted_areas_stay_but_cost_more() -> None:
     lon0, lat0 = lonlat(-0.5, 0.5)
     lon1, lat1 = lonlat(0.5, 2.5)
@@ -353,6 +479,102 @@ def test_a_street_under_a_bridge_never_joins_it_in_the_middle() -> None:
         assert nx.shortest_path(graph, 4, 3, weight="length")[:2] in ([4, 1], [4, 5])
         assert nx.shortest_path_length(graph, 4, 3, weight="length") > 500.0
         assert graph.has_edge(1, 4) and graph.has_edge(3, 5)  # the ends still join the ground
+
+
+def _bridge_in_pieces(second: dict, bend_deg: float = 0.0) -> nx.MultiDiGraph:
+    """A bridge A(1) - M(2) - B(3) in two pieces over a street C(4) - M - D(5), ramp A - C."""
+    bend = math.radians(bend_deg)
+    return build_graph(
+        [
+            ([_pt(1, 0, -2), _pt(2, 0, 0)], BRIDGE_TAGS),
+            ([_pt(2, 0, 0), _pt(3, 2 * math.sin(bend), 2 * math.cos(bend))], second),
+            ([_pt(4, -2, 0), _pt(2, 0, 0), _pt(5, 2, 0)], {"highway": "residential"}),
+            ([_pt(1, 0, -2), _pt(6, -2, -2), _pt(4, -2, 0)], {"highway": "footway"}),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("second", "bend_deg"),
+    [
+        ({**BRIDGE_TAGS, "foot": "no"}, 0.0),
+        ({**BRIDGE_TAGS, "access": "private"}, 0.0),
+        ({**BRIDGE_TAGS, "layer": "2"}, 0.0),
+        (BRIDGE_TAGS, 70.0),
+        ({**BRIDGE_TAGS, "layer": "2"}, -60.0),
+    ],
+)
+def test_a_bridge_in_unlike_pieces_is_not_joined_in_the_middle(
+    second: dict, bend_deg: float
+) -> None:
+    graph = _bridge_in_pieces(second, bend_deg)
+    assert graph.has_edge(4, 5)  # the street runs on underneath
+    assert not graph.has_edge(4, 2) and not graph.has_edge(5, 2)
+    assert graph.has_edge(1, 2) and graph.has_edge(1, 4)  # the real end still joins the ground
+    if rules.way_access(second) == rules.OPEN:
+        assert graph.has_edge(2, 3)  # the pieces stay one bridge
+
+
+def test_a_bridge_closed_to_walkers_changes_nothing_on_the_ground() -> None:
+    # Nobody runs on the bridge, so the crossing underneath keeps its node and its joints.
+    closed = {**BRIDGE_TAGS, "foot": "no"}
+    graph = build_graph(
+        [
+            ([_pt(1, 0, -2), _pt(2, 0, 0), _pt(3, 0, 2)], closed),
+            ([_pt(4, -2, 0), _pt(2, 0, 0)], {"highway": "path"}),
+            ([_pt(2, 0, 0), _pt(5, 2, 0)], {"highway": "path", "layer": "-1"}),
+        ]
+    )
+    assert graph.has_edge(4, 2) and graph.has_edge(2, 5)
+
+
+@pytest.mark.parametrize("towards", [(1, 2), (1.2, 1)])
+def test_bridges_on_one_side_of_a_street_still_end_there(towards: tuple[float, float]) -> None:
+    # Two bridges leave a street on the bank, side by side or wide apart: both end there.
+    graph = build_graph(
+        [
+            ([_pt(2, 0, 0), _pt(1, *towards)], BRIDGE_TAGS),
+            ([_pt(2, 0, 0), _pt(3, -towards[0], towards[1])], BRIDGE_TAGS),
+            ([_pt(4, -2, 0), _pt(2, 0, 0), _pt(5, 2, 0)], {"highway": "residential"}),
+        ]
+    )
+    assert set(graph.successors(2)) == {1, 3, 4, 5}
+
+
+def test_a_bridge_that_runs_into_a_tunnel_still_joins_the_ground_between() -> None:
+    graph = build_graph(
+        [
+            ([_pt(1, 0, -2), _pt(2, 0, 0)], BRIDGE_TAGS),
+            ([_pt(2, 0, 0), _pt(3, 0, 2)], {"highway": "footway", "tunnel": "yes"}),
+            ([_pt(4, -2, 0), _pt(2, 0, 0)], {"highway": "footway"}),
+        ]
+    )
+    assert set(graph.successors(2)) == {1, 3, 4}
+
+
+def test_the_checker_knows_the_middle_of_a_bridge_from_the_map(tmp_path: Path) -> None:
+    # The piece that goes on is closed to walkers, so the graph holds only one: should a graph
+    # ever join the ground there, the checker must still see the jump.
+    graph = _bridge_in_pieces({**BRIDGE_TAGS, "foot": "no"})
+    graph.add_edge(4, 2, length=200.0, highway="residential")
+    graph.add_edge(2, 4, length=200.0, highway="residential")
+    osm.save_graph(graph, tmp_path / "map.graphml")
+    for g in (graph, osm.load_graph(tmp_path / "map.graphml")):
+        codes = {v.code for v in hard_violations(check_route(g, [4, 2, 1, 4]))}
+        assert codes == {route_check.LEVEL_JUMP}
+
+
+def test_the_checker_sees_a_motorway_also_at_a_level_copy_of_its_node() -> None:
+    # Node 2: a footbridge, and below it a street on the level of a motorway that runs there.
+    graph = _crossing(ONE_PIECE)
+    copy = level_node_id(2, 0)
+    lon, lat = lonlat(0, 0)
+    graph.add_node(copy, x=lon, y=lat)
+    for a, b in ((4, copy), (copy, 5)):
+        graph.add_edge(a, b, length=200.0, highway="residential")
+    graph.graph["motor_blocked"] = {2: [0]}
+    assert route_check.MOTOR_CROSSING in {v.code for v in check_route(graph, [4, copy, 5])}
+    assert route_check.MOTOR_CROSSING not in {v.code for v in check_route(graph, [1, 3])}
 
 
 def test_steps_join_a_bridge_wherever_they_meet_it() -> None:
@@ -531,6 +753,24 @@ def test_the_mouth_of_a_slip_road_is_only_made_expensive() -> None:
     assert graph[1][2][0].get("restricted") is True
 
 
+def test_the_mouth_of_a_slip_road_leaves_the_rest_of_the_street_alone() -> None:
+    street = ([_pt(j, 0, j) for j in range(1, 8)], {"highway": "tertiary"})
+    sides = [([_pt(j, 0, j), _pt(20 + j, 1, j)], {"highway": "footway"}) for j in range(1, 8)]
+    # One slip road ends at the junction 3, another between the junctions 5 and 6.
+    street[0].insert(5, _pt(55, 0, 5.5))
+    slips = [
+        ([_pt(10, -2, 3), _pt(3, 0, 3)], {"highway": "motorway_link"}),
+        ([_pt(11, -2, 5.5), _pt(55, 0, 5.5)], {"highway": "motorway_link"}),
+    ]
+    motor = [m for slip in slips for m in motor_nodes_of_way(*slip)]
+    graph = build_graph([street, *sides], features=MapFeatures(motor_nodes=motor))
+    marked = {
+        tuple(sorted((u, v))) for u, v, d in graph.edges(data=True)
+        if d.get("restricted") and d["highway"] == "tertiary"
+    }
+    assert marked == {(2, 3), (3, 4), (5, 6)}
+
+
 def test_motorways_cut_footways_in_a_map_read_from_a_file(tmp_path: Path) -> None:
     nodes = {1: (-1, 0), 2: (1, 0), 10: (0, -2), 11: (0, 0), 12: (0, 2), 3: (-1, 1), 4: (1, 1)}
     ways = [
@@ -548,6 +788,95 @@ def test_motorways_cut_footways_in_a_map_read_from_a_file(tmp_path: Path) -> Non
     store = OsmTileStore(data_dir=tmp_path / "data")
     tiled, _ = store.load_tiles_from_dir(store.build(osm_path, tmp_path / "tiles"), center, 1000)
     assert not _joined(tiled, 3, 4)
+
+
+# ---------------------------------------------------------------- rings and parallel streets
+
+
+def _ring_map(side_paths: tuple[int, ...], n: int = 40) -> list[tuple[list, dict]]:
+    """A path in a circle of 300 m radius (nodes 100..), 200 m from the start (node 1)."""
+
+    def at(k: int, r: float = 3.0) -> tuple[float, float]:
+        return r * math.sin(math.tau * k / n), r * math.cos(math.tau * k / n)
+
+    ring = [_pt(100 + k % n, *at(k % n)) for k in range(n + 1)]
+    ways = [
+        (ring, {"highway": "path", "way_id": "1"}),
+        ([_pt(1, 0, 5), ring[0]], {"highway": "path", "way_id": "2"}),
+    ]
+    for k in side_paths:
+        ways.append(([ring[k], _pt(900 + k, *at(k, 3.5))], {"highway": "path", "way_id": str(k)}))
+    return ways
+
+
+def _simple(graph: nx.MultiDiGraph) -> bool:
+    return nx.number_of_selfloops(graph) == 0 and not [e for e in graph.edges(keys=True) if e[2]]
+
+
+@pytest.mark.parametrize("side_paths", [(), (20,), (13, 27)])
+def test_a_ring_gives_a_loop_however_few_junctions_it_has(side_paths: tuple[int, ...]) -> None:
+    graph = build_graph(_ring_map(side_paths))
+    assert _simple(graph)
+    assert all(n == 1 or 100 <= n < 140 or n >= 900 for n in graph)  # OSM nodes, no new ids
+    ring_m = sum(d["length"] for _, _, d in graph.edges(data=True) if d["way_id"] == 1) / 2
+    assert ring_m == pytest.approx(math.tau * 300, rel=0.01)
+
+    osm.enrich_graph_attributes(graph, None)
+    results = LoopPlanner(graph).build_loops(
+        _coord(0, 5), [2.3], [LoopProfile.NATURE], tolerance=0.1, variants=1
+    )
+    assert len(results) == 1
+    assert results[0].overlap_pct < 20.0  # once round, not there and back
+    assert hard_violations(check_route(graph, results[0].node_ids)) == []
+
+
+def test_of_two_streets_between_two_junctions_the_shorter_keeps_its_identity() -> None:
+    street = ([_pt(1, 0, 0), _pt(2, 0, 2)], {"highway": "primary", "way_id": "5"})
+    path = (
+        [_pt(1, 0, 0), _pt(11, 0.5, 0.2), _pt(12, 0.5, 1), _pt(13, 0.5, 1.8), _pt(2, 0, 2)],
+        {"highway": "path", "way_id": "6"},
+    )
+    for ways in ([street, path], [path, street]):
+        graph = build_graph(ways)
+        assert _simple(graph)
+        assert graph[1][2][0]["way_id"] == 5
+        assert {graph[1][12][0]["way_id"], graph[12][2][0]["way_id"]} == {6}
+
+    # So the checker judges the very street the planner took: here the path, not the road.
+    xy, _ = route_check.route_shape(graph, [1, 12, 2])
+    drawn = float(np.hypot(*np.diff(xy, axis=0).T).sum())
+    assert drawn == pytest.approx(graph[1][12][0]["length"] + graph[12][2][0]["length"], rel=0.01)
+
+
+def test_a_street_drawn_twice_gets_a_midpoint_with_a_stable_id(tmp_path: Path) -> None:
+    road = ([_pt(1, 0, 0), _pt(2, 0, 2)], {"highway": "residential", "way_id": "7"})
+    track = ([_pt(2, 0, 2), _pt(1, 0, 0)], {"highway": "footway", "way_id": str(2**33)})
+    graph = build_graph([road, track])
+    assert _simple(graph)
+    assert graph[1][2][0]["way_id"] == 7
+    (middle,) = set(graph) - {1, 2}
+    assert set(build_graph([track, road])) == set(graph)  # whatever comes first in the tiles
+    assert -(2**53) < middle < level_node_id(2**43 - 1, 15)  # apart from every level copy
+    assert osm_node_id(middle) == middle and osm_node_id(level_node_id(123, -2)) == 123
+    assert graph[1][middle][0]["length"] == pytest.approx(100.0, rel=0.01)
+
+    osm.save_graph(graph, tmp_path / "map.graphml")
+    loaded = osm.load_graph(tmp_path / "map.graphml")
+    assert set(loaded) == set(graph) and loaded.has_edge(1, middle)
+
+
+def test_what_was_learned_about_a_ring_or_a_pair_still_applies() -> None:
+    graph = build_graph(_ring_map(()))
+    osm.enrich_graph_attributes(graph, None)
+    # The whole ring used to be one edge from its junction to itself, known by its way.
+    entry = LearnedEdge(multiplier=2.0, items=1)
+    learned = LearnedModel(edges={(100, 100): entry}, ways={1: entry}, items=1)
+    planner = LoopPlanner(graph)
+    planner._prepare_for_area(_coord(0, 5), None)
+    plain = planner._prepare_profile_graph(LoopProfile.FAR).base_csr.sum()
+    planner._learned = learned
+    taught = planner._prepare_profile_graph(LoopProfile.FAR).base_csr.sum()
+    assert taught > 1.5 * plain
 
 
 # ---------------------------------------------------------------- the checker
@@ -639,6 +968,33 @@ def test_a_lap_around_a_block_is_a_small_loop() -> None:
     found = find_small_loops(_with(lap))
     assert len(found) == 1
     assert 300 <= found[0].length_m <= 600 and not found[0].thin
+
+
+def test_a_short_lap_is_seen_when_it_ends_where_it_began() -> None:
+    lap = [(2000, 500), (2025, 500), (2025, 525), (2000, 525), (2000, 500)]  # 100 m
+    for far in (False, True):
+        (found,) = find_small_loops(_with(lap), allow_out_and_back=far)
+        assert found.length_m == pytest.approx(100.0) and not found.thin
+    spur = [(2000, 500), (2040, 500), (2000, 500)]
+    assert [s.thin for s in find_small_loops(_with(spur))] == [True]
+    assert find_small_loops(_with(spur), allow_out_and_back=True) == []
+    # A longer lap with the same point twice is still one small loop.
+    longer = [(2000, 500), (2045, 500), (2045, 545), (2000, 545), (2000, 500)]
+    assert len(find_small_loops(_with(longer))) == 1
+
+
+def test_an_ordinary_crossing_is_no_short_lap() -> None:
+    # Round three corners of a crossing with a path along every side, never twice at one point.
+    corners = [(2000, 500), (2020, 500), (2020, 520), (2000, 520.5)]
+    assert find_small_loops(_with(corners)) == []
+    # Round the corner of a triangle of 30 m, to its first point again: too short to matter.
+    island = [(2000, 500), (2010, 500), (2010, 510), (2000, 500)]
+    assert find_small_loops(_with(island)) == []
+    # Down a ramp and under the bridge, at the same place on another level.
+    lap = [(2000, 500), (2025, 500), (2025, 525), (2000, 525), (2000, 500)]
+    levels = np.zeros(len(_with(lap)), dtype=np.int64)
+    levels[2] = 1
+    assert find_small_loops(_with(lap), levels=levels) == []
 
 
 def test_a_spur_there_and_back_is_a_small_loop_except_on_far_loops() -> None:
