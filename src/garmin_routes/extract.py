@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 from collections import Counter, OrderedDict, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -265,7 +265,8 @@ def discard_built_extract(extract: Path, tile_dir: Path) -> bool:
 
     Hundreds of MB that nothing reads again: the manifest keeps its date, size and checksum.
     A file the app did not download stays (--osm-file, or an extract somebody copied into the
-    data folder), and so does one whose checksum the manifest does not keep.
+    data folder), and so does one whose checksum the manifest does not keep. Call it only under
+    the country's build lock: another process may be reading the file.
     """
     try:
         manifest = json.loads((tile_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -288,6 +289,22 @@ def discard_built_extract(extract: Path, tile_dir: Path) -> bool:
         return False
     logger.info("Deleted the extract %s, its tiles are built", extract)
     return True
+
+
+@contextlib.contextmanager
+def _build_turn(
+    tiles_dir: Path, slug: str, progress_cb: Callable[[str, float, str], None] | None
+) -> Iterator[None]:
+    """Hold the country's build lock; says so when another process has it and we wait."""
+    # Here, not at the top: garmin_routes.api imports this module.
+    from garmin_routes.api.locks import build_lock_free, country_build_lock
+
+    if not build_lock_free(tiles_dir, slug):
+        logger.info("Another process is preparing the map of %s, waiting for it...", slug)
+        if progress_cb is not None:
+            progress_cb("graph", 0.0, "Mapu země právě připravuje jiný běh, čekám na něj…")
+    with country_build_lock(tiles_dir, slug):
+        yield
 
 
 def _download_error_message(slug: str, exc: FetchError) -> str:
@@ -1755,56 +1772,75 @@ class LoopMapLoader:
                 if cached_map is not None:
                     return cached_map
 
-            if tile_dir is None and extract_path is None:
-                try:
-                    reg_path, approx_size = resolve_geofabrik_region(country_code, region)
-                    region_slug = reg_path.strip("/").replace("/", "_")
-                    region_label = reg_path
-                    if progress_cb is not None:
-                        extract_path = self._downloader.ensure_extract(
-                            reg_path,
-                            approx_size=approx_size,
-                            refresh=refresh_data,
-                            progress_cb=progress_cb,
-                        )
-                    else:
-                        extract_path = self._downloader.ensure_extract(
-                            reg_path,
-                            approx_size=approx_size,
-                            refresh=refresh_data,
-                        )
-                except Exception as exc:  # noqa: BLE001
-                    if source == "extract":
-                        raise OverpassError(f"Local extract failed: {exc}") from exc
-                    logger.info("Skipping local extract (%s); falling back to Overpass.", exc)
-
-            if tile_dir is None and extract_path is not None:
-                if self._extract_reader is not None:
-                    logger.info(
-                        "Building graph and green areas from local extract: %s", extract_path
+            # From the download to the tiles nobody else may build this country: whoever finishes
+            # deletes the extract (discard_built_extract). A caller may hold the lock already.
+            with contextlib.ExitStack() as lock:
+                if extract_path is not None and _download_record(extract_path):
+                    slug = extract_path.name.removesuffix("-latest.osm.pbf")
+                    lock.enter_context(
+                        _build_turn(extract_path.parent / "tiles", slug, progress_cb)
                     )
-                    if progress_cb is not None:
-                        progress_cb("graph", 0.3, f"Čtu mapový soubor {extract_path.name}…")
-                    graph, green_gdf = self._extract_reader.load(extract_path, center, radius_m)
-                else:
-                    tile_dir = self._tile_store.tile_dir_for(extract_path, slug=region_slug)
-                    if refresh_data or not self._tile_store.is_valid(extract_path, tile_dir):
-                        if progress_cb is not None:
-                            self._tile_store.build(
-                                extract_path,
-                                tile_dir,
-                                region_label=region_label or extract_path.name,
+                    if not extract_path.exists():
+                        raise FileNotFoundError(f"OSM extract not found: {extract_path}")
+
+                if tile_dir is None and extract_path is None:
+                    try:
+                        reg_path, approx_size = resolve_geofabrik_region(country_code, region)
+                        region_slug = reg_path.strip("/").replace("/", "_")
+                        region_label = reg_path
+                        tiles = self._tile_store.tile_dir_for_slug(region_slug)
+                        lock.enter_context(_build_turn(tiles.parent, region_slug, progress_cb))
+                        if (
+                            self._extract_reader is None
+                            and not refresh_data
+                            and self._tile_store.has_cache(tiles)
+                        ):
+                            tile_dir = tiles  # built while this process waited
+                        elif progress_cb is not None:
+                            extract_path = self._downloader.ensure_extract(
+                                reg_path,
+                                approx_size=approx_size,
+                                refresh=refresh_data,
                                 progress_cb=progress_cb,
                             )
                         else:
-                            self._tile_store.build(
-                                extract_path,
-                                tile_dir,
-                                region_label=region_label or extract_path.name,
+                            extract_path = self._downloader.ensure_extract(
+                                reg_path,
+                                approx_size=approx_size,
+                                refresh=refresh_data,
                             )
-                        tiles_rebuilt = True
-                        if osm_file is None:
-                            discard_built_extract(extract_path, tile_dir)
+                    except Exception as exc:  # noqa: BLE001
+                        if source == "extract":
+                            raise OverpassError(f"Local extract failed: {exc}") from exc
+                        logger.info("Skipping local extract (%s); falling back to Overpass.", exc)
+
+                if tile_dir is None and extract_path is not None:
+                    if self._extract_reader is not None:
+                        logger.info(
+                            "Building graph and green areas from local extract: %s", extract_path
+                        )
+                        if progress_cb is not None:
+                            progress_cb("graph", 0.3, f"Čtu mapový soubor {extract_path.name}…")
+                        graph, green_gdf = self._extract_reader.load(extract_path, center, radius_m)
+                    else:
+                        tile_dir = self._tile_store.tile_dir_for(extract_path, slug=region_slug)
+                        if refresh_data or not self._tile_store.is_valid(extract_path, tile_dir):
+                            if progress_cb is not None:
+                                self._tile_store.build(
+                                    extract_path,
+                                    tile_dir,
+                                    region_label=region_label or extract_path.name,
+                                    progress_cb=progress_cb,
+                                )
+                            else:
+                                self._tile_store.build(
+                                    extract_path,
+                                    tile_dir,
+                                    region_label=region_label or extract_path.name,
+                                )
+                            tiles_rebuilt = True
+                            if osm_file is None:
+                                discard_built_extract(extract_path, tile_dir)
 
             if tile_dir is not None:
                 sorted_tile_ids = self._tile_store.tile_ids_for_area(center, radius_m)

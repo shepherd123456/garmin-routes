@@ -85,6 +85,75 @@ def test_a_start_by_a_border_stays_on_its_side_of_it() -> None:
     assert loops and all(max(loop.node_ids) < 1000 for loop in loops)
 
 
+def _wide_grid(size: int, block: int) -> nx.MultiDiGraph:
+    """Streets with a junction only every `block` hundred metres."""
+    graph = nx.MultiDiGraph(crs="epsg:4326")
+    for i, j in itertools.product(range(size), repeat=2):
+        lon, lat = lonlat(i * block, j * block)
+        graph.add_node(nid(i, j), x=lon, y=lat)
+    for i, j in itertools.product(range(size), repeat=2):
+        for a, b in ((i + 1, j), (i, j + 1)):
+            if a < size and b < size:
+                ends = (nid(i, j), nid(a, b))
+                metres = haversine(_at(i * block, j * block), _at(a * block, b * block))
+                for u, v in (ends, ends[::-1]):
+                    graph.add_edge(u, v, length=metres, highway="residential")
+    enrich_graph_attributes(graph)
+    return graph
+
+
+def _far_start(graph: nx.MultiDiGraph, start: Coordinate, km: list[float]):
+    planner = LoopPlanner(graph)
+    profiles = (LoopProfile.MIXED, LoopProfile.FAR)
+    return planner.build_loops(start, km, profiles, tolerance=0.1), planner.notes
+
+
+def test_a_start_on_a_long_street_is_at_the_street_and_told_where_the_loop_starts() -> None:
+    start = _at(21, 24.5)  # on a street, 350 m from both its junctions
+    loops, notes = _far_start(_wide_grid(8, 7), start, [6.0])
+    away = {round(haversine(start, loop.route.track[0])) for loop in loops}
+    assert len(away) == 1 and 300 < away.copy().pop() < 400
+    assert len(notes) == 1 and f"{away.pop()} m od zvoleného startu" in notes[0]
+    with pytest.raises(RoutingError, match="Start je 3[45]. m od nejbližší cesty"):
+        _far_start(_wide_grid(8, 7), _at(24.5, 24.5), [6.0])  # the middle of a block
+
+
+def test_a_start_at_a_junction_has_nothing_to_tell() -> None:
+    loops, notes = _far_start(_wide_grid(8, 7), _at(21, 21), [6.0])
+    assert loops and notes == []
+
+
+def test_the_street_the_start_is_on_beats_a_nearer_junction_of_another_network() -> None:
+    graph = _wide_grid(8, 7)
+    _town(graph, 12, 22, 24, 10_000)  # its corner is 110 m from the start
+    enrich_graph_attributes(graph)
+    loops, _ = _far_start(graph, _at(21, 24.5), [6.0])
+    assert loops and all(max(loop.node_ids) < 10_000 for loop in loops)
+
+
+@pytest.mark.parametrize("crumb", [(7.5, 8), (0, -7)])  # at home, 150 m and 1.6 km away
+def test_scraps_of_path_never_take_the_start_from_the_network_at_the_border(crumb) -> None:
+    graph = make_grid(20)
+    _town(graph, 2, *crumb, 10_000)
+    enrich_graph_attributes(graph)
+    line = shapely.LineString([lonlat(9.6, -40), lonlat(9.6, 45)])
+    graph = apply_borders(graph, BorderLines([BorderLine(line, frozenset({"SK", "CZ"}))]), "cz")
+    loops = _loops(graph, _at(9.55, 7), [3.0])  # the nearest junction of all is abroad
+    assert loops and {loop.node_ids[0] for loop in loops} == {nid(9, 7)}
+
+
+def test_long_loops_get_the_town_when_the_park_holds_only_short_ones() -> None:
+    graph = nx.MultiDiGraph(crs="epsg:4326")
+    _town(graph, 7, 0, 0, 0)
+    _town(graph, 25, 0, 8, 10_000)
+    enrich_graph_attributes(graph)
+    loops = _loops(graph, _at(3, 6), [2.0, 7.0])
+    assert {loop.target_km for loop in loops} == {2.0, 7.0}
+    for loop in loops:
+        assert (loop.node_ids[0] >= 10_000) == (loop.target_km == 7.0)
+    assert len({loop.file_name for loop in loops}) == len(loops)
+
+
 # ---------------------------------------------------------------- small loops
 
 

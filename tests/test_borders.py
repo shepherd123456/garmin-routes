@@ -39,10 +39,12 @@ from garmin_routes.borders import (
 )
 from garmin_routes.config import LoopProfile
 from garmin_routes.exceptions import OverpassError, RoutingError
+from garmin_routes.geometry import haversine
 from garmin_routes.loops import LoopPlanner, LoopResult
-from garmin_routes.models import Coordinate
+from garmin_routes.models import Coordinate, Waypoint
 from garmin_routes.osm import enrich_graph_attributes
 from garmin_routes.route_check import BORDER_CROSSING, check_route, hard_violations
+from garmin_routes.routing import RoutePlanner
 
 N = 21
 BORDER_ROW = 12.5  # home: rows 0-12, abroad: rows 13-20
@@ -322,6 +324,42 @@ def test_the_start_never_moves_over_the_border() -> None:
         start_node(planner._graph, start, [nid(13, 10)])
 
 
+# ---------------------------------------------------------------- garmin-routes (waypoints)
+
+
+def _near_the_line(*countries: str) -> nx.MultiDiGraph:
+    """The start below is 10 m from home's side of the line; the nearest junction is abroad."""
+    return apply_borders(_grid(), BorderLines([_line(*countries, row=12.8)]), "sk")
+
+
+NEAR_THE_LINE = _coord(12.7, 10)
+
+
+def test_a_route_through_places_never_starts_or_goes_behind_an_external_border() -> None:
+    graph = _near_the_line("SK", "UA")
+    places = [Waypoint("abroad", _coord(18, 12)), Waypoint("home", _coord(5, 12))]
+    route = RoutePlanner(graph).build_route(NEAR_THE_LINE, places)
+    assert [w.name for w in route.waypoints[1:]] == ["home"]
+    assert route.length_m > 1000
+    assert max(p.lat for p in route.track) < _coord(12.8, 0).lat
+    with pytest.raises(RoutingError, match="nevede povolená cesta"):
+        RoutePlanner(graph).build_route(NEAR_THE_LINE, places[:1])
+
+
+def test_a_route_through_places_may_cross_an_internal_border() -> None:
+    graph = _near_the_line("SK", "CZ")
+    route = RoutePlanner(graph).build_route(NEAR_THE_LINE, [Waypoint("x", _coord(18, 12))])
+    assert route.track[0].lat < _coord(12.8, 0).lat < max(p.lat for p in route.track)
+
+
+def test_a_route_that_breaks_a_hard_rule_is_refused() -> None:
+    """Crossings left in the map, as if apply_borders had missed them."""
+    graph = _grid()
+    graph.graph["borders"] = BorderLines([_line("SK", "UA")])
+    with pytest.raises(RoutingError, match=BORDER_CROSSING):
+        RoutePlanner(graph).build_route(START, [Waypoint("x", _coord(18, 12))])
+
+
 def test_an_old_border_cache_is_asked_again_but_kept_when_that_fails(tmp_path: Path) -> None:
     source = BorderSource(tmp_path, fetch=lambda _q: _answer("SK", "HU"))
     source.load(START, 3000)
@@ -580,7 +618,12 @@ class _Loader:
 
 
 def _run_job(
-    tmp_path: Path, loader: _Loader, answer: dict | None, country: str = "sk", error: str = ""
+    tmp_path: Path,
+    loader: _Loader,
+    answer: dict | None,
+    country: str | None = "sk",
+    error: str = "",
+    start: Coordinate = START,
 ) -> Any:
     def fetch(_query: str) -> dict:
         if answer is None:
@@ -591,7 +634,7 @@ def _run_job(
     execute_job(
         job_id="job1",
         request=JobCreateRequest(
-            start=StartPoint(lat=START.lat, lon=START.lon, label="Start", country_code=country),
+            start=StartPoint(lat=start.lat, lon=start.lon, label="Start", country_code=country),
             min_km=3.0,
             max_km=3.0,
             steps=1,
@@ -662,6 +705,40 @@ def test_a_job_that_cannot_find_the_border_goes_on_only_in_an_inner_country(
     BorderSource._failed.clear()
     geojson, _ = _run_job(tmp_path / "cz", loader, None, country="cz")
     assert geojson.warnings == [BORDERS_UNKNOWN]
+
+
+@pytest.mark.parametrize("country", ["cz", "CZ ", "de", "xx", "", None])
+def test_a_start_clicked_by_an_external_border_is_refused_whatever_country_is_sent(
+    tmp_path: Path, country: str | None
+) -> None:
+    """The web sends the search filter's country, also for a start clicked in the east of SK."""
+    loader = _Loader(tiles=False)
+    _run_job(
+        tmp_path, loader, None, country=country, error="hranice", start=Coordinate(48.5, 22.0)
+    )
+    assert loader.sources == []
+
+
+# Where the external land borders come nearest to the inner states (one decimal is enough).
+EXTERNAL_BORDERS = {
+    "SK-HU-UA": (22.1, 48.4), "PL-UA": (22.5, 49.1), "PL-BY": (23.2, 52.3),
+    "PL-RU": (19.6, 54.4), "HU-RS": (18.8, 45.9), "HR-BA": (15.7, 45.0), "HR-BA-N": (17.0, 45.2),
+    "HR-ME": (18.4, 42.5), "IT-SM": (12.4, 43.9), "IT-VA": (12.4, 41.9), "FR-MC": (7.4, 43.7),
+    "FR-AD": (1.7, 42.6), "ES-AD": (1.4, 42.4), "ES-GI": (-5.3, 36.2), "NO-RU": (28.9, 69.0),
+}  # fmt: skip
+
+
+def test_no_box_of_an_inner_state_comes_near_an_external_border() -> None:
+    assert set(rules.INNER_STATE_BOXES) == rules.INNER_STATES
+    for code, (west, south, east, north) in rules.INNER_STATE_BOXES.items():
+        for name, (lon, lat) in EXTERNAL_BORDERS.items():
+            nearest = Coordinate(min(max(lat, south), north), min(max(lon, west), east))
+            assert haversine(nearest, Coordinate(lat, lon)) > 100_000, (code, name)
+
+
+def test_a_job_tells_the_runner_that_the_loop_starts_further_away(tmp_path: Path) -> None:
+    geojson, _ = _run_job(tmp_path, _Loader(), _answer(), start=_coord(7, -2))
+    assert len(geojson.warnings) == 1 and "začíná až na křižovatce" in geojson.warnings[0]
 
 
 def test_a_job_far_from_any_border_is_unchanged(tmp_path: Path) -> None:

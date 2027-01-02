@@ -21,7 +21,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from garmin_routes import rules
-from garmin_routes.graph_build import inside_closed_areas, osm_node_id
+from garmin_routes.graph_build import measure_inside, osm_node_id, outside_areas
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import edge_linestring
 
@@ -224,17 +224,25 @@ def _short_laps(
     levels: np.ndarray | None,
     water: WaterIndex | None,
 ) -> list[SmallLoop]:
-    """Laps of SHORT_LAP_MIN_M to SELF_MIN_GAP_M that end at the very point they began."""
+    """Laps of SHORT_LAP_MIN_M to SELF_MIN_GAP_M that end at the very point they began.
+
+    The same place under a bridge is another point. A point is on the level the track comes on
+    and on the one it leaves on: steps or a ramp may lead back to the junction.
+    """
     if levels is None or len(levels) != len(xy):
         levels = np.zeros(len(xy), dtype=np.int64)
     laps: list[SmallLoop] = []
     seen: dict[tuple[float, float, int], int] = {}
     after = 0  # laps do not overlap: the next one begins where the last one ended, or later
-    points = zip(xy[:, 0].tolist(), xy[:, 1].tolist(), levels.tolist(), strict=True)
-    for j, key in enumerate(points):
-        i = seen.get(key)
-        seen[key] = j
-        if i is None or i < after:
+    leaving = np.append(levels[1:], levels[-1:])
+    points = zip(
+        xy[:, 0].tolist(), xy[:, 1].tolist(), levels.tolist(), leaving.tolist(), strict=True
+    )
+    for j, (px, py, level_in, level_out) in enumerate(points):
+        keys = ((px, py, level_in), (px, py, level_out))
+        i = max(seen.get(key, -1) for key in keys)
+        seen.update(dict.fromkeys(keys, j))
+        if i < after:
             continue
         length = float(cum[j] - cum[i])
         if not SHORT_LAP_MIN_M <= length < SELF_MIN_GAP_M:
@@ -293,19 +301,9 @@ def check_route(
             found[CLOSED_WAY] += 1
             metres[CLOSED_WAY] += float(data.get("length", 0.0))
 
-    closed_areas = graph.graph.get("closed_areas") or []
-    judged = [
-        (u, v, d)
-        for u, v, d in zip(node_ids, node_ids[1:], edges, strict=False)
-        if d is not None and not rules.passes_through_areas(d)
-    ]
-    if closed_areas and judged:
-        lines = np.array([edge_linestring(graph, u, v, d) for u, v, d in judged], dtype=object)
-        inside = inside_closed_areas(lines, closed_areas)
-        for (_, _, d), is_inside in zip(judged, inside.tolist(), strict=True):
-            if is_inside:
-                found[CLOSED_AREA] += 1
-                metres[CLOSED_AREA] += float(d.get("length", 0.0))
+    for data in _edges_in_closed_areas(graph, node_ids, edges):
+        found[CLOSED_AREA] += 1
+        metres[CLOSED_AREA] += float(data.get("length", 0.0))
 
     borders = graph.graph.get("borders")
     if borders is not None:
@@ -352,6 +350,103 @@ def check_route(
             found[SMALL_LOOP] = len(loops)
             metres[SMALL_LOOP] = sum(loop.length_m for loop in loops)
     return [Violation(code, count, metres.get(code, 0.0)) for code, count in found.items()]
+
+
+def _oriented(
+    graph: nx.MultiDiGraph | nx.Graph, u: int, v: int, data: dict[str, Any]
+) -> list[tuple[float, float]]:
+    """The edge's line from u to v (it may be stored in either direction)."""
+    coords = [(float(x), float(y)) for x, y in edge_linestring(graph, u, v, data).coords]
+    start = (float(graph.nodes[u]["x"]), float(graph.nodes[u]["y"]))
+    return coords if math.dist(coords[0], start) <= math.dist(coords[-1], start) else coords[::-1]
+
+
+def _same_way(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return a.get("way_id") is not None and a.get("way_id") == b.get("way_id")
+
+
+def _whole_street(
+    graph: nx.MultiDiGraph | nx.Graph, u: int, v: int, data: dict[str, Any]
+) -> list[tuple[float, float]]:
+    """The line of the street the edge is part of: graph_build splits rings and parallels."""
+    line = _oriented(graph, u, v, data)
+    for ahead in (True, False):
+        before, node = (u, v) if ahead else (v, u)
+        seen = {u, v}
+        while graph.nodes[node].get("split"):
+            beyond = [
+                (n, d)
+                for n in graph.neighbors(node)
+                if n != before
+                and (d := _best_edge(graph, node, n)) is not None
+                and (_same_way(d, data) or data.get("way_id") is None)
+            ]
+            if len(beyond) != 1:
+                break
+            before, (node, further) = node, beyond[0]
+            part = _oriented(graph, before, node, further)
+            line = line + part[1:] if ahead else part[:0:-1] + line
+            if node in seen:
+                break
+            seen.add(node)
+    return line
+
+
+def _edges_in_closed_areas(
+    graph: nx.MultiDiGraph | nx.Graph,
+    node_ids: Sequence[int],
+    edges: Sequence[dict[str, Any] | None],
+) -> list[dict[str, Any]]:
+    """The edges of a loop that closed areas shut.
+
+    By the share of their street inside, and by the longest stretch inside that the loop runs
+    along one way, over its junctions too (a loop that turns back begins a new one).
+    """
+    areas = graph.graph.get("closed_areas") or []
+    steps = [
+        (u, v, d if d is not None and not rules.passes_through_areas(d) else None)
+        for u, v, d in zip(node_ids, node_ids[1:], edges, strict=False)
+    ]
+    if not areas or not any(d is not None for _, _, d in steps):
+        return []
+    if node_ids[0] == node_ids[-1]:  # a stretch may go on over the start: begin outside
+        points = [(float(graph.nodes[u]["x"]), float(graph.nodes[u]["y"])) for u, _, _ in steps]
+        free = np.flatnonzero(outside_areas(points, areas))
+        at = int(free[0]) if len(free) else 0
+        steps = steps[at:] + steps[:at]
+
+    runs: list[list[int]] = []
+    for k, (_, v, d) in enumerate(steps):
+        if d is None:
+            continue
+        if runs and runs[-1][-1] == k - 1:
+            u0, _, before = steps[k - 1]
+            if before is not None and _same_way(before, d) and u0 != v:
+                runs[-1].append(k)
+                continue
+        runs.append([k])
+    judged = [k for run in runs for k in run]
+    lines = [_whole_street(graph, *steps[k]) for k in judged]
+    joined = [run for run in runs if len(run) > 1]
+    for run in joined:
+        line = _oriented(graph, *steps[run[0]])
+        for k in run[1:]:
+            line += _oriented(graph, *steps[k])[1:]
+        lines.append(line)
+    shares, longest = measure_inside(
+        np.array([shapely.LineString(line) for line in lines], dtype=object), areas
+    )
+    n = len(judged)
+    shut = {
+        k
+        for k, share, stretch in zip(judged, shares[:n], longest[:n], strict=True)
+        if share > rules.AREA_INSIDE_SHARE or stretch > rules.AREA_INSIDE_MAX_M
+    }
+    touched = {k for k, share in zip(judged, shares[:n], strict=True) if share > 0.0}
+    for run, stretch in zip(joined, longest[n:], strict=True):
+        if stretch > rules.AREA_INSIDE_MAX_M:
+            shut |= touched & set(run)
+    return [d for k in sorted(shut) if (d := steps[k][2]) is not None]
 
 
 def _mid_structure(graph: nx.MultiDiGraph | nx.Graph, node: int, levels: set[int]) -> bool:

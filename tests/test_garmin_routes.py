@@ -10,6 +10,7 @@ from unittest.mock import patch
 import networkx as nx
 from click.testing import CliRunner
 
+from garmin_routes import rules
 from garmin_routes.cli import main
 from garmin_routes.config import RouteMode
 from garmin_routes.exceptions import OverpassError
@@ -139,9 +140,11 @@ class RoutePlannerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_file = Path(tmpdir) / "map.graphml"
             client = OverpassClient(endpoints=("https://example.invalid/api/interpreter",))
+            graph = self.graph.copy()
+            graph.graph["rules_version"] = rules.RULES_VERSION
 
             with patch.object(
-                client, "fetch_map", return_value=(self.graph, None)
+                client, "fetch_map", return_value=(graph, None)
             ) as mock_fetch:
                 loader = OsmGraphLoader(client=client)
                 first = loader.load(self.pos(7, 7), 1000, cache_path=cache_file)

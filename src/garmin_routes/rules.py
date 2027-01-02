@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from typing import Any
 
-RULES_VERSION = 4
+RULES_VERSION = 6
 
 # Cost multiplier of a restricted edge (customers only, a cemetery, a garden with opening hours,
 # the mouth of a motorway slip road).
@@ -22,7 +22,8 @@ RESTRICTED_COST_FACTOR = 4.0
 # shrunk by AREA_INSET_M (outlines are often drawn along the middle of the street around them).
 AREA_INSIDE_SHARE = 0.5
 # A closed area also shuts an edge with a longer stretch inside than this (metres), however long
-# the edge is: cutting a corner is fine, running through a zoo is not.
+# the edge is, and a stretch goes on over the junctions of one way: cutting a corner is fine,
+# running through a zoo is not.
 AREA_INSIDE_MAX_M = 100.0
 AREA_INSET_M = 5.0
 # A motorway slip road may be crossed on the level only at a marked crossing or signals this near.
@@ -55,6 +56,21 @@ SCHENGEN_STATES = frozenset(
 )
 # States whose every land neighbour is in the area: no external land border to walk over by mistake.
 INNER_STATES = frozenset("AT BE CH CZ DE DK LI LU NL PT".split())
+# Roughly where they are (west, south, east, north), the European mainland part only: a country
+# code sent with a start counts only inside its box. The boxes reach into the neighbours, but each
+# stays over 100 km away from every external land border (own judgement, tests/test_borders.py).
+INNER_STATE_BOXES: dict[str, tuple[float, float, float, float]] = {
+    "AT": (9.5, 46.3, 17.2, 49.1),
+    "BE": (2.5, 49.4, 6.5, 51.6),
+    "CH": (5.9, 45.8, 10.5, 47.9),
+    "CZ": (12.0, 48.5, 18.9, 51.1),
+    "DE": (5.8, 47.2, 15.1, 55.1),
+    "DK": (8.0, 54.5, 15.3, 57.8),
+    "LI": (9.4, 47.0, 9.7, 47.3),
+    "LU": (5.7, 49.4, 6.6, 50.2),
+    "NL": (3.3, 50.7, 7.3, 53.6),
+    "PT": (-9.6, 36.9, -6.1, 42.2),
+}
 BORDER_CONTROL_BARRIERS = frozenset({"border_control"})
 # An external border is crossed at a crossing point when the line is met this near to it.
 BORDER_CONTROL_NEAR_M = 50.0

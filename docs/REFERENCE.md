@@ -64,7 +64,8 @@ the watch's `GARMIN/NewFiles` folder keeps them.
 - The first loop in a country downloads its Geofabrik extract once and tiles it into 0.25°
   GeoParquet tiles under the user data directory. Later runs load only the tiles they need.
 - The extract is deleted once its tiles are complete; `tiles/<country>/manifest.json` keeps its
-  date, size and SHA-256. A file given with `--osm-file` or copied in by hand is never deleted.
+  date, size and SHA-256. Download, build and deletion run under the country's build lock, in
+  `garmin-loops` too: it waits for a build of the server and takes its tiles. A file given with `--osm-file` or copied in by hand is never deleted.
   Refreshing a country downloads the extract again.
 - Approximate extract sizes: `cz` ~950 MB, `sk` ~240 MB, `pl` ~1.9 GB, `at` ~730 MB, `de` ~4.4 GB.
 - Overpass endpoints can be overridden with `GARMIN_ROUTES_OVERPASS_ENDPOINTS` (comma-separated).
@@ -88,7 +89,8 @@ likely unwelcome stays and costs four times as much (`restricted`).
 - **Closed areas.** Zoos, theme parks, aquariums, water parks and military areas, and schools,
   gardens, industrial sites and the like with paid or private entry, are left out: an edge with
   more than half of its length inside (the outline shrunk by 5 m), or with a stretch of more
-  than 100 m inside however long it is, is dropped, unless the way
+  than 100 m inside however long it is, is dropped (when only neighbours on one way have such a
+  stretch together, the one with most of it), unless the way
   itself is open to walkers or is a public street. Loops run around them. Cemeteries, botanical
   gardens and customers-only areas are restricted. Forests, protected areas, housing estates,
   camp sites, car parks and buildings never count: their `access` is meant for vehicles.
@@ -98,13 +100,16 @@ likely unwelcome stays and costs four times as much (`restricted`).
   several streets between the same two junctions the shortest keeps the pair and every other
   one is split at an inner node (a real OSM node, so its id is stable), or, when it is straight,
   at a midpoint with an id made from the way (below -2^48; copies for levels lie above it).
+  Areas judge the whole street before the split, the parts inherit the result. The nodes of the
+  splits carry `split`, so the checker puts the parts together before it judges them.
 - **Levels.** Ways join only at shared OSM nodes. A bridge or a tunnel (level = `layer`, else 1
   or -1, also with `layer=0`) joins other ways at its ends. In its middle, also when it is drawn
   in several pieces that continue each other, a way on another level gets its own copy of the
   node, so a loop never jumps between the levels. Pieces continue each other when they leave the
   node at least 120° apart, or 90° when they are the same road (`highway` and `name`) and another
-  way runs through between them; a piece closed to walkers counts, and so do two bridges (or two
-  tunnels) of different levels. `graph.graph["mid_structures"]` keeps those nodes for the
+  way (also one closed to walkers) runs through between them; a piece closed to walkers counts,
+  and so do two bridges (or two tunnels) of different levels. Where structures on several levels
+  share a node, one that walkers use decides. `graph.graph["mid_structures"]` keeps those nodes for the
   checker. Steps join anywhere; boardwalks, building passages
   and culverts are ground level.
 - **Motor roads.** Loops never run along a motorway, a trunk road or their slip roads, nor
@@ -120,7 +125,9 @@ likely unwelcome stays and costs four times as much (`restricted`).
   states may be crossed anywhere. Any other border, or one with an unknown side, may be crossed
   only where the line is met within 50 m of a crossing point tagged as open to walkers (`foot`;
   an untagged one counts as closed). When the borders cannot be found out, a job goes on only in
-  a country without an external land border (`rules.INNER_STATES`), elsewhere it fails. All other
+  a country without an external land border (`rules.INNER_STATES`) and only when the start also
+  lies in that country's rough box (`rules.INNER_STATE_BOXES`; the web sends the country of the
+  search filter, also for a start clicked elsewhere), otherwise it fails. All other
   ways over it are removed for every profile, and the checker (`border_crossing`) judges the
   finished loop again. Opening hours and travel documents are not checked. When a border within
   the radius can be crossed, the map comes from Overpass, because a country's tiles end at its
@@ -133,10 +140,17 @@ likely unwelcome stays and costs four times as much (`restricted`).
   when it is more than 15 m behind the line (`ABROAD_MIN_M`): a path that weaves along a border is
   at home. When there is no such loop, `warnings` in `routes.geojson` says why. If the borders cannot
   be found out, the job goes on with a warning. `GARMIN_ROUTES_BORDERS=0` switches all this off.
+- **Start.** The start must be within 300 m of a street, measured to the street itself. Loops are
+  planned in the connected part of the map the start is at, for every length in the nearest one
+  that has enough streets for it; a part counts as behind a border only when all its junctions
+  are. Loops start at a junction: when it is over 100 m from the chosen start, `warnings` says so.
+  `garmin-routes` never moves its start or places over an external border, leaves out places
+  without a permitted way there and back, and refuses a route that breaks a hard rule.
 - **Small loops.** A small loop is a stretch after which the track comes back within 25 m of
   itself on the same level: always when shorter than 1 km, up to a quarter of the loop when it
   is thin (there and back along the same street or its other pavement). Coming near counts after
-  150 m; a shorter lap, from 50 m, counts when it ends at the very junction where it began. A bigger round lap
+  150 m; a shorter lap, from 50 m, counts when it ends at the very junction where it began
+  (also back over steps or a ramp, not the same place under a bridge). A bigger round lap
   around something stays; `far` loops keep their out-and-back. The planner puts via points
   only where a loop can pass through (never into a dead end), makes later legs pay for running
   alongside earlier ones, and cuts out spurs there and back. Each small loop left costs score;
