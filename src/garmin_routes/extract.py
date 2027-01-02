@@ -157,7 +157,7 @@ def resolve_geofabrik_region(
         key = cleaned.lower()
         if key in GEOFABRIK_REGIONS:
             return GEOFABRIK_REGIONS[key]
-        return cleaned, "unknown size"
+        return cleaned, "velikost neznámá"
 
     if country_code:
         key = country_code.strip().lower()
@@ -198,7 +198,7 @@ class GeofabrikDownloader:
         if target.exists() and not refresh:
             logger.info("Using cached Geofabrik extract: %s", target)
             if progress_cb is not None:
-                progress_cb("data_download", 1.0, f"Using cached extract {target.name}")
+                progress_cb("data_download", 1.0, f"Data země {slug} už jsou stažená")
             return target
 
         url = f"{self._base_url}/{region_path.strip('/')}-latest.osm.pbf"
@@ -208,8 +208,8 @@ class GeofabrikDownloader:
             progress_cb(
                 "data_download",
                 0.0,
-                f"Downloading {slug}{size_hint} "
-                "(first use of a country builds the cache, ~20 min once)...",
+                f"Stahuji data země {slug}{size_hint}, mapa se z nich připraví jen jednou "
+                "(asi 20 minut)…",
             )
 
         self._data_dir.mkdir(parents=True, exist_ok=True)
@@ -226,7 +226,7 @@ class GeofabrikDownloader:
                     progress_cb(
                         "data_download",
                         frac,
-                        f"Downloading {slug}{size_hint} ({frac * 100:.0f}%)...",
+                        f"Stahuji data země {slug}{size_hint}: {frac * 100:.0f} %…",
                     )
 
         try:
@@ -237,7 +237,7 @@ class GeofabrikDownloader:
         except FetchError as exc:
             raise RuntimeError(_download_error_message(slug, exc)) from exc
         if progress_cb is not None:
-            progress_cb("data_download", 1.0, f"Downloaded {slug}")
+            progress_cb("data_download", 1.0, f"Data země {slug} jsou stažená")
         return target
 
 
@@ -298,6 +298,11 @@ def _download_error_message(slug: str, exc: FetchError) -> str:
         "too_large": "soubor je větší, než je rozumné stahovat",
     }
     return f"Mapu {slug} se nepodařilo stáhnout: {reasons.get(exc.kind, str(exc))}."
+
+
+def _grouped(count: int) -> str:
+    """A number as Czech writes it: 25 000 (with a no-break space)."""
+    return f"{count:,}".replace(",", "\u00a0")
 
 
 def _is_green_tags(tags: dict[str, str]) -> bool:
@@ -709,14 +714,13 @@ class OsmTileStore:
                 "tile_build",
                 0.0,
                 f"Mapová data se jednorázově doplňují o uzavřené areály a mosty "
-                f"({label}, asi 20 minut)...",
+                f"({label}, asi 20 minut)…",
             )
         elif progress_cb is not None:
             progress_cb(
                 "tile_build",
                 0.0,
-                f"Building tile cache for {label} "
-                "(first use of a country takes about 20 minutes, once)...",
+                f"Stavím mapu {label} (jen při prvním použití země, asi 20 minut)…",
             )
 
         way_buffers: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
@@ -821,8 +825,8 @@ class OsmTileStore:
                         progress_cb(
                             "tile_build",
                             0.25,
-                            f"Building tile cache for {label}: "
-                            f"scanned {way_count:,} ways (~20 min once)...",
+                            f"Stavím mapu {label}: zpracováno {_grouped(way_count)} cest "
+                            "(celkem asi 20 minut)…",
                         )
                 if buffered_ways >= _WAY_BUFFER_LIMIT:
                     self._flush_way_buffers(way_buffers, way_part_counts, tile_dir)
@@ -900,8 +904,8 @@ class OsmTileStore:
                                 progress_cb(
                                     "tile_build",
                                     0.55,
-                                    f"Building tile cache for {label}: "
-                                    f"scanned {green_count:,} green areas (~20 min once)...",
+                                    f"Stavím mapu {label}: zpracováno {_grouped(green_count)} "
+                                    "zelených ploch (celkem asi 20 minut)…",
                                 )
                         if buffered_greens >= _GREEN_BUFFER_LIMIT:
                             self._flush_green_buffers(green_buffers, green_part_counts, tile_dir)
@@ -982,7 +986,7 @@ class OsmTileStore:
                     progress_cb(
                         "tile_build",
                         frac,
-                        f"Finalizing tile cache for {label} ({tile_idx}/{len(all_tiles)})...",
+                        f"Dokončuji mapu {label} ({tile_idx} z {len(all_tiles)} dílů)…",
                     )
 
         stat = osm_path.stat()
@@ -1005,7 +1009,7 @@ class OsmTileStore:
         tmp_manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         tmp_manifest.replace(manifest_path)
         if progress_cb is not None:
-            progress_cb("tile_build", 1.0, f"Tile cache ready for {label}")
+            progress_cb("tile_build", 1.0, f"Mapa {label} je hotová")
         return tile_dir
 
     @staticmethod
@@ -1067,7 +1071,7 @@ class OsmTileStore:
         """
         if progress_cb is not None:
             progress_cb(
-                "tile_build", 0.62, f"Building tile cache for {label}: scanning crossings..."
+                "tile_build", 0.62, f"Stavím mapu {label}: hledám přechody a křížení…"
             )
         point_keys = ("highway", "railway", "crossing", "barrier")
         if landmark_rows is not None:
@@ -1243,7 +1247,7 @@ class OsmTileStore:
         tiles = self.tile_ids_for_area(center, radius_m)
         logger.info("Loading %d map tile(s) around %.4f, %.4f", len(tiles), center.lat, center.lon)
         if progress_cb is not None:
-            progress_cb("graph", 0.2, f"Loading {len(tiles)} map tile(s)...")
+            progress_cb("graph", 0.2, f"Načítám mapu okolí (počet dílů: {len(tiles)})…")
 
         seen_way_ids: set[int] = set()
         ways: list[tuple[list[tuple[int, float, float]], dict[str, str]]] = []
@@ -1297,7 +1301,7 @@ class OsmTileStore:
             elapsed,
         )
         if progress_cb is not None:
-            progress_cb("graph", 0.7, f"Tiles to graph: {elapsed:.1f}s")
+            progress_cb("graph", 0.7, f"Mapa okolí sestavená za {elapsed:.0f} s")
 
         return graph, green_gdf
 
@@ -1674,7 +1678,7 @@ class LoopMapLoader:
                         "Building graph and green areas from local extract: %s", extract_path
                     )
                     if progress_cb is not None:
-                        progress_cb("graph", 0.3, f"Reading local extract {extract_path.name}...")
+                        progress_cb("graph", 0.3, f"Čtu mapový soubor {extract_path.name}…")
                     graph, green_gdf = self._extract_reader.load(extract_path, center, radius_m)
                 else:
                     tile_dir = self._tile_store.tile_dir_for(extract_path, slug=region_slug)

@@ -112,7 +112,7 @@ class OverpassClient:
 
         if progress_cb is not None:
             progress_cb(
-                "graph", 0.0, f"Overpass fallback: fetching map data (radius {radius_m} m)..."
+                "graph", 0.0, f"Stahuji mapu okolí startu (do {radius_m} m)…"
             )
         query = overpass_map_query(center, radius_m, self._timeout_s)
         fd, name = tempfile.mkstemp(prefix="garmin-routes-overpass-", suffix=".osm")
@@ -121,12 +121,12 @@ class OverpassClient:
         try:
             self._run_with_fallback(_download_overpass, query, path)
             if progress_cb is not None:
-                progress_cb("graph", 0.5, "Overpass fallback: map data downloaded")
+                progress_cb("graph", 0.5, "Mapa okolí je stažená, zpracovávám ji…")
             graph, green_gdf = OsmExtractReader().load(path, center, radius_m)
         finally:
             path.unlink(missing_ok=True)
         if progress_cb is not None:
-            progress_cb("graph", 0.75, "Overpass fallback: map built under the routing rules")
+            progress_cb("graph", 0.75, "Mapa okolí je zpracovaná podle pravidel tras")
         return graph, green_gdf
 
 
@@ -282,7 +282,7 @@ def enrich_graph_attributes(
     if "crs" not in graph.graph:
         graph.graph["crs"] = "epsg:4326"
     if progress_cb is not None:
-        progress_cb("graph", 0.75, "Enriching graph with surface and green coverage...")
+        progress_cb("graph", 0.75, "Doplňuji povrch cest a zeleň…")
 
     edge_records: list[tuple[dict[str, Any], shapely.LineString]] = []
     if graph.is_multigraph():
@@ -300,7 +300,7 @@ def enrich_graph_attributes(
         elapsed = time.perf_counter() - t0
         logger.info("Surface and green enrichment (0 edges) in %.2fs", elapsed)
         if progress_cb is not None:
-            progress_cb("graph", 1.0, f"Surface & green enrichment: {elapsed:.1f}s")
+            progress_cb("graph", 1.0, f"Povrch cest a zeleň doplněné za {elapsed:.0f} s")
         return
 
     filtered_green = filter_polygon_gdf(green_gdf)
@@ -310,7 +310,7 @@ def enrich_graph_attributes(
         elapsed = time.perf_counter() - t0
         logger.info("Surface and green enrichment (%d edges) in %.2fs", len(edge_records), elapsed)
         if progress_cb is not None:
-            progress_cb("graph", 1.0, f"Surface & green enrichment: {elapsed:.1f}s")
+            progress_cb("graph", 1.0, f"Povrch cest a zeleň doplněné za {elapsed:.0f} s")
         return
 
     edges_gdf = gpd.GeoDataFrame(
@@ -343,12 +343,12 @@ def enrich_graph_attributes(
                 data["green_share"] = float(min(1.0, max(0.0, inter_len / edge_len)))
         if progress_cb is not None and (idx + 1) % report_step == 0:
             frac = 0.75 + 0.25 * ((idx + 1) / total_edges)
-            progress_cb("graph", frac, "Enriching graph with green coverage...")
+            progress_cb("graph", frac, "Doplňuji zeleň kolem cest…")
 
     elapsed = time.perf_counter() - t0
     logger.info("Surface and green enrichment (%d edges) in %.2fs", total_edges, elapsed)
     if progress_cb is not None:
-        progress_cb("graph", 1.0, f"Surface & green enrichment: {elapsed:.1f}s")
+        progress_cb("graph", 1.0, f"Povrch cest a zeleň doplněné za {elapsed:.0f} s")
 
 
 _GRAPH_AREAS = ("closed_areas", "water_areas")
@@ -476,7 +476,7 @@ class OsmGraphLoader:
         if cache and cache.exists():
             logger.info("Nacitam mapu z cache: %s", cache)
             if progress_cb is not None:
-                progress_cb("graph", 1.0, "Loaded cached map")
+                progress_cb("graph", 1.0, "Mapa okolí byla už připravená")
             return load_graph(cache)
 
         logger.info("Stahuji pesi sit (okruh %d m), muze trvat az minutu...", radius_m)

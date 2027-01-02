@@ -22,7 +22,7 @@ def test_the_extract_is_downloaded_once_with_progress(
     assert path.read_bytes() == b"pbf-bytes"
     assert fake.urls == ["https://maps.invalid/europe/czech-republic-latest.osm.pbf"]
     assert any(frac == 1.0 for _stage, frac, _msg in seen)
-    assert any("100%" in msg for _stage, _frac, msg in seen)
+    assert any(": 100 %" in msg for _stage, _frac, msg in seen)
     downloader.ensure_extract("europe/czech-republic")  # cached: no second download
     assert len(fake.calls) == 1
 

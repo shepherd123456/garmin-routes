@@ -338,7 +338,7 @@ def execute_job(
     job_t0 = time.perf_counter()
     marks: dict[str, float] = {}
     try:
-        report("graph", 0.05, "Loading map data...")
+        report("graph", 0.05, "Načítám mapu…")
         radius_m = (
             request.radius_m
             if request.radius_m is not None
@@ -393,9 +393,9 @@ def execute_job(
                 report(
                     "graph",
                     0.08,
-                    "Stahuji mapu okolí startu (mapa celé země se chystá)..."
+                    "Stahuji mapu okolí startu (mapa celé země se chystá)…"
                     if tiles_missing
-                    else "Stahuji mapu obou stran hranice...",
+                    else "Stahuji mapu obou stran hranice…",
                 )
                 graph, _ = loader.load(
                     center=start_coord,
@@ -501,7 +501,7 @@ def execute_job(
                 graph, start_coord, reach_m, both_sides=both_sides or not both_sides_wanted
             )
 
-        report("export", 0.92, "Writing GPX and GeoJSON files...")
+        report("export", 0.92, "Ukládám trasy…")
         gpx_dir = job_dir / "gpx"
         gpx_dir.mkdir(parents=True, exist_ok=True)
         exporter = exporter_factory() if exporter_factory else GpxExporter()
@@ -597,7 +597,7 @@ def execute_job(
                     state="done",
                     phase="done",
                     progress=1.0,
-                    message=f"Generated {len(results)} loop(s)",
+                    message=f"Hotovo, počet tras: {len(results)}",
                 ),
             )
         except Exception:  # noqa: BLE001
@@ -612,7 +612,7 @@ def execute_job(
                     state="error",
                     phase="error",
                     progress=0.0,
-                    message="Route generation failed",
+                    message="Trasy se nepodařilo vytvořit",
                     error=str(exc),
                 ),
             )
@@ -662,7 +662,7 @@ def execute_data_build(
                 tiles_dir,
                 country_slug,
                 "building",
-                f"Building tile cache for {region_path} (about 20 minutes, once)...",
+                f"Připravuji stavbu mapy {region_path} (asi 20 minut, jen jednou)…",
             )
 
             def on_progress(_phase: str, _frac: float, msg: str) -> None:
@@ -692,7 +692,7 @@ def execute_data_build(
                 progress_cb=on_progress,
             )
             discard_built_extract(extract_path, tile_dir)
-            write_tile_status(tiles_dir, country_slug, "ready", "Tile cache ready")
+            write_tile_status(tiles_dir, country_slug, "ready", "Mapa je připravená")
         except Exception as exc:  # noqa: BLE001
             logger.exception("Tile build failed for %s", country_slug)
             write_tile_status(tiles_dir, country_slug, "error", str(exc))

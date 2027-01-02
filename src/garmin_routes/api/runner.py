@@ -163,8 +163,13 @@ class ProcessJobRunner:
                 state="error",
                 phase="error",
                 progress=0.0,
-                message="Route generation worker failed",
-                error=str(exc),
+                message="Trasy se nepodařilo vytvořit",
+                # A killed worker breaks its pool; the library says so in English only.
+                error=(
+                    "Výpočet se přerušil, pracovní proces skončil. Spusť hledání tras znovu."
+                    if isinstance(exc, BrokenExecutor)
+                    else str(exc)
+                ),
             ),
         )
 
@@ -222,7 +227,7 @@ class ProcessJobRunner:
                 self._settings.tiles_dir,
                 country,
                 "building",
-                f"Queued tile cache build for {region_path} (about 20 minutes, once)...",
+                f"Mapa {region_path} čeká na stavbu (asi 20 minut, jen jednou)…",
             )
             future = self._submit(
                 _BUILDS,

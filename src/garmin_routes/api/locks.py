@@ -63,7 +63,7 @@ def resolve_country_region(country: str) -> tuple[str, str, str]:
             return lowered, region_path, approx_size
 
     if _REGION_PATH_RE.fullmatch(lowered):
-        return lowered.replace("/", "_"), lowered, "unknown size"
+        return lowered.replace("/", "_"), lowered, "velikost neznámá"
 
     raise ValueError(
         f"Unsupported country or Geofabrik region {country!r}. "

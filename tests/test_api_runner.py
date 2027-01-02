@@ -55,7 +55,7 @@ class _FakeLoader:
     ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
         assert country_code == "cz"
         if progress_cb is not None:
-            progress_cb("tile_build", 0.5, "Building tile cache (about 20 minutes, once)...")
+            progress_cb("tile_build", 0.5, "Stavím mapu (asi 20 minut)…")
             progress_cb("graph", 1.0, "Graph ready")
         graph = nx.MultiDiGraph(crs="epsg:4326")
         graph.add_node(1, x=center.lon, y=center.lat)
@@ -273,7 +273,7 @@ def test_execute_data_build_with_fake_core(tmp_path: Path) -> None:
         ) -> Path:
             tile_dir.mkdir(parents=True, exist_ok=True)
             (tile_dir / "ways_1_1.parquet").write_bytes(b"ok")
-            progress_cb("tile_build", 1.0, f"Tile cache ready for {region_label}")
+            progress_cb("tile_build", 1.0, f"Mapa {region_label} je hotová")
             return tile_dir
 
     execute_data_build(
@@ -430,7 +430,7 @@ def test_resolve_country_region_variants() -> None:
     assert resolve_country_region("europe/france") == (
         "europe_france",
         "europe/france",
-        "unknown size",
+        "velikost neznámá",
     )
 
 
@@ -469,7 +469,7 @@ def test_execute_job_asks_for_source_auto_and_uses_cli_dirs(
             recorded["source"] = source
             recorded["country_code"] = country_code
             if progress_cb is not None:
-                progress_cb("graph", 0.2, "Loading 4 map tile(s)...")
+                progress_cb("graph", 0.2, "Načítám mapu okolí (počet dílů: 4)…")
             graph = nx.MultiDiGraph(crs="epsg:4326")
             graph.add_node(1, x=center.lon, y=center.lat)
             return graph, gpd.GeoDataFrame({"geometry": []}, crs="EPSG:4326")
@@ -558,7 +558,7 @@ def test_loop_map_loader_uses_existing_tiles_without_download_or_overpass(tmp_pa
         progress_cb=lambda phase, frac, msg: events_with_cc.append((phase, frac, msg)),
     )
     assert graph.number_of_edges() > 0
-    assert any("map tile(s)" in msg for _, _, msg in events_with_cc)
+    assert any("Načítám mapu okolí" in msg for _, _, msg in events_with_cc)
 
     # Clear GraphML cache and verify country_code=None also resolves the existing tile cache.
     for cached in cache_dir.glob("*"):
@@ -572,7 +572,7 @@ def test_loop_map_loader_uses_existing_tiles_without_download_or_overpass(tmp_pa
         progress_cb=lambda phase, frac, msg: events_without_cc.append((phase, frac, msg)),
     )
     assert graph2.number_of_edges() > 0
-    assert any("map tile(s)" in msg for _, _, msg in events_without_cc)
+    assert any("Načítám mapu okolí" in msg for _, _, msg in events_without_cc)
 
 
 def test_loop_map_loader_reports_overpass_fallback_when_no_local_data(tmp_path: Path) -> None:
@@ -584,7 +584,7 @@ def test_loop_map_loader_reports_overpass_fallback_when_no_local_data(tmp_path: 
             progress_cb: Any = None,
         ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
             if progress_cb is not None:
-                progress_cb("graph", 0.5, "Overpass fallback: map data downloaded")
+                progress_cb("graph", 0.5, "Mapa okolí je stažená")
             graph = nx.MultiDiGraph(crs="epsg:4326")
             graph.add_node(1, x=center.lon, y=center.lat)
             graph.add_node(2, x=center.lon + 0.001, y=center.lat + 0.001)
@@ -605,7 +605,7 @@ def test_loop_map_loader_reports_overpass_fallback_when_no_local_data(tmp_path: 
         progress_cb=lambda phase, frac, msg: events.append((phase, frac, msg)),
     )
     assert graph.number_of_edges() == 1
-    assert any("Overpass fallback" in msg for _, _, msg in events)
+    assert any("Mapa okolí je stažená" in msg for _, _, msg in events)
 
 
 def test_execute_job_retries_replace_on_permission_error_with_concurrent_reader(
@@ -1034,6 +1034,7 @@ def test_a_job_that_cannot_be_scheduled_is_marked_failed(tmp_path: Path) -> None
     with pytest.raises(RuntimeError):
         runner.submit("job1", _olomouc_request(), job_dir)
     assert read_status(job_dir).state == "error"
+    assert "Výpočet se přerušil" in (read_status(job_dir).error or "")
 
 
 def test_jobs_and_data_builds_keep_the_computer_awake(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -67,7 +67,7 @@ def _read_status_metadata(status_file: Path) -> tuple[TileCacheState | None, str
         parsed_msg = raw_msg if isinstance(raw_msg, str) else None
         return parsed_state, parsed_msg
     except (OSError, ValueError):
-        return "error", "Unreadable tile cache status metadata"
+        return "error", "Stav mapy se nedá přečíst"
 
 
 def _country_state(
@@ -181,7 +181,7 @@ def build_data_cache(
             country=slug,
             state="building",
             started=False,
-            message=f"Tile cache build for {slug} is already in progress.",
+            message=f"Mapa {slug} se už staví.",
         )
 
     # A probe, not a guard: the lock file is held by whichever process builds or reads this
@@ -192,7 +192,7 @@ def build_data_cache(
             country=slug,
             state="building",
             started=False,
-            message=f"Tile cache build for {slug} is already in progress.",
+            message=f"Mapa {slug} se už staví.",
         )
 
     started = data_builder.submit_data_build(slug, region_path, approx_size)
@@ -201,8 +201,8 @@ def build_data_cache(
         state="building",
         started=started,
         message=(
-            f"Building tile cache for {region_path} (about 20 minutes, once)."
+            f"Stavba mapy {region_path} začala (asi 20 minut, jen jednou)."
             if started
-            else f"Tile cache build for {slug} is already in progress."
+            else f"Mapa {slug} se už staví."
         ),
     )

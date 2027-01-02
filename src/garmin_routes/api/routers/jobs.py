@@ -75,7 +75,7 @@ def create_job(
             state="queued",
             phase="queued",
             progress=0.0,
-            message="Job queued",
+            message="Hledání tras čeká, až na něj přijde řada…",
         )
         write_status(job_dir, initial_status)
         runner.submit(job_id, payload, job_dir)
