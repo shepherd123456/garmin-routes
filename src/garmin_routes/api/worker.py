@@ -43,7 +43,13 @@ from garmin_routes.diagnostics import say
 from garmin_routes.elevation import ElevationSource, route_climb
 from garmin_routes.elevation import enabled as elevation_enabled
 from garmin_routes.exceptions import RoutingError
-from garmin_routes.extract import GeofabrikDownloader, LoopMapLoader, OsmTileStore, get_data_dir
+from garmin_routes.extract import (
+    GeofabrikDownloader,
+    LoopMapLoader,
+    OsmTileStore,
+    discard_built_extract,
+    get_data_dir,
+)
 from garmin_routes.gpx import GpxExporter
 from garmin_routes.hints import route_with_hints
 from garmin_routes.learning.analysis import plan_from_geojson, run_analysis
@@ -685,6 +691,7 @@ def execute_data_build(
                 region_label=region_path,
                 progress_cb=on_progress,
             )
+            discard_built_extract(extract_path, tile_dir)
             write_tile_status(tiles_dir, country_slug, "ready", "Tile cache ready")
         except Exception as exc:  # noqa: BLE001
             logger.exception("Tile build failed for %s", country_slug)

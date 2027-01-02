@@ -25,6 +25,7 @@ import platformdirs
 import pyarrow as pa
 import pyarrow.parquet as pq
 import shapely
+from app_kit.files import sha256_file
 from polite_fetch import FetchError
 from rich.console import Console
 from rich.progress import (
@@ -238,6 +239,52 @@ class GeofabrikDownloader:
         if progress_cb is not None:
             progress_cb("data_download", 1.0, f"Downloaded {slug}")
         return target
+
+
+def _download_record(extract: Path) -> dict[str, Any]:
+    """What polite-fetch wrote about its download of `extract` ({} when it did not download it)."""
+    try:
+        record = json.loads(extract.with_name(extract.name + ".meta.json").read_text("utf-8"))
+        size = extract.stat().st_size
+    except (OSError, ValueError):
+        return {}
+    # Another file put in the place of the downloaded one is not ours.
+    ours = (
+        isinstance(record, dict)
+        and record.get("size") == size
+        and str(record.get("url")).replace("/", "_").endswith(f"_{extract.name}")
+    )
+    return record if ours else {}
+
+
+def discard_built_extract(extract: Path, tile_dir: Path) -> bool:
+    """Delete a downloaded extract once its tiles are complete; True when it is gone.
+
+    Hundreds of MB that nothing reads again: the manifest keeps its date, size and checksum.
+    A file the app did not download stays (--osm-file, or an extract somebody copied into the
+    data folder), and so does one whose checksum the manifest does not keep.
+    """
+    try:
+        manifest = json.loads((tile_dir / "manifest.json").read_text(encoding="utf-8"))
+        stat = extract.stat()
+    except (OSError, ValueError):
+        return False
+    if (
+        not _download_record(extract)
+        or not manifest.get("pbf_sha256")
+        or manifest.get("pbf_size") != stat.st_size
+        or manifest.get("pbf_mtime_ns") != stat.st_mtime_ns
+    ):
+        return False
+    try:
+        extract.unlink()
+        extract.with_name(extract.name + ".meta.json").unlink(missing_ok=True)
+    except OSError:
+        # Held open by another program: the map is ready all the same, the next build tries again.
+        logger.warning("The extract %s could not be deleted", extract, exc_info=True)
+        return False
+    logger.info("Deleted the extract %s, its tiles are built", extract)
+    return True
 
 
 def _download_error_message(slug: str, exc: FetchError) -> str:
@@ -566,19 +613,29 @@ class OsmTileStore:
         return best_dir
 
     def is_valid(self, osm_path: Path, tile_dir: Path) -> bool:
-        """Check whether tile_dir has a complete tile cache matching osm_path."""
+        """Check whether tile_dir has a complete tile cache matching osm_path.
+
+        An extract deleted after the build (discard_built_extract) cannot be newer than its
+        tiles, so they are judged by themselves.
+        """
         manifest_path = self._manifest_path(tile_dir)
-        if not osm_path.exists() or not manifest_path.exists():
+        if not manifest_path.exists():
             return False
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return False
-        stat = osm_path.stat()
+        if (
+            manifest.get("version") != _TILE_CACHE_VERSION
+            or manifest.get("tile_deg") != self._tile_deg
+        ):
+            return False
+        try:
+            stat = osm_path.stat()
+        except FileNotFoundError:
+            return self.has_cache(tile_dir)
         return (
-            manifest.get("version") == _TILE_CACHE_VERSION
-            and manifest.get("tile_deg") == self._tile_deg
-            and manifest.get("pbf_size") == stat.st_size
+            manifest.get("pbf_size") == stat.st_size
             and manifest.get("pbf_mtime_ns") == stat.st_mtime_ns
         )
 
@@ -935,6 +992,9 @@ class OsmTileStore:
             "pbf_path": str(osm_path),
             "pbf_size": stat.st_size,
             "pbf_mtime_ns": stat.st_mtime_ns,
+            # The extract may be deleted after the build: this is what stays of it.
+            "pbf_sha256": sha256_file(osm_path),
+            "pbf_date": _download_record(osm_path).get("last_modified"),
             "way_count": way_count,
             "green_count": green_count,
             "context_count": context_count,
@@ -1570,6 +1630,9 @@ class LoopMapLoader:
             region_label: str | None = None
             tile_dir: Path | None = None
             tiles_rebuilt = False
+            if extract_path is not None and not extract_path.exists():
+                # Tiles outlive a downloaded extract; a file the user names has to be there.
+                raise FileNotFoundError(f"OSM extract not found: {extract_path}")
 
             if extract_path is None and self._extract_reader is None and not refresh_data:
                 try:
@@ -1630,6 +1693,8 @@ class LoopMapLoader:
                                 region_label=region_label or extract_path.name,
                             )
                         tiles_rebuilt = True
+                        if osm_file is None:
+                            discard_built_extract(extract_path, tile_dir)
 
             if tile_dir is not None:
                 sorted_tile_ids = self._tile_store.tile_ids_for_area(center, radius_m)

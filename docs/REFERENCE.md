@@ -63,6 +63,9 @@ the watch's `GARMIN/NewFiles` folder keeps them.
 
 - The first loop in a country downloads its Geofabrik extract once and tiles it into 0.25°
   GeoParquet tiles under the user data directory. Later runs load only the tiles they need.
+- The extract is deleted once its tiles are complete; `tiles/<country>/manifest.json` keeps its
+  date, size and SHA-256. A file given with `--osm-file` or copied in by hand is never deleted.
+  Refreshing a country downloads the extract again.
 - Approximate extract sizes: `cz` ~950 MB, `sk` ~240 MB, `pl` ~1.9 GB, `at` ~730 MB, `de` ~4.4 GB.
 - Overpass endpoints can be overridden with `GARMIN_ROUTES_OVERPASS_ENDPOINTS` (comma-separated).
 
