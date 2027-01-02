@@ -74,6 +74,10 @@ _LEG_LIMIT_DETOUR = 1.5
 _LEG_LIMIT_SLACK_M = 800.0
 _LEG_LIMIT_COST_PERCENTILE = 75.0
 _MAX_SHARED_EDGE_RATIO = 0.60
+# Thinning a track of very many points: how far (m) it may leave the street and what share of its
+# length may get lost (own judgement).
+_THIN_STEPS_M: tuple[float, ...] = (0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0)
+_THIN_MAX_LOSS = 0.005
 _GREEN_SCORE_RADIUS_M = 400.0
 _START_NODES_TRIED = 200  # next to a border: how many nodes to look for one on this side
 _START_SNAP_MAX_M = 300.0
@@ -383,6 +387,26 @@ def cut_spurs(nodes: Sequence[int], lengths: Sequence[float]) -> list[int]:
 def _longer(length_m: float, limit_m: float) -> bool:
     """Longer for certain: sums of lengths made in another order differ by a hair."""
     return length_m > limit_m + 1.0
+
+
+def _thin_track(track: list[Coordinate], max_points: int) -> list[Coordinate]:
+    """The track with at most max_points points, or as few as it takes without cutting corners.
+
+    Every simplification shortens the line while the loop keeps its real length; more than
+    _THIN_MAX_LOSS of it is never given up for fewer points.
+    """
+    thin = track
+    if len(track) <= max_points:
+        return thin
+    shortest_m = path_length_m(track) * (1.0 - _THIN_MAX_LOSS)
+    for tol_m in _THIN_STEPS_M:
+        candidate = simplify_rdp(track, tol_m)
+        if path_length_m(candidate) < shortest_m:
+            break
+        thin = candidate
+        if len(thin) <= max_points:
+            break
+    return thin
 
 
 def _canonical_edge(u: int, v: int) -> tuple[int, int]:
@@ -1420,11 +1444,7 @@ class LoopPlanner:
         )
         turn_metrics = compute_turn_metrics(track, length_m)
 
-        tol = 1.0
-        simplified_track = track
-        while len(simplified_track) > max_points and tol < 20.0:
-            simplified_track = simplify_rdp(simplified_track, tol)
-            tol += 1.0
+        simplified_track = _thin_track(track, max_points)
         simplified_track[0] = start_coord
         simplified_track[-1] = start_coord
 
@@ -2241,6 +2261,8 @@ class LoopPlanner:
             raise RoutingError(f"Neznámý terén: {terrain}.")
         terrain_wanted = terrain != "any" and climb_of is not None
         terrain_missed = False
+        if any(not float(t) > 0.0 for t in targets_km):
+            raise RoutingError("Délka trasy musí být větší než nula.")
         self._learned = learned if learned is not None and not learned.is_empty else None
         if not 0 <= straightness <= _MAX_STRAIGHTNESS:
             raise RoutingError(f"Hladkost tras musí být v rozmezí 0 až {_MAX_STRAIGHTNESS}.")

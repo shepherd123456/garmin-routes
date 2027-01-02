@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import random
 
 import networkx as nx
@@ -12,8 +13,8 @@ from learning_support import lonlat, make_grid, nid
 from garmin_routes.borders import BorderLine, BorderLines, apply_borders
 from garmin_routes.config import LoopProfile
 from garmin_routes.exceptions import RoutingError
-from garmin_routes.geometry import haversine
-from garmin_routes.loops import LoopPlanner, LoopResult
+from garmin_routes.geometry import haversine, path_length_m
+from garmin_routes.loops import LoopPlanner, LoopResult, _thin_track
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import enrich_graph_attributes
 from garmin_routes.route_check import SMALL_LOOP, check_route
@@ -103,3 +104,30 @@ def test_small_loops_are_counted_in_every_loop_a_wide_tolerance_lets_in() -> Non
     for loop in loops:
         found = check_route(graph, loop.node_ids)
         assert loop.small_loops == sum(v.count for v in found if v.code == SMALL_LOOP)
+
+
+# ---------------------------------------------------------------- length and track
+
+
+def test_a_thinned_track_stays_as_long_as_the_loop() -> None:
+    # A winding path of 30 km, 8 m to the left and to the right of its line every 12 m.
+    winding = [_at(0.08 * (-1) ** i, 0.12 * i) for i in range(1500)]
+    fine = [
+        Coordinate(a.lat + (b.lat - a.lat) * k / 5, a.lon + (b.lon - a.lon) * k / 5)
+        for a, b in itertools.pairwise(winding)
+        for k in range(5)
+    ]
+    thin = _thin_track(fine, 3500)
+    assert len(thin) <= 1501  # the points on straight pieces are all that can go
+    assert path_length_m(thin) == pytest.approx(path_length_m(fine), rel=0.005)
+    # Fewer points would cut the bends off: the length matters more.
+    assert path_length_m(_thin_track(fine, 100)) == pytest.approx(path_length_m(fine), rel=0.005)
+    assert _thin_track(fine[:3000], 3500) == fine[:3000]
+
+
+@pytest.mark.parametrize("km", [[0.0], [3.0, -1.0]])
+def test_a_loop_of_no_length_is_refused(km: list[float]) -> None:
+    graph = make_grid(6)
+    enrich_graph_attributes(graph)
+    with pytest.raises(RoutingError, match="větší než nula"):
+        _loops(graph, _at(2, 2), km)
