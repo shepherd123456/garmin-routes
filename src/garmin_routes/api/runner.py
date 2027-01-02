@@ -15,6 +15,7 @@ from garmin_routes.api.locks import resolve_country_region
 from garmin_routes.api.schemas import JobCreateRequest, JobStatus
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.storage import (
+    BUILD_INTERRUPTED,
     cleanup_old_jobs,
     read_status,
     write_status,
@@ -30,6 +31,8 @@ from garmin_routes.learning.registry import RouteRegistry
 from garmin_routes.learning.store import LearningStore
 
 logger = logging.getLogger(__name__)
+
+_JOBS, _BUILDS = "job", "map build"
 
 
 def _default_process_executor() -> ProcessPoolExecutor:
@@ -75,42 +78,35 @@ class ProcessJobRunner:
         self._job_task_fn = job_task_fn
         self._data_task_fn = data_task_fn
         self._analysis_task_fn = analysis_task_fn
-        self._executor: Executor | None = None
-        # Country map builds run beside the jobs, never in front of them.
-        self._build_executor: Executor | None = None
+        # Country map builds run beside the jobs, never in front of them: a pool of their own.
+        self._executors: dict[str, Executor] = {}
         # Only the real server (api/main.py) switches this on: a build downloads a country.
         self.auto_build = False
         self._lock = threading.Lock()
         self._active_countries: set[str] = set()
 
-    def _get_executor(self) -> Executor:
+    def _get_executor(self, pool: str) -> Executor:
         with self._lock:
-            if self._executor is None:
-                self._executor = self._executor_factory()
-            return self._executor
+            if pool not in self._executors:
+                self._executors[pool] = self._executor_factory()
+            return self._executors[pool]
 
-    def _submit(self, fn: Callable[..., Any], *args: Any) -> Future[Any]:
+    def _submit(self, pool: str, fn: Callable[..., Any], *args: Any) -> Future[Any]:
         """Submit to the pool; a pool broken by a crashed worker is replaced once."""
         try:
-            return self._get_executor().submit(fn, *args)
+            return self._get_executor(pool).submit(fn, *args)
         except BrokenExecutor:
-            logger.warning("Worker pool was broken (a worker crashed); starting a new one")
+            logger.warning("The %s pool was broken (a worker crashed); starting a new one", pool)
             with self._lock:
-                broken, self._executor = self._executor, None
+                broken = self._executors.pop(pool, None)
             if broken is not None:
                 broken.shutdown(wait=False, cancel_futures=True)
-            return self._get_executor().submit(fn, *args)
-
-    def _get_build_executor(self) -> Executor:
-        with self._lock:
-            if self._build_executor is None:
-                self._build_executor = self._executor_factory()
-            return self._build_executor
+            return self._get_executor(pool).submit(fn, *args)
 
     def warm(self) -> None:
         """Start the worker process now, so the first job does not wait for it (~20 s)."""
         try:
-            self._submit(warm_worker)
+            self._submit(_JOBS, warm_worker)
         except Exception:  # noqa: BLE001 - only a head start
             logger.warning("Could not warm the worker process", exc_info=True)
 
@@ -132,6 +128,7 @@ class ProcessJobRunner:
         self._build_country_in_background(request.start.country_code)
         try:
             future = self._submit(
+                _JOBS,
                 self._job_task_fn,
                 job_id,
                 request.model_dump(),
@@ -176,6 +173,7 @@ class ProcessJobRunner:
     ) -> None:
         """Schedule the analysis of an uploaded run on the worker pool."""
         future = self._submit(
+            _JOBS,
             self._analysis_task_fn,
             run_id,
             str(run_dir),
@@ -226,7 +224,8 @@ class ProcessJobRunner:
                 "building",
                 f"Queued tile cache build for {region_path} (about 20 minutes, once)...",
             )
-            future = self._get_build_executor().submit(
+            future = self._submit(
+                _BUILDS,
                 self._data_task_fn,
                 country,
                 region_path,
@@ -247,13 +246,14 @@ class ProcessJobRunner:
         exc = future.exception()
         if exc is not None:
             logger.error("Tile build worker crashed for %s: %s", country, exc)
-            write_tile_status(self._settings.tiles_dir, country, "error", str(exc))
+            # A killed worker breaks its pool; the library's English text says nothing to the user.
+            message = BUILD_INTERRUPTED if isinstance(exc, BrokenExecutor) else str(exc)
+            write_tile_status(self._settings.tiles_dir, country, "error", message)
 
     def shutdown(self, wait: bool = False) -> None:
         """Shut down the underlying worker pool if it was started."""
         with self._lock:
-            executors = [self._executor, self._build_executor]
-            self._executor = self._build_executor = None
+            executors = list(self._executors.values())
+            self._executors = {}
         for executor in executors:
-            if executor is not None:
-                executor.shutdown(wait=wait)
+            executor.shutdown(wait=wait)

@@ -236,6 +236,13 @@ def write_routes_geojson(job_dir: Path, geojson: RoutesGeoJson) -> None:
     jsonfile.write_text(job_dir / "routes.geojson", geojson.model_dump_json(indent=2))
 
 
+BUILD_INTERRUPTED = (
+    "Stavba mapy se přerušila dřív, než byla hotová (program nebo počítač se vypnul). "
+    "Spusť ji znovu."
+)
+UPDATE_INTERRUPTED = "Poslední obnova mapy se nedokončila, používá se dřívější mapa."
+
+
 def write_tile_status(
     tiles_dir: Path,
     country_slug: str,

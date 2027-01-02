@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,6 +30,21 @@ def country_build_lock(
         tiles_dir / f"{country_slug}.build", wait_s=_BUILD_WAIT_S if blocking else None
     ) as held:
         yield held
+
+
+def build_lock_free(tiles_dir: Path, country_slug: str) -> bool:
+    """True when no thread or process holds the country's build lock right now.
+
+    The system drops the lock of a killed process, so this tells a running build from a dead one.
+    Looking takes the lock for a moment; a second look keeps two callers from seeing each other.
+    """
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.05)
+        with country_build_lock(tiles_dir, country_slug, blocking=False) as free:
+            if free:
+                return True
+    return False
 
 
 def resolve_country_region(country: str) -> tuple[str, str, str]:
