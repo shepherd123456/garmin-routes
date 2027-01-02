@@ -106,7 +106,9 @@ likely unwelcome stays and costs four times as much (`restricted`).
   the radius can be crossed, the map comes from Overpass, because a country's tiles end at its
   border. `far` then offers a loop over the border for every length for which one passes the
   other rules (`crosses_border` = the neighbour's ISO code, `?` when unknown), preferably on a
-  paved way. When there is none, `warnings` in `routes.geojson` says why. If the borders cannot
+  paved way. A place is abroad by the borders on the straight line to it from the start, and only
+  when it is more than 15 m behind the line (`ABROAD_MIN_M`): a path that weaves along a border is
+  at home. When there is no such loop, `warnings` in `routes.geojson` says why. If the borders cannot
   be found out, the job goes on with a warning. `GARMIN_ROUTES_BORDERS=0` switches all this off.
 - **Small loops.** A small loop is a stretch after which the track comes back within 25 m of
   itself on the same level: always when shorter than 1 km, up to a quarter of the loop when it

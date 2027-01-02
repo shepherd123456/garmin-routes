@@ -30,6 +30,7 @@ from garmin_routes.borders import (
     BorderSource,
     apply_borders,
     borders_query,
+    find_abroad,
     missing_crossing_warnings,
     parse_borders,
     start_node,
@@ -185,6 +186,93 @@ def test_running_along_a_border_street_is_not_abroad() -> None:
     graph = apply_borders(_grid(), BorderLines([_line("SK", "HU", row=13)]), "sk")
     for loop in _loops(graph):
         assert (loop.crosses_border is not None) == (max(_rows(loop)) > 13)
+
+
+# ---------------------------------------------------------------- which side of the line
+
+
+def _piece(points: list[tuple[float, float]], *countries: str) -> BorderLine:
+    return BorderLine(shapely.LineString([lonlat(*p) for p in points]), frozenset(countries))
+
+
+def _abroad(graph: nx.MultiDiGraph, borders: BorderLines, start: int) -> dict[int, str]:
+    """The nodes well behind a border, seen from the start node, with their country."""
+    graph = apply_borders(graph, borders, "sk").copy()
+    nodes = list(graph)
+    at = graph.nodes[start]
+    found = find_abroad(graph, nodes, nodes.index(start), Coordinate(lat=at["y"], lon=at["x"]))
+    return {} if found is None else {n: c for n, c in zip(nodes, found.country, strict=True) if c}
+
+
+def test_a_street_the_border_weaves_over_is_at_home() -> None:
+    """The line runs along the last street, now 5 m on one side of it and now on the other."""
+    graph = _grid()
+    graph.remove_nodes_from([n for n in list(graph) if n // 100 > 12])
+    weaving = [(12 + (0.05 if c % 2 else -0.05), c + 0.3) for c in range(-3, N + 3)]
+    borders = BorderLines([_piece(weaving, "SK", "HU")])
+    assert sum("border" in d for *_, d in apply_borders(graph, borders, "sk").edges(data=True)) > N
+    assert _abroad(graph, borders, nid(START_ROW, START_COL)) == {}
+    loops = _loops(apply_borders(graph, borders, "sk"), LoopProfile.FAR)
+    assert loops and all(loop.crosses_border is None for loop in loops)
+
+
+def test_a_corner_of_home_reached_only_through_abroad_is_at_home() -> None:
+    """Abroad dips down to row 6.5 between two parts of home, which meet only through it."""
+    graph = _grid()
+    dip = [(30, 5.5), (6.5, 5.5), (6.5, 14.5), (30, 14.5)]
+    graph.remove_edges_from([(u, v) for u, v in graph.edges() if {u // 100, v // 100} == {6, 7}])
+    found = _abroad(graph, BorderLines([_piece(dip, "SK", "HU")]), nid(9, 1))
+    inside = {nid(i, j) for i in range(7, N) for j in range(6, 15)}
+    assert found == dict.fromkeys(inside, "HU")
+
+
+def test_a_way_that_gets_abroad_between_two_ends_at_home_crosses_the_border() -> None:
+    graph = _grid()
+    graph.remove_nodes_from([n for n in list(graph) if n // 100 > 12])
+    u, v = nid(12, 9), nid(12, 11)
+    bulge = [(12, 9), (15, 10), (12, 11)]
+    for a, b, rows in ((u, v, bulge), (v, u, bulge[::-1])):
+        graph.add_edge(
+            a, b, length=640.0, highway="residential", surface="asphalt",
+            geometry=shapely.LineString([lonlat(*p) for p in rows]),
+        )  # fmt: skip
+    enrich_graph_attributes(graph)
+    graph = apply_borders(graph, BorderLines([_line("SK", "HU")]), "sk")
+    assert _abroad(graph, graph.graph["borders"], nid(START_ROW, START_COL)) == {}
+    planner = LoopPlanner(graph)
+    planner.build_loops(start=START, targets_km=[1.0], profiles=(LoopProfile.FAR,))
+    pg = planner._prepare_profile_graph(LoopProfile.FAR)
+    a, b = planner._node_to_idx[u], planner._node_to_idx[v]
+    assert planner._border_crossed(pg, [a, b], [pg.edge_idx_map[(a, b)]]) == ("HU", True)
+    c = planner._node_to_idx[nid(12, 10)]
+    assert planner._border_crossed(pg, [a, c], [pg.edge_idx_map[(a, c)]]) == (None, False)
+
+
+def test_the_country_of_a_place_is_told_from_the_borders_on_the_way_to_it() -> None:
+    # SK below row 10; above it HU to the left of column 10 and AT to the right.
+    joint = (10, 10)
+    borders = BorderLines(
+        [
+            _piece([(10, -9), joint], "SK", "HU"),
+            _piece([joint, (10, 29)], "SK", "AT"),
+            _piece([joint, (30, 10)], "HU", "AT"),
+        ]
+    )
+
+    def at(row: float, col: float, home: str | None = "SK", origin: tuple = (5, 5)) -> str:
+        return borders.country_at(lonlat(*origin), lonlat(row, col), home)
+
+    assert [at(9, 3), at(12, 3), at(12, 15), at(9, 18)] == ["", "HU", "AT", ""]
+    assert at(15, 15) == "AT"  # the straight line runs right through the joint
+    assert at(20, 19, origin=(12, 3), home="HU") == "AT"
+    assert at(9, 18, origin=(12, 3), home="HU") == "SK"
+    assert at(12, 3, home=None) == at(12, 3, home="PL") == "?"  # only the sides are known
+    assert at(9, 3, home=None) == ""
+    # A corner of the line that is only touched is not crossed.
+    tip = BorderLines([_piece([(30, 2), (8, 8), (30, 14)], "SK", "HU")])
+    assert tip.country_at(lonlat(8, 2), lonlat(8, 14), "SK") == ""
+    sea = BorderLines([_piece([(10, -9), (10, 29)], "SK")])
+    assert sea.country_at(lonlat(5, 5), lonlat(12, 5), "SK") == "?"
 
 
 # ---------------------------------------------------------------- external border

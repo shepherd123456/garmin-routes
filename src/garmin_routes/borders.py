@@ -21,6 +21,8 @@ from typing import Any
 
 import networkx as nx
 import numpy as np
+import scipy.sparse
+import scipy.sparse.csgraph
 import shapely
 from app_kit import jsonfile
 
@@ -39,7 +41,13 @@ MAX_AGE_S = 30 * 86_400.0  # crossing points open and close: ask again after a m
 UNKNOWN = "?"
 _CACHE_VERSION = 1
 _QUERY_TIMEOUT_S = 25
-_ON_LINE_DEG = 1e-6  # a node this near to the line (about 0.1 m) lies on it
+_ON_LINE_M = 0.1  # a node this near to the line lies on it
+# A path along the border weaves over the line by less than the line is exact: only what is further
+# behind it counts as abroad (own judgement).
+ABROAD_MIN_M = 15.0
+_TOUCH_DEG = 1e-9  # a line met this near to one of its corners may be crossed or only touched
+_DETOURS = (0.0, 0.003, -0.007, 0.019, -0.041)  # sideways bends of a line of sight, of its length
+_SAMPLE_DEG = 1e-4  # spacing (about 10 m) of the points that tell how far abroad a way gets
 _MIN_COMPONENT_NODES = 20
 _LAT_M = 110_540.0
 _LON_M = 111_320.0
@@ -107,6 +115,76 @@ class BorderLines:
             for geom_idx, line_idx in pairs.T.tolist():
                 met.setdefault(geom_idx, []).append(self.lines[line_idx])
         return met
+
+    def near(self, points: np.ndarray, distance_m: float) -> np.ndarray:
+        """Which of the (lon, lat) points are at most this far from a border."""
+        found = np.zeros(len(points), dtype=bool)
+        if self.lines and len(points):
+            lat0 = float(points[:, 1].mean())
+            lines = _metres(np.array([line.geom for line in self.lines], dtype=object), lat0)
+            pairs = shapely.STRtree(lines).query(
+                _metres(shapely.points(points), lat0), predicate="dwithin", distance=distance_m
+            )
+            found[pairs[0]] = True
+        return found
+
+    def _met_in_order(self, way: Any) -> tuple[list[BorderLine], bool]:
+        """(the borders a line of sight meets, in order; whether it clearly crosses them all)."""
+        met: list[tuple[float, BorderLine]] = []
+        clear = True
+        bends = shapely.get_coordinates(way)
+        for line_idx in self._tree.query(way, predicate="intersects").tolist():
+            line = self.lines[line_idx]
+            common = way.intersection(line.geom)
+            points = shapely.get_coordinates(common)
+            corners = np.vstack((shapely.get_coordinates(line.geom), bends))
+            for point in points:
+                if np.hypot(*(corners - point).T).min() <= _TOUCH_DEG:
+                    clear = False
+                met.append((float(way.project(shapely.Point(point))), line))
+        met.sort(key=lambda row: row[0])
+        return [line for _, line in met], clear
+
+    def country_at(
+        self, origin: tuple[float, float], point: tuple[float, float], home: str | None
+    ) -> str:
+        """The country of a (lon, lat) point, "" when it is the one of the origin (`home`).
+
+        Counts the borders between the two in a straight line: every border that far is known,
+        because they are asked for in a circle around the start. Without a usable home country
+        only the sides are told apart ("?" for the other one).
+        """
+        (x0, y0), (x1, y1) = origin, point
+        met: list[BorderLine] = []
+        for aside in _DETOURS:
+            bend = ((x0 + x1) / 2 - aside * (y1 - y0), (y0 + y1) / 2 + aside * (x1 - x0))
+            way = [origin, bend, point] if aside else [origin, point]
+            met, clear = self._met_in_order(shapely.LineString(way))
+            if clear:
+                break
+        if home is None or not any(home in line.countries for line in self.lines):
+            return UNKNOWN if len(met) % 2 else ""
+        here = home
+        for line in met:
+            if here in line.countries:
+                here = next(iter(line.countries - {here}), UNKNOWN)
+            elif here == UNKNOWN and (home in line.countries or not line.countries):
+                here = home
+            else:
+                here = UNKNOWN
+        return "" if here == home else here
+
+    def country_reached(
+        self, origin: tuple[float, float], way: Any, home: str | None
+    ) -> str:
+        """The country a way gets well into (ABROAD_MIN_M), "" when it stays at home."""
+        lines = [self.lines[i].geom for i in self._tree.query(way, predicate="intersects")]
+        for piece in shapely.get_parts(way.difference(shapely.union_all(lines))):
+            points = shapely.get_coordinates(shapely.segmentize(piece, _SAMPLE_DEG))
+            deep = points[~self.near(points, ABROAD_MIN_M)]
+            if len(deep) and (country := self.country_at(origin, tuple(deep[0]), home)):
+                return country
+        return ""
 
     @property
     def has_open_control(self) -> bool:
@@ -298,7 +376,6 @@ def apply_borders(
     Returns a copy (loaded graphs are shared through a cache), or the graph itself when there is
     no border. The copy remembers the borders for the planner and the checker:
     graph.graph["borders"] and graph.graph["border_home"] (the country of the start).
-    Nodes right on a border line are marked `on_border`.
     """
     if not borders:
         return graph
@@ -317,10 +394,6 @@ def apply_borders(
             continue
         first = min(lines, key=lambda line, geom=geoms[i]: _distance_along(geom, line.geom))
         data["border"] = first.label
-        for node in (u, v):
-            point = shapely.Point(graph.nodes[node]["x"], graph.nodes[node]["y"])
-            if any(shapely.dwithin(point, line.geom, _ON_LINE_DEG) for line in lines):
-                graph.nodes[node]["on_border"] = True
     graph.remove_edges_from(removed)
     logger.info("Borders: %d crossing edge(s), %d forbidden removed", len(met), len(removed))
     return graph
@@ -336,6 +409,74 @@ def neighbour(label: str, home: str | None) -> str:
     """The country on the other side of a border label ("AA-BB"), "?" when it is not known."""
     others = [code for code in label.split("-") if code != home]
     return others[0] if home and len(others) == 1 and others[0] else UNKNOWN
+
+
+@dataclass(frozen=True, slots=True)
+class Abroad:
+    """What of a routing graph lies behind a state border, seen from the start."""
+
+    beyond: np.ndarray  # node mask: on the other side of a line, however near to it
+    country: list[str]  # per node: the country when it is well behind the line, else ""
+
+    @property
+    def nodes(self) -> np.ndarray:
+        """Node mask: well behind the line (ABROAD_MIN_M)."""
+        return np.array([bool(code) for code in self.country], dtype=bool)
+
+
+def find_abroad(
+    graph: nx.MultiDiGraph | nx.Graph, node_ids: Sequence[int], start_idx: int, start: Coordinate
+) -> Abroad | None:
+    """Sort the nodes by the side of the border they lie on; None when all is at home.
+
+    Nodes joined by ways that meet no line are on the same side, so one of each such group is
+    looked at. A way with both ends at home that gets well abroad in between gets `abroad`, the
+    country, in its data (`graph` must be the planner's own copy).
+    """
+    borders: BorderLines | None = graph.graph.get("borders")
+    if not borders:
+        return None
+    home = graph.graph.get("border_home")
+    n = len(node_ids)
+    index = {node: i for i, node in enumerate(node_ids)}
+    points = np.array([(graph.nodes[v]["x"], graph.nodes[v]["y"]) for v in node_ids], dtype=float)
+    pairs, over = [], []
+    for u, v, data in graph.edges(data=True):
+        if data.get("border"):
+            over.append((u, v, data))
+        else:
+            pairs.append((index[u], index[v]))
+    rows, cols = np.array(pairs, dtype=np.int64).reshape(-1, 2).T
+    joined = scipy.sparse.csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n))
+    groups, group = scipy.sparse.csgraph.connected_components(joined, directed=False)
+
+    on_line = borders.near(points, _ON_LINE_M)
+    at_line = borders.near(points, ABROAD_MIN_M)
+    origin = tuple(points[start_idx]) if not on_line[start_idx] else (start.lon, start.lat)
+    # One node of each group, rather not one next to the line.
+    order = np.argsort(at_line.astype(int) + on_line, kind="stable")
+    _, first = np.unique(group[order], return_index=True)
+    seen = [
+        "" if on_line[i] or group[i] == group[start_idx] and not on_line[start_idx]
+        else borders.country_at(origin, tuple(points[i]), home)
+        for i in order[first].tolist()
+    ]  # fmt: skip
+    assert len(seen) == groups
+    beyond = np.array([bool(code) for code in seen], dtype=bool)[group] & ~on_line
+    country = [
+        seen[g] if is_beyond and not is_near else ""
+        for g, is_beyond, is_near in zip(
+            group.tolist(), beyond.tolist(), at_line.tolist(), strict=True
+        )
+    ]
+    any_way = False
+    for u, v, data in over:
+        if not country[index[u]] and not country[index[v]]:
+            way = edge_linestring(graph, u, v, data)
+            if reached := borders.country_reached(origin, way, home):
+                data["abroad"] = reached
+                any_way = True
+    return Abroad(beyond, country) if any_way or any(country) else None
 
 
 def start_component(

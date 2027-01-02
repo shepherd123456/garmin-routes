@@ -18,7 +18,7 @@ import scipy.sparse.csgraph
 import scipy.spatial
 from sklearn.cluster import DBSCAN, KMeans
 
-from garmin_routes.borders import neighbour, start_component, start_node
+from garmin_routes.borders import Abroad, find_abroad, start_component, start_node
 from garmin_routes.config import (
     MARKED_TRAIL_COST_FACTOR,
     MAX_MIN_PATH_WIDTH_M,
@@ -213,6 +213,8 @@ class _ProfileGraph:
     cost_per_m: float = np.inf
     # CSR position of each edge over a state border -> the countries it joins ("AA-BB").
     edge_border: dict[int, str] = field(default_factory=dict)
+    # Those of them that get well abroad between two ends at home -> the country.
+    edge_abroad: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,7 +426,7 @@ class LoopPlanner:
         self._through_tree: scipy.spatial.cKDTree | None = None
         self._node_green_score: np.ndarray = np.zeros(0, dtype=np.float64)
         self._learned: LearnedModel | None = None
-        self._abroad: np.ndarray | None = None  # node mask; None without a border near by
+        self._abroad: Abroad | None = None  # None when everything is at home
 
     @staticmethod
     def _filter_graph_by_width(
@@ -574,37 +576,20 @@ class LoopPlanner:
         largest = max(components, key=len)
         return graph.subgraph(largest).copy()
 
-    def _nodes_abroad(self, start_idx: int) -> np.ndarray | None:
-        """Mask of the nodes behind a state border: those the start reaches only over it."""
-        borders = self._graph.graph.get("borders")
-        if not borders:
-            return None
-        n = len(self._node_ids)
-        pairs = [
-            (self._node_to_idx[u], self._node_to_idx[v])
-            for u, v, data in self._graph.edges(data=True)
-            if not data.get("border")
-        ]
-        rows, cols = np.array(pairs, dtype=np.int64).reshape(-1, 2).T
-        inland = scipy.sparse.csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n))
-        _, part = scipy.sparse.csgraph.connected_components(inland, directed=False)
-        abroad = part != part[start_idx]
-        for node_id, on_border in self._graph.nodes(data="on_border"):
-            if on_border:
-                abroad[self._node_to_idx[node_id]] = False
-        return abroad if abroad.any() else None
-
     def _border_crossed(
         self, pg: _ProfileGraph, route_nodes: Sequence[int], route_edges: Sequence[int]
     ) -> tuple[str | None, bool]:
         """(country a loop runs into, all its border crossings are paved); None: stays home."""
-        if self._abroad is None or not self._abroad[list(route_nodes)].any():
+        if self._abroad is None:
             return None, False
         over = [e for e in route_edges if e in pg.edge_border]
         if not over:
             return None, False
-        country = neighbour(pg.edge_border[over[0]], self._graph.graph.get("border_home"))
-        return country, not any(pg.edge_unpaved[e] for e in over)
+        behind = (self._abroad.country[i] for i in route_nodes)
+        country = next(filter(None, behind), None) or next(
+            (pg.edge_abroad[e] for e in over if e in pg.edge_abroad), None
+        )
+        return country, country is not None and not any(pg.edge_unpaved[e] for e in over)
 
     def _compute_node_green_scores(self, radius_m: float = _GREEN_SCORE_RADIUS_M) -> np.ndarray:
         """Compute once per graph the green length (m) of edges within radius_m of each node."""
@@ -968,6 +953,7 @@ class LoopPlanner:
         edge_geom_coords: list[list[Coordinate] | None] = [None] * nnz
         edge_canonical: list[tuple[int, int]] = [(0, 0)] * nnz
         edge_border: dict[int, str] = {}
+        edge_abroad: dict[int, str] = {}
 
         for (u_idx, v_idx), (_, data) in best_edges.items():
             pos = edge_idx_map[(u_idx, v_idx)]
@@ -985,6 +971,8 @@ class LoopPlanner:
             edge_canonical[pos] = _canonical_edge(u_idx, v_idx)
             if data.get("border"):
                 edge_border[pos] = data["border"]
+                if data.get("abroad"):
+                    edge_abroad[pos] = data["abroad"]
 
         return _ProfileGraph(
             base_csr=base_csr,
@@ -1005,6 +993,7 @@ class LoopPlanner:
             learned=learned is not None,
             cost_per_m=_typical_cost_per_m(edge_cost_arc, edge_length),
             edge_border=edge_border,
+            edge_abroad=edge_abroad,
         )
 
     def _edge_bearings(self, pg: _ProfileGraph) -> tuple[np.ndarray, np.ndarray]:
@@ -1840,6 +1829,7 @@ class LoopPlanner:
         well lead over a field path next to them.
         """
         assert self._abroad is not None
+        abroad, beyond_line = self._abroad.nodes, self._abroad.beyond
         csr = pg.base_csr
         lengths = scipy.sparse.csr_matrix(
             (np.maximum(pg.edge_length, 0.01), csr.indices, csr.indptr), shape=csr.shape
@@ -1870,7 +1860,7 @@ class LoopPlanner:
                 pos = pg.edge_idx_map[(before, idx)]
                 if pos in pg.edge_border:
                     entry[idx] = pos
-            if entry[idx] >= 0 and self._abroad[idx]:
+            if entry[idx] >= 0 and abroad[idx]:
                 behind.setdefault(int(entry[idx]), []).append(idx)
         ranked = sorted(behind, key=lambda pos: (bool(pg.edge_unpaved[pos]), dist[behind[pos][0]]))
         nearest = []
@@ -1883,15 +1873,17 @@ class LoopPlanner:
             (float(dist[tails[pos]] + pg.edge_length[pos]), int(tails[pos]), int(csr.indices[pos]))
             for pos in pg.edge_border
             if not pg.edge_unpaved[pos]
-            and self._abroad[csr.indices[pos]]
-            and not self._abroad[tails[pos]]
+            and beyond_line[csr.indices[pos]]
+            and not beyond_line[tails[pos]]
         ]
         paved = []
         for so_far, home_end, far_end in sorted(over)[:_BORDER_PAVED_ENTRIES]:
             if so_far > reach_m:
                 break
             beyond, _ = distances(far_end, reach_m - so_far)
-            nodes = np.flatnonzero(np.isfinite(beyond) & self._abroad)
+            nodes = np.flatnonzero(np.isfinite(beyond) & abroad)
+            if not len(nodes):
+                continue
             nodes = turning_points(nodes[np.argsort(beyond[nodes], kind="stable")])
             paved.append(_BorderEntry(nodes, so_far + beyond[nodes], (home_end, far_end)))
         return nearest, paved
@@ -2129,7 +2121,7 @@ class LoopPlanner:
         self._prepare_for_area(start, pad_m, min_path_width_m, avoid_soft_surfaces)
         start_idx = self._start_idx(start)
         start_coord = self._node_coords[start_idx]
-        self._abroad = self._nodes_abroad(start_idx)
+        self._abroad = find_abroad(self._graph, self._node_ids, start_idx, start)
         if width_limited:
             snap_m = haversine(start, start_coord)
             if snap_m > _START_SNAP_MAX_M:
