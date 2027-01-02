@@ -350,13 +350,22 @@ class BorderSource:
         return found
 
 
-def require_known(borders: BorderLines | None, country: str | None) -> None:
+def require_known(borders: BorderLines | None, country: str | None, start: Coordinate) -> None:
     """Refuse to plan when the borders are not known and an external one may be near.
 
-    Only a start in a country without an external land border may go on (with a warning).
+    Only a start in a country without an external land border may go on (with a warning). The
+    code comes from the client and may be another country's (the search filter's, when the start
+    was clicked in the map), so the start must also lie where that country is.
     """
-    if borders is None and (country or "").strip().upper() not in rules.INNER_STATES:
-        raise RoutingError(BORDERS_REQUIRED)
+    if borders is not None:
+        return
+    code = (country or "").strip().upper()
+    box = rules.INNER_STATE_BOXES.get(code) if code in rules.INNER_STATES else None
+    if box is not None:
+        west, south, east, north = box
+        if west <= start.lon <= east and south <= start.lat <= north:
+            return
+    raise RoutingError(BORDERS_REQUIRED)
 
 
 def load_map(
@@ -541,15 +550,22 @@ def start_node(
     borders: BorderLines | None = graph.graph.get("borders")
     if not borders:
         return nearest[0]
-    ways = [
-        shapely.LineString([(start.lon, start.lat), (graph.nodes[n]["x"], graph.nodes[n]["y"])])
-        for n in nearest
-    ]
-    met = borders.crossed(ways)
-    for i, node in enumerate(nearest):
-        if i not in met:
-            return node
-    if all(line.internal for line in met[0]):
+    first: list[BorderLine] = []  # the borders on the way to the nearest node
+    for at in range(0, len(nearest), 200):  # the first few nearly always decide
+        some = nearest[at : at + 200]
+        met = borders.crossed(
+            [
+                shapely.LineString(
+                    [(start.lon, start.lat), (graph.nodes[n]["x"], graph.nodes[n]["y"])]
+                )
+                for n in some
+            ]
+        )
+        for i, node in enumerate(some):
+            if i not in met:
+                return node
+        first = first or met[0]
+    if all(line.internal for line in first):
         return nearest[0]
     raise RoutingError(START_BEHIND_BORDER)
 

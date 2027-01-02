@@ -123,7 +123,9 @@ likely unwelcome stays and costs four times as much (`restricted`).
   states may be crossed anywhere. Any other border, or one with an unknown side, may be crossed
   only where the line is met within 50 m of a crossing point tagged as open to walkers (`foot`;
   an untagged one counts as closed). When the borders cannot be found out, a job goes on only in
-  a country without an external land border (`rules.INNER_STATES`), elsewhere it fails. All other
+  a country without an external land border (`rules.INNER_STATES`) and only when the start also
+  lies in that country's rough box (`rules.INNER_STATE_BOXES`; the web sends the country of the
+  search filter, also for a start clicked elsewhere), otherwise it fails. All other
   ways over it are removed for every profile, and the checker (`border_crossing`) judges the
   finished loop again. Opening hours and travel documents are not checked. When a border within
   the radius can be crossed, the map comes from Overpass, because a country's tiles end at its
@@ -136,6 +138,12 @@ likely unwelcome stays and costs four times as much (`restricted`).
   when it is more than 15 m behind the line (`ABROAD_MIN_M`): a path that weaves along a border is
   at home. When there is no such loop, `warnings` in `routes.geojson` says why. If the borders cannot
   be found out, the job goes on with a warning. `GARMIN_ROUTES_BORDERS=0` switches all this off.
+- **Start.** The start must be within 300 m of a street, measured to the street itself. Loops are
+  planned in the connected part of the map the start is at, for every length in the nearest one
+  that has enough streets for it; a part counts as behind a border only when all its junctions
+  are. Loops start at a junction: when it is over 100 m from the chosen start, `warnings` says so.
+  `garmin-routes` never moves its start or places over an external border, leaves out places
+  without a permitted way there and back, and refuses a route that breaks a hard rule.
 - **Small loops.** A small loop is a stretch after which the track comes back within 25 m of
   itself on the same level: always when shorter than 1 km, up to a quarter of the loop when it
   is thin (there and back along the same street or its other pavement). Coming near counts after
