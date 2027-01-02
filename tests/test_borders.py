@@ -41,9 +41,10 @@ from garmin_routes.config import LoopProfile
 from garmin_routes.exceptions import OverpassError, RoutingError
 from garmin_routes.geometry import haversine
 from garmin_routes.loops import LoopPlanner, LoopResult
-from garmin_routes.models import Coordinate
+from garmin_routes.models import Coordinate, Waypoint
 from garmin_routes.osm import enrich_graph_attributes
 from garmin_routes.route_check import BORDER_CROSSING, check_route, hard_violations
+from garmin_routes.routing import RoutePlanner
 
 N = 21
 BORDER_ROW = 12.5  # home: rows 0-12, abroad: rows 13-20
@@ -321,6 +322,42 @@ def test_the_start_never_moves_over_the_border() -> None:
     assert planner._node_ids[planner._start_idx(start)] == nid(12, 10)
     with pytest.raises(RoutingError):
         start_node(planner._graph, start, [nid(13, 10)])
+
+
+# ---------------------------------------------------------------- garmin-routes (waypoints)
+
+
+def _near_the_line(*countries: str) -> nx.MultiDiGraph:
+    """The start below is 10 m from home's side of the line; the nearest junction is abroad."""
+    return apply_borders(_grid(), BorderLines([_line(*countries, row=12.8)]), "sk")
+
+
+NEAR_THE_LINE = _coord(12.7, 10)
+
+
+def test_a_route_through_places_never_starts_or_goes_behind_an_external_border() -> None:
+    graph = _near_the_line("SK", "UA")
+    places = [Waypoint("abroad", _coord(18, 12)), Waypoint("home", _coord(5, 12))]
+    route = RoutePlanner(graph).build_route(NEAR_THE_LINE, places)
+    assert [w.name for w in route.waypoints[1:]] == ["home"]
+    assert route.length_m > 1000
+    assert max(p.lat for p in route.track) < _coord(12.8, 0).lat
+    with pytest.raises(RoutingError, match="nevede povolená cesta"):
+        RoutePlanner(graph).build_route(NEAR_THE_LINE, places[:1])
+
+
+def test_a_route_through_places_may_cross_an_internal_border() -> None:
+    graph = _near_the_line("SK", "CZ")
+    route = RoutePlanner(graph).build_route(NEAR_THE_LINE, [Waypoint("x", _coord(18, 12))])
+    assert route.track[0].lat < _coord(12.8, 0).lat < max(p.lat for p in route.track)
+
+
+def test_a_route_that_breaks_a_hard_rule_is_refused() -> None:
+    """Crossings left in the map, as if apply_borders had missed them."""
+    graph = _grid()
+    graph.graph["borders"] = BorderLines([_line("SK", "UA")])
+    with pytest.raises(RoutingError, match=BORDER_CROSSING):
+        RoutePlanner(graph).build_route(START, [Waypoint("x", _coord(18, 12))])
 
 
 def test_an_old_border_cache_is_asked_again_but_kept_when_that_fails(tmp_path: Path) -> None:
@@ -697,6 +734,11 @@ def test_no_box_of_an_inner_state_comes_near_an_external_border() -> None:
         for name, (lon, lat) in EXTERNAL_BORDERS.items():
             nearest = Coordinate(min(max(lat, south), north), min(max(lon, west), east))
             assert haversine(nearest, Coordinate(lat, lon)) > 100_000, (code, name)
+
+
+def test_a_job_tells_the_runner_that_the_loop_starts_further_away(tmp_path: Path) -> None:
+    geojson, _ = _run_job(tmp_path, _Loader(), _answer(), start=_coord(7, -2))
+    assert len(geojson.warnings) == 1 and "začíná až na křižovatce" in geojson.warnings[0]
 
 
 def test_a_job_far_from_any_border_is_unchanged(tmp_path: Path) -> None:

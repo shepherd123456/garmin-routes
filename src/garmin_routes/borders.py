@@ -550,15 +550,22 @@ def start_node(
     borders: BorderLines | None = graph.graph.get("borders")
     if not borders:
         return nearest[0]
-    ways = [
-        shapely.LineString([(start.lon, start.lat), (graph.nodes[n]["x"], graph.nodes[n]["y"])])
-        for n in nearest
-    ]
-    met = borders.crossed(ways)
-    for i, node in enumerate(nearest):
-        if i not in met:
-            return node
-    if all(line.internal for line in met[0]):
+    first: list[BorderLine] = []  # the borders on the way to the nearest node
+    for at in range(0, len(nearest), 200):  # the first few nearly always decide
+        some = nearest[at : at + 200]
+        met = borders.crossed(
+            [
+                shapely.LineString(
+                    [(start.lon, start.lat), (graph.nodes[n]["x"], graph.nodes[n]["y"])]
+                )
+                for n in some
+            ]
+        )
+        for i, node in enumerate(some):
+            if i not in met:
+                return node
+        first = first or met[0]
+    if all(line.internal for line in first):
         return nearest[0]
     raise RoutingError(START_BEHIND_BORDER)
 

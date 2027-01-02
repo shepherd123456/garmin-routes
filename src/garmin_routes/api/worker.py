@@ -505,6 +505,7 @@ def execute_job(
             raise RoutingError("No loops could be generated within the requested tolerance.")
 
         warnings = [BORDERS_UNKNOWN] if borders_failed else []
+        warnings += getattr(planner, "notes", [])
         far = [r for r in results if r.profile == LoopProfile.FAR]
         if borders and LoopProfile.FAR in profiles and not any(r.crosses_border for r in far):
             reach_m = 0.5 * request.max_km * 1000.0 * (1.0 + request.tolerance)

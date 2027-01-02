@@ -323,6 +323,8 @@ def main(
             click.echo("No loops could be generated within the requested tolerance.", err=True)
         sys.exit(1)
 
+    for note in planner.notes:
+        click.echo(note, err=True)
     learned_used = sum(r.learned_items_used for r in results)
     if learned_used:
         click.echo(learning_used_hint(learned_used))
