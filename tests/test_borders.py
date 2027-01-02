@@ -39,6 +39,7 @@ from garmin_routes.borders import (
 )
 from garmin_routes.config import LoopProfile
 from garmin_routes.exceptions import OverpassError, RoutingError
+from garmin_routes.geometry import haversine
 from garmin_routes.loops import LoopPlanner, LoopResult
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import enrich_graph_attributes
@@ -580,7 +581,12 @@ class _Loader:
 
 
 def _run_job(
-    tmp_path: Path, loader: _Loader, answer: dict | None, country: str = "sk", error: str = ""
+    tmp_path: Path,
+    loader: _Loader,
+    answer: dict | None,
+    country: str | None = "sk",
+    error: str = "",
+    start: Coordinate = START,
 ) -> Any:
     def fetch(_query: str) -> dict:
         if answer is None:
@@ -591,7 +597,7 @@ def _run_job(
     execute_job(
         job_id="job1",
         request=JobCreateRequest(
-            start=StartPoint(lat=START.lat, lon=START.lon, label="Start", country_code=country),
+            start=StartPoint(lat=start.lat, lon=start.lon, label="Start", country_code=country),
             min_km=3.0,
             max_km=3.0,
             steps=1,
@@ -662,6 +668,35 @@ def test_a_job_that_cannot_find_the_border_goes_on_only_in_an_inner_country(
     BorderSource._failed.clear()
     geojson, _ = _run_job(tmp_path / "cz", loader, None, country="cz")
     assert geojson.warnings == [BORDERS_UNKNOWN]
+
+
+@pytest.mark.parametrize("country", ["cz", "CZ ", "de", "xx", "", None])
+def test_a_start_clicked_by_an_external_border_is_refused_whatever_country_is_sent(
+    tmp_path: Path, country: str | None
+) -> None:
+    """The web sends the search filter's country, also for a start clicked in the east of SK."""
+    loader = _Loader(tiles=False)
+    _run_job(
+        tmp_path, loader, None, country=country, error="hranice", start=Coordinate(48.5, 22.0)
+    )
+    assert loader.sources == []
+
+
+# Where the external land borders come nearest to the inner states (one decimal is enough).
+EXTERNAL_BORDERS = {
+    "SK-HU-UA": (22.1, 48.4), "PL-UA": (22.5, 49.1), "PL-BY": (23.2, 52.3),
+    "PL-RU": (19.6, 54.4), "HU-RS": (18.8, 45.9), "HR-BA": (15.7, 45.0), "HR-BA-N": (17.0, 45.2),
+    "HR-ME": (18.4, 42.5), "IT-SM": (12.4, 43.9), "IT-VA": (12.4, 41.9), "FR-MC": (7.4, 43.7),
+    "FR-AD": (1.7, 42.6), "ES-AD": (1.4, 42.4), "ES-GI": (-5.3, 36.2), "NO-RU": (28.9, 69.0),
+}  # fmt: skip
+
+
+def test_no_box_of_an_inner_state_comes_near_an_external_border() -> None:
+    assert set(rules.INNER_STATE_BOXES) == rules.INNER_STATES
+    for code, (west, south, east, north) in rules.INNER_STATE_BOXES.items():
+        for name, (lon, lat) in EXTERNAL_BORDERS.items():
+            nearest = Coordinate(min(max(lat, south), north), min(max(lon, west), east))
+            assert haversine(nearest, Coordinate(lat, lon)) > 100_000, (code, name)
 
 
 def test_a_job_far_from_any_border_is_unchanged(tmp_path: Path) -> None:

@@ -272,7 +272,7 @@ def main(
             borders = BorderSource(get_cache_dir()).load(
                 resolved.coord, query_radius_m(effective_radius, max_km, tolerance)
             )
-            require_known(borders, home)
+            require_known(borders, home, resolved.coord)
             if borders is None:
                 click.echo(BORDERS_UNKNOWN, err=True)
         loader = LoopMapLoader()

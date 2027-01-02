@@ -120,7 +120,9 @@ likely unwelcome stays and costs four times as much (`restricted`).
   states may be crossed anywhere. Any other border, or one with an unknown side, may be crossed
   only where the line is met within 50 m of a crossing point tagged as open to walkers (`foot`;
   an untagged one counts as closed). When the borders cannot be found out, a job goes on only in
-  a country without an external land border (`rules.INNER_STATES`), elsewhere it fails. All other
+  a country without an external land border (`rules.INNER_STATES`) and only when the start also
+  lies in that country's rough box (`rules.INNER_STATE_BOXES`; the web sends the country of the
+  search filter, also for a start clicked elsewhere), otherwise it fails. All other
   ways over it are removed for every profile, and the checker (`border_crossing`) judges the
   finished loop again. Opening hours and travel documents are not checked. When a border within
   the radius can be crossed, the map comes from Overpass, because a country's tiles end at its

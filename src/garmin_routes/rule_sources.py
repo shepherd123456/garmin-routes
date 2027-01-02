@@ -487,6 +487,10 @@ RULE_SOURCES: dict[str, RuleSource] = {
         "Státy, které na souši sousedí jen se zeměmi Schengenu (náš výběr ze seznamu). Jen tady "
         "smí plánování pokračovat, když se poloha hranic nedá zjistit.",
     ),
+    "rules.INNER_STATE_BOXES": own(
+        "Hrubé obdélníky těchto států (jen evropská pevnina). Kód země poslaný se startem platí, "
+        "jen když start leží v obdélníku; každý je přes 100 km od nejbližší vnější hranice."
+    ),
     "rules.BORDER_CONTROL_BARRIERS": RuleSource(
         ("schengen_borders_code_5", "osm_border_control"),
         "Vnější hranice jen na hraničním přechodu, u kterého mapa výslovně povoluje "

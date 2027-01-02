@@ -91,7 +91,7 @@ def main(
         graph = OsmGraphLoader().load(start_coord, radius, cache_path)
         if borders_enabled():
             borders = BorderSource(get_cache_dir()).load(start_coord, radius)
-            require_known(borders, None)
+            require_known(borders, None, start_coord)
             graph = apply_borders(graph, borders)
         click.echo(f"Graf: {graph.number_of_nodes()} uzlu, {graph.number_of_edges()} hran")
         planner = RoutePlanner(graph)

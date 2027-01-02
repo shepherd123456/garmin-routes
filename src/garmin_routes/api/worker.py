@@ -372,7 +372,7 @@ def execute_job(
             borders = border_source.load(
                 start_coord, query_radius_m(radius_m, request.max_km, request.tolerance)
             )
-            require_known(borders, request.start.country_code)
+            require_known(borders, request.start.country_code, start_coord)
         borders_failed = border_source is not None and borders is None
         # A country's tiles end at its border: a loop over it needs the map of both sides.
         border_reach_m = 0.5 * request.max_km * 1000.0 * (1.0 + request.tolerance)
