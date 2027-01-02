@@ -82,7 +82,8 @@ class GeocodeService:
             # An address typed a little differently than the map has it (a Czech spelling of a
             # Slovak street) finds nothing: ask again without the house number, then for the
             # place alone, so the runner gets the town and sets the start by a click in the map.
-            for attempt in looser_queries(query):
+            approximate = False
+            for index, attempt in enumerate(looser_queries(query)):
                 if self._last_request_ts is not None and self._min_interval_s > 0:
                     elapsed = time.monotonic() - self._last_request_ts
                     if elapsed < self._min_interval_s:
@@ -90,6 +91,7 @@ class GeocodeService:
                 self._last_request_ts = time.monotonic()
                 raw_results = geocoder.search(attempt, limit=5)
                 if raw_results:
+                    approximate = index > 0
                     break
 
             candidates = [
@@ -98,6 +100,7 @@ class GeocodeService:
                     lat=item.coord.lat,
                     lon=item.coord.lon,
                     country_code=item.country_code,
+                    approximate=approximate,
                 )
                 for item in raw_results[:5]
             ]

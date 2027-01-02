@@ -724,6 +724,11 @@ export interface components {
             lon: number;
             /** Country Code */
             country_code?: string | null;
+            /**
+             * Approximate
+             * @default false
+             */
+            approximate: boolean;
         };
         /** GeocodeRequest */
         GeocodeRequest: {

@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback } from "react"
+import { useJobEvents } from "@kit"
 import { jobEventsUrl, type JobStatus } from "@/lib/api"
 import { queryKeys, useJobStatusQuery } from "@/lib/queries"
 import { isNotFoundError } from "../utils"
@@ -35,49 +36,31 @@ export function useJobProgress(jobId: string | undefined): UseJobProgressResult 
   const queryClient = useQueryClient()
   const statusQuery = useJobStatusQuery(jobId)
   const { refetch } = statusQuery
-  const [retryTick, setRetryTick] = useState(0)
 
   const currentState = statusQuery.data?.state
   const isTerminal = currentState === "done" || currentState === "error"
   const isNotFound = isNotFoundError(statusQuery.error)
 
-  useEffect(() => {
-    if (!jobId || isTerminal || isNotFound || typeof EventSource === "undefined") {
-      return
-    }
-
-    const source = new EventSource(jobEventsUrl(jobId))
-    let reconnect: ReturnType<typeof setTimeout> | undefined
-
-    const handlePayload = (event: MessageEvent<string>) => {
-      const next = parseJobStatusEvent(event.data)
-      if (!next) return
-      queryClient.setQueryData(queryKeys.jobStatus(jobId), next)
-      if (next.state === "done" || next.state === "error") {
-        source.close()
-      }
-    }
-
-    source.onmessage = handlePayload
-    source.addEventListener("status", handlePayload)
-    source.onerror = () => {
-      source.close()
-      void refetch()
-      // The job may still be running (server restart, sleep, a dropped connection): listen
-      // again after a pause, so the page never stays on "running" for good.
-      reconnect = setTimeout(() => setRetryTick((prev) => prev + 1), RECONNECT_DELAY_MS)
-    }
-
-    return () => {
-      source.close()
-      clearTimeout(reconnect)
-    }
-  }, [jobId, isTerminal, isNotFound, retryTick, queryClient, refetch])
+  const { retry: reconnect } = useJobEvents<JobStatus>(
+    jobId && !isTerminal && !isNotFound ? jobEventsUrl(jobId) : null,
+    {
+      events: ["status"],
+      parse: parseJobStatusEvent,
+      isDone: (next) => next.state === "done",
+      isError: (next) => next.state === "error",
+      onEvent: (next) => {
+        if (jobId) queryClient.setQueryData(queryKeys.jobStatus(jobId), next)
+      },
+      onDisconnect: () => void refetch(),
+      // The job may still be running (server restart, sleep): try again after a fixed pause.
+      reconnect: { baseMs: RECONNECT_DELAY_MS, maxMs: RECONNECT_DELAY_MS },
+    },
+  )
 
   const retry = useCallback(() => {
-    setRetryTick((prev) => prev + 1)
+    reconnect()
     void refetch()
-  }, [refetch])
+  }, [reconnect, refetch])
 
   return {
     status: statusQuery.data,

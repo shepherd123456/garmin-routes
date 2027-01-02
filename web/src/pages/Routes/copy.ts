@@ -1,3 +1,4 @@
+import { plural } from "@kit"
 import type { RouteStatus } from "@/lib/api"
 
 export const ROUTES_COPY = {
@@ -34,7 +35,7 @@ export const ROUTES_COPY = {
   },
   loadFailed: "Seznam tras se nepodařilo načíst.",
   waitingBanner: (count: number) =>
-    count === 1 ? "Čeká na záznam: 1 trasa" : `Čeká na záznam: ${count} tras`,
+    `Čeká na záznam: ${count} ${plural(count, "trasa", "trasy", "tras")}`,
   waitingBannerHint: "Po doběhu nahraj soubor z Garminu a trasa se vyhodnotí.",
 } as const
 

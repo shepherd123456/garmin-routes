@@ -82,6 +82,7 @@ describe("GeneratePage", () => {
         lat: 49.5938,
         lon: 17.2509,
         country_code: "cz",
+        approximate: false,
       },
     ])
     const statusSpy = vi.spyOn(api, "fetchDataStatus").mockResolvedValue({
@@ -202,6 +203,7 @@ describe("GeneratePage", () => {
         lat: 48.2082,
         lon: 16.3738,
         country_code: "at",
+        approximate: false,
       },
     ])
     vi.spyOn(api, "fetchDataStatus").mockResolvedValue({ countries: [] })

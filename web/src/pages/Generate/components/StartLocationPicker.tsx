@@ -80,6 +80,11 @@ export function StartLocationPicker({
           <p className="text-xs font-medium text-muted-foreground">
             {copy.generate.start.resultsHeading}
           </p>
+          {candidates[0].approximate && (
+            <p className="text-xs" role="status">
+              {copy.generate.start.approximateHint}
+            </p>
+          )}
           <ul className="divide-y rounded-lg border">
             {candidates.map((candidate, index) => {
               const isSelected =

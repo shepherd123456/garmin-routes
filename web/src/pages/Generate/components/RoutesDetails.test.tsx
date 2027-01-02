@@ -92,7 +92,7 @@ describe("RoutesDetails", () => {
     renderRoutesDetails()
 
     expect(
-      await screen.findByText("Čeká na záznam: 2 tras"),
+      await screen.findByText("Čeká na záznam: 2 trasy"),
     ).toBeInTheDocument()
     // The status chip sits on the card; the same words also label a filter button.
     expect(screen.getByTestId("route-card-job1-nature-1")).toHaveTextContent(
