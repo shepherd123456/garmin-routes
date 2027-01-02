@@ -360,6 +360,41 @@ def require_known(borders: BorderLines | None, country: str | None) -> None:
         raise RoutingError(BORDERS_REQUIRED)
 
 
+def load_map(
+    loader: Any,
+    borders: BorderLines | None,
+    center: Coordinate,
+    radius_m: int,
+    reach_m: float,
+    country: str | None,
+    progress_cb: Callable[[str, float, str], None] | None = None,
+) -> tuple[nx.MultiDiGraph, bool]:
+    """The map around a start and whether it has both sides of every border that may be crossed.
+
+    A country's tiles end at its border. Within reach (reach_m) of one that may be crossed the
+    map is put together from the tiles of all the countries there; when one of them is not
+    ready, the surroundings come from Overpass. Nowhere else does a second country matter.
+    """
+    options = {"center": center, "radius_m": radius_m, "country_code": country,
+               "progress_cb": progress_cb}  # fmt: skip
+    if borders is None or not borders.crossable(center, reach_m):
+        graph, _ = loader.load(source="auto", **options)
+        return graph, True
+    there = {(country or "").strip().upper()}
+    for line in borders.within(center, radius_m):
+        if line.internal or borders.has_open_control:
+            there |= line.countries
+    ready = all(loader.tiles_ready(code) for code in sorted(there))
+    if not ready:
+        try:
+            graph, _ = loader.load(source="overpass", **options)
+            return graph, True
+        except Exception:  # noqa: BLE001 - the home side alone is better than nothing
+            logger.warning("No map of the other side of the border", exc_info=True)
+    graph, _ = loader.load(source="auto", neighbours=True, **options)
+    return graph, ready
+
+
 def query_radius_m(radius_m: int, max_km: float, tolerance: float) -> int:
     """How far to look for borders: as far as the planner may route, whatever the map radius."""
     return max(int(radius_m), round(0.65 * max_km * 1000.0 * (1.0 + tolerance)))
@@ -557,6 +592,11 @@ def start_node(
 BORDERS_UNKNOWN = (
     "Polohu státní hranice se nepodařilo zjistit. Pokud je blízko, ověř si, že ji trasa "
     "nepřekračuje mimo hraniční přechod, nebo zkus úlohu za chvíli znovu."
+)
+
+OTHER_SIDE_MISSING = (
+    "Mapu za hranicí se nepodařilo získat, okruhy přes hranici proto mohou chybět. "
+    "Zkus to za chvíli znovu."
 )
 
 BORDERS_REQUIRED = (

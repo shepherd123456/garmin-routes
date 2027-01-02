@@ -104,7 +104,10 @@ likely unwelcome stays and costs four times as much (`restricted`).
   ways over it are removed for every profile, and the checker (`border_crossing`) judges the
   finished loop again. Opening hours and travel documents are not checked. When a border within
   the radius can be crossed, the map comes from Overpass, because a country's tiles end at its
-  border. `far` then offers a loop over the border for every length for which one passes the
+  border. `garmin-loops`
+  first puts the tiles of all the countries there together (`borders.load_map`) and asks Overpass
+  only when one of them is not ready; the analysis of a run takes the tiles of every ready country
+  the run touches. `far` then offers a loop over the border for every length for which one passes the
   other rules (`crosses_border` = the neighbour's ISO code, `?` when unknown), preferably on a
   paved way. A place is abroad by the borders on the straight line to it from the start, and only
   when it is more than 15 m behind the line (`ABROAD_MIN_M`): a path that weaves along a border is
