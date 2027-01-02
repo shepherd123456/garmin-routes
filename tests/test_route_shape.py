@@ -665,6 +665,24 @@ def test_the_mouth_of_a_slip_road_is_only_made_expensive() -> None:
     assert graph[1][2][0].get("restricted") is True
 
 
+def test_the_mouth_of_a_slip_road_leaves_the_rest_of_the_street_alone() -> None:
+    street = ([_pt(j, 0, j) for j in range(1, 8)], {"highway": "tertiary"})
+    sides = [([_pt(j, 0, j), _pt(20 + j, 1, j)], {"highway": "footway"}) for j in range(1, 8)]
+    # One slip road ends at the junction 3, another between the junctions 5 and 6.
+    street[0].insert(5, _pt(55, 0, 5.5))
+    slips = [
+        ([_pt(10, -2, 3), _pt(3, 0, 3)], {"highway": "motorway_link"}),
+        ([_pt(11, -2, 5.5), _pt(55, 0, 5.5)], {"highway": "motorway_link"}),
+    ]
+    motor = [m for slip in slips for m in motor_nodes_of_way(*slip)]
+    graph = build_graph([street, *sides], features=MapFeatures(motor_nodes=motor))
+    marked = {
+        tuple(sorted((u, v))) for u, v, d in graph.edges(data=True)
+        if d.get("restricted") and d["highway"] == "tertiary"
+    }
+    assert marked == {(2, 3), (3, 4), (5, 6)}
+
+
 def test_motorways_cut_footways_in_a_map_read_from_a_file(tmp_path: Path) -> None:
     nodes = {1: (-1, 0), 2: (1, 0), 10: (0, -2), 11: (0, 0), 12: (0, 2), 3: (-1, 1), 4: (1, 1)}
     ways = [

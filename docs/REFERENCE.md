@@ -102,8 +102,8 @@ likely unwelcome stays and costs four times as much (`restricted`).
   version 4 do not hold that tag, there the rule starts with their next rebuild). A way
   is cut where a motorway runs through its node on the same level; a motorway slip road may be
   crossed at a marked crossing or signals within 40 m; trunk roads are crossed anywhere (the
-  owner's decision). Footbridges and underpasses stay. The mouth of a motorway slip road on an
-  ordinary street is restricted.
+  owner's decision). Footbridges and underpasses stay. The stretch of an ordinary street
+  between two junctions that touches the mouth of a motorway slip road is restricted.
 - **State borders.** `borders.py` asks Overpass once per start and radius where the state
   borders (`admin_level=2`) and the crossing points (`barrier=border_control`) are, and caches
   the answer beside the maps, also when it is "no border here", for 30 days. A border between two Schengen

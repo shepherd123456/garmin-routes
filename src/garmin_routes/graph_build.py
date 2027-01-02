@@ -324,8 +324,9 @@ def build_graph(
         a.geom for a in features.areas if rules.area_access(a.tags) == rules.RESTRICTED
     ]
 
-    # Per way: its nodes under their final ids, and which of them cut the way.
-    usable: list[tuple[WayNodes, dict[str, str], list[bool], bool]] = []
+    # Per way: its nodes under their final ids, which of them cut the way and which are the
+    # mouth of a slip road.
+    usable: list[tuple[WayNodes, dict[str, str], list[bool], list[bool]]] = []
     open_ways = [(nodes, tags) for nodes, tags in ways if rules.way_access(tags) != rules.CLOSED]
     # Closed ways count too: a bridge goes on where walkers may not. Only where some open way
     # is on the structure does anything need keeping apart.
@@ -344,16 +345,15 @@ def build_graph(
         joins = rules.joins_levels(tags)
         final: WayNodes = []
         cut: list[bool] = []
-        restricted = rules.way_access(tags) == rules.RESTRICTED
+        mouth: list[bool] = []
         for nid, lon, lat in nodes:
             cut.append(nid in barrier_blocked or level in motor_blocked.get(nid, ()))
-            if (nid, level) in motor_mouths:
-                restricted = True
+            mouth.append((nid, level) in motor_mouths)
             structure = mid_levels.get(nid)
             if structure is not None and level not in structure and not joins:
                 nid = level_node_id(nid, level)
             final.append((nid, lon, lat))
-        usable.append((final, tags, cut, restricted))
+        usable.append((final, tags, cut, mouth))
 
     node_counts: Counter[int] = Counter()
     for nodes, _, cut, _ in usable:
@@ -363,7 +363,7 @@ def build_graph(
             node_counts[nid] += 2 if is_cut else 1
 
     segments: list[tuple[WayNodes, dict[str, Any], bool]] = []  # nodes, attrs, through areas
-    for nodes, tags, cut, restricted in usable:
+    for nodes, tags, cut, mouth in usable:
         split_indices = [0]
         for idx in range(1, len(nodes) - 1):
             if node_counts[nodes[idx][0]] > 1:
@@ -373,7 +373,7 @@ def build_graph(
         edge_attrs: dict[str, Any] = {k: tags[k] for k in KEEP_WAY_KEYS if tags.get(k) is not None}
         if tags.get("way_id") is not None:
             edge_attrs["way_id"] = int(tags["way_id"])
-        if restricted:
+        if rules.way_access(tags) == rules.RESTRICTED:
             edge_attrs["restricted"] = True
         through_areas = rules.passes_through_areas(tags)
 
@@ -388,7 +388,9 @@ def build_graph(
                 last = Coordinate(lat=seg[-1][2], lon=seg[-1][1])
                 if haversine(center, first) > pad_m and haversine(center, last) > pad_m:
                     continue
-            segments.append((seg, edge_attrs, through_areas))
+            # Only the stretch that touches the mouth, not the whole street.
+            attrs = {**edge_attrs, "restricted": True} if any(mouth[i0 : i1 + 1]) else edge_attrs
+            segments.append((seg, attrs, through_areas))
 
     lines = np.array(
         [shapely.LineString([(lon, lat) for _, lon, lat in seg]) for seg, _, _ in segments],
