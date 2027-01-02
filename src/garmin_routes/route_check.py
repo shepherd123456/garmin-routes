@@ -224,17 +224,25 @@ def _short_laps(
     levels: np.ndarray | None,
     water: WaterIndex | None,
 ) -> list[SmallLoop]:
-    """Laps of SHORT_LAP_MIN_M to SELF_MIN_GAP_M that end at the very point they began."""
+    """Laps of SHORT_LAP_MIN_M to SELF_MIN_GAP_M that end at the very point they began.
+
+    The same place under a bridge is another point. A point is on the level the track comes on
+    and on the one it leaves on: steps or a ramp may lead back to the junction.
+    """
     if levels is None or len(levels) != len(xy):
         levels = np.zeros(len(xy), dtype=np.int64)
     laps: list[SmallLoop] = []
     seen: dict[tuple[float, float, int], int] = {}
     after = 0  # laps do not overlap: the next one begins where the last one ended, or later
-    points = zip(xy[:, 0].tolist(), xy[:, 1].tolist(), levels.tolist(), strict=True)
-    for j, key in enumerate(points):
-        i = seen.get(key)
-        seen[key] = j
-        if i is None or i < after:
+    leaving = np.append(levels[1:], levels[-1:])
+    points = zip(
+        xy[:, 0].tolist(), xy[:, 1].tolist(), levels.tolist(), leaving.tolist(), strict=True
+    )
+    for j, (px, py, level_in, level_out) in enumerate(points):
+        keys = ((px, py, level_in), (px, py, level_out))
+        i = max(seen.get(key, -1) for key in keys)
+        seen.update(dict.fromkeys(keys, j))
+        if i < after:
             continue
         length = float(cum[j] - cum[i])
         if not SHORT_LAP_MIN_M <= length < SELF_MIN_GAP_M:

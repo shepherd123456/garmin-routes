@@ -1098,8 +1098,18 @@ def test_an_ordinary_crossing_is_no_short_lap() -> None:
     # Down a ramp and under the bridge, at the same place on another level.
     lap = [(2000, 500), (2025, 500), (2025, 525), (2000, 525), (2000, 500)]
     levels = np.zeros(len(_with(lap)), dtype=np.int64)
-    levels[2] = 1
+    levels[2:4] = 1  # over the bridge: on it before the shared place and after
     assert find_small_loops(_with(lap), levels=levels) == []
+
+
+@pytest.mark.parametrize("raised", [2, 6], ids=["comes up first", "comes back over them"])
+def test_a_short_lap_back_over_steps_is_seen(raised: int) -> None:
+    # The same junction, reached once along the street and once over raised steps.
+    lap = [(2000, 500), (2025, 500), (2025, 525), (2000, 525), (2000, 500)]
+    levels = np.zeros(len(_with(lap)), dtype=np.int64)
+    levels[raised] = 1
+    (found,) = find_small_loops(_with(lap), levels=levels)
+    assert found.length_m == pytest.approx(100.0)
 
 
 def test_a_spur_there_and_back_is_a_small_loop_except_on_far_loops() -> None:
