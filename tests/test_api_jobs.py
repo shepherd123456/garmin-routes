@@ -76,6 +76,8 @@ def test_health_check(tmp_path: Path) -> None:
     assert resp.status_code == 200
     assert resp.json() == {
         "status": "ok",
+        "app": "garmin_routes",
+        "version": "0.1.0",
         "public": False,
         "llm": False,
         "ai_review": False,

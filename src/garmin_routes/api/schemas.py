@@ -4,7 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from app_kit.web import Health
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ProfileName = Literal["nature", "mixed", "far"]
 Terrain = Literal["any", "flat", "hilly"]
@@ -12,8 +13,14 @@ JobState = Literal["queued", "running", "done", "error"]
 TileCacheState = Literal["missing", "ready", "building", "error"]
 
 
-class HealthResponse(BaseModel):
-    status: Literal["ok"] = "ok"
+class HealthResponse(Health):
+    """The shared answer of /api/health (status, app, version) with the fields the web app reads.
+
+    A subclass instead of app_kit's health_router: its `extra` fields would be missing in the API
+    schema the web types come from, and an unset carto_key would be left out instead of null.
+    """
+
+    model_config = ConfigDict(extra="ignore")
     # Lets the web app hide what public mode switches off.
     public: bool = False
     # The AI gate is configured, so own notes can be turned into a suggested answer.

@@ -32,6 +32,9 @@ from garmin_routes.learning.advisor import GateAdvisor
 
 logger = logging.getLogger(__name__)
 
+APP_NAME = "garmin_routes"  # as in scope.yaml
+
+
 def _default_gate(settings: Settings) -> Gate | None:
     """The AI gate client, or None without an address (and always in public mode)."""
     if settings.public_mode or not settings.ai_gate_url.strip():
@@ -166,7 +169,9 @@ def create_app(
     )
     def health_check() -> HealthResponse:
         return HealthResponse(
-            status="ok",
+            app=APP_NAME,
+            # A stranger in public mode has no use for it.
+            version=None if resolved_settings.public_mode else app.version,
             public=resolved_settings.public_mode,
             llm=app.state.note_advisor is not None,
             ai_review=app.state.route_reviewer is not None,

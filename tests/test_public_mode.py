@@ -195,6 +195,8 @@ def test_health_stays_open_and_reports_public(tmp_path: Path) -> None:
     assert resp.status_code == 200
     assert resp.json() == {
         "status": "ok",
+        "app": "garmin_routes",
+        "version": None,
         "public": True,
         "llm": False,
         "ai_review": False,
