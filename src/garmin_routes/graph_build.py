@@ -7,7 +7,8 @@ Ways join only at shared OSM nodes. On top of that:
 - restricted ways and areas stay, marked `restricted` (the planner makes them expensive).
 
 The graph remembers what the route checker needs: graph.graph["closed_areas"],
-graph.graph["motor_blocked"] and graph.graph["water_areas"] (ponds a small loop may go around).
+graph.graph["motor_blocked"], graph.graph["mid_structures"] (nodes in the middle of a bridge or
+tunnel and its levels) and graph.graph["water_areas"] (ponds a small loop may go around).
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ KEEP_WAY_KEYS: tuple[str, ...] = (
 )
 _LAT_M = 110_540.0
 _LON_M = 111_320.0
+_ALONGSIDE_RAD = math.radians(15.0)  # two ways this near in direction do not cross
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,39 +98,147 @@ def level_node_id(node_id: int, level: int) -> int:
     return -(node_id * 32 + (level + 16) % 32)
 
 
-def _mid_structure_levels(ways: Sequence[Way]) -> dict[int, int]:
-    """Nodes in the middle of a bridge or tunnel -> the level of that structure.
+def osm_node_id(node_id: int) -> int:
+    """The OSM node a graph node stands for (level copies lead back to theirs)."""
+    return -node_id // 32 if node_id < 0 else node_id
+
+
+@dataclass(frozen=True, slots=True)
+class _Arm:
+    """One way leaving a node, as a unit vector in metres."""
+
+    dx: float
+    dy: float
+    level: int
+    kind: str  # bridge, tunnel or "" on the ground
+    road: tuple[str, str]  # highway and name: what the pieces of one bent bridge share
+
+    def cos(self, other: _Arm) -> float:
+        return self.dx * other.dx + self.dy * other.dy
+
+    @property
+    def angle(self) -> float:
+        return math.atan2(self.dy, self.dx)
+
+
+def _arm(nodes: WayNodes, at: int, towards: int, tags: dict[str, str]) -> _Arm | None:
+    """The arm from nodes[at] to nodes[towards]; None when they lie at one place."""
+    _, lon, lat = nodes[at]
+    _, lon2, lat2 = nodes[towards]
+    kx = _LON_M * max(0.01, math.cos(math.radians(lat)))
+    dx, dy = (lon2 - lon) * kx, (lat2 - lat) * _LAT_M
+    norm = math.hypot(dx, dy)
+    if norm <= 0.0:
+        return None
+    return _Arm(
+        dx / norm,
+        dy / norm,
+        rules.way_level(tags),
+        rules.structure_kind(tags),
+        (rules.tag(tags, "highway"), rules.tag(tags, "name")),
+    )
+
+
+def _runs_between(under: tuple[_Arm, _Arm], a: _Arm, b: _Arm) -> bool:
+    """True when the way through the node (its two arms) has a on one side and b on the other."""
+    start = under[0].angle
+    sector = (under[1].angle - start) % math.tau
+    sides = []
+    for arm in (a, b):
+        turn = (arm.angle - start) % math.tau
+        if min(abs(turn), abs(turn - sector), math.tau - turn) < _ALONGSIDE_RAD:
+            return False  # goes on along that way, not across it
+        sides.append(turn < sector)
+    return sides[0] != sides[1]
+
+
+def _mid_structure_levels(ways: Sequence[Way]) -> dict[int, frozenset[int]]:
+    """Nodes in the middle of a bridge or tunnel -> the levels of that structure.
 
     A node is in the middle when a structure way passes through it, or when two structure ways
-    of one level end there and continue each other (a bridge drawn in several pieces). Where
-    structures of several levels meet, the one with most ends there wins.
+    end there and continue each other (a bridge drawn in several pieces; every piece counts,
+    also one closed to walkers). Two pieces continue each other when they leave the node about
+    straight on, or when they bend, are the same road and another way runs through between
+    them. The pieces may have different levels if both are bridges or both tunnels. Where
+    several structures meet, the one with most ends there wins.
     """
     through: dict[int, Counter[int]] = defaultdict(Counter)
-    ends: dict[tuple[int, int], list[tuple[float, float]]] = defaultdict(list)
+    ends: dict[int, list[_Arm]] = defaultdict(list)
     for nodes, tags in ways:
         if len(nodes) < 2 or not rules.is_structure(tags):
             continue
         level = rules.way_level(tags)
         for nid, _, _ in nodes[1:-1]:
             through[nid][level] += 2
-        for (nid, lon, lat), (_, lon2, lat2) in ((nodes[0], nodes[1]), (nodes[-1], nodes[-2])):
-            kx = _LON_M * max(0.01, math.cos(math.radians(lat)))
-            dx, dy = (lon2 - lon) * kx, (lat2 - lat) * _LAT_M
-            norm = math.hypot(dx, dy)
-            if norm > 0.0:
-                ends[(nid, level)].append((dx / norm, dy / norm))
-    for (nid, level), dirs in ends.items():
-        if len(dirs) < 2:
+        last = len(nodes) - 1
+        for at, towards in ((0, 1), (last, last - 1)):
+            arm = _arm(nodes, at, towards, tags)
+            if arm is not None:
+                ends[nodes[at][0]].append(arm)
+    ends = {nid: arms for nid, arms in ends.items() if len(arms) > 1}
+
+    # What else runs through those nodes: a way that passes, or two that continue each other.
+    passing: dict[int, list[tuple[_Arm, _Arm]]] = defaultdict(list)
+    ending: dict[int, list[_Arm]] = defaultdict(list)
+    for nodes, tags in ways:
+        last = len(nodes) - 1
+        if last < 1 or rules.joins_levels(tags) or rules.way_access(tags) == rules.CLOSED:
             continue
-        if any(
-            a[0] * b[0] + a[1] * b[1] <= rules.THROUGH_MAX_COS
-            for i, a in enumerate(dirs)
-            for b in dirs[i + 1 :]
-        ):
-            through[nid][level] += len(dirs)
-    return {
-        nid: min(levels, key=lambda lv: (-levels[lv], lv)) for nid, levels in through.items()
-    }
+        for i, (nid, _, _) in enumerate(nodes):
+            if nid not in ends:
+                continue
+            before = _arm(nodes, i, i - 1, tags) if i > 0 else None
+            after = _arm(nodes, i, i + 1, tags) if i < last else None
+            if before is not None and after is not None:
+                passing[nid].append((before, after))
+            elif before is not None or after is not None:
+                ending[nid].append(before or after)
+
+    linked: dict[int, set[tuple[int, int]]] = defaultdict(set)
+    for nid, arms in ends.items():
+        unders = passing[nid] + [
+            (g, h)
+            for i, g in enumerate(ending[nid])
+            for h in ending[nid][i + 1 :]
+            if g.level == h.level and g.cos(h) <= rules.THROUGH_MAX_COS
+        ]
+
+        def continues(a: _Arm, b: _Arm, unders: list[tuple[_Arm, _Arm]] = unders) -> bool:
+            if a.cos(b) <= rules.THROUGH_MAX_COS:
+                return True
+            return (
+                a.cos(b) <= rules.BENT_THROUGH_MAX_COS
+                and a.road == b.road
+                and any(
+                    u[0].level not in (a.level, b.level) and _runs_between(u, a, b)
+                    for u in unders
+                )
+            )
+
+        pairs = [(i, j) for i in range(len(arms)) for j in range(i + 1, len(arms))]
+        alone = set(range(len(arms)))
+        for level in {a.level for a in arms}:
+            same = [(i, j) for i, j in pairs if arms[i].level == arms[j].level == level]
+            matched = {k for i, j in same if continues(arms[i], arms[j]) for k in (i, j)}
+            if matched:
+                through[nid][level] += sum(a.level == level for a in arms)
+                alone -= matched
+        for i, j in pairs:
+            a, b = arms[i], arms[j]
+            if {i, j} <= alone and a.level != b.level and a.kind == b.kind and continues(a, b):
+                through[nid][a.level] += 1
+                through[nid][b.level] += 1
+                linked[nid].add((a.level, b.level))
+
+    found: dict[int, frozenset[int]] = {}
+    for nid, levels in through.items():
+        main = min(levels, key=lambda lv: (-levels[lv], lv))
+        group = {main}
+        for pair in sorted(linked.get(nid, ())):
+            if main in pair:
+                group.update(pair)
+        found[nid] = frozenset(group)
+    return found
 
 
 def _motor_rules(
@@ -217,7 +327,16 @@ def build_graph(
     # Per way: its nodes under their final ids, and which of them cut the way.
     usable: list[tuple[WayNodes, dict[str, str], list[bool], bool]] = []
     open_ways = [(nodes, tags) for nodes, tags in ways if rules.way_access(tags) != rules.CLOSED]
-    mid_level = _mid_structure_levels(open_ways)
+    # Closed ways count too: a bridge goes on where walkers may not. Only where some open way
+    # is on the structure does anything need keeping apart.
+    levels_at: dict[int, set[int]] = defaultdict(set)
+    mid_levels = _mid_structure_levels(ways)
+    for nodes, tags in open_ways:
+        if not rules.joins_levels(tags):
+            for nid, _, _ in nodes:
+                if nid in mid_levels:
+                    levels_at[nid].add(rules.way_level(tags))
+    mid_levels = {nid: lvs for nid, lvs in mid_levels.items() if lvs & levels_at[nid]}
     for nodes, tags in open_ways:
         if len(nodes) < 2:
             continue
@@ -230,8 +349,8 @@ def build_graph(
             cut.append(nid in barrier_blocked or level in motor_blocked.get(nid, ()))
             if (nid, level) in motor_mouths:
                 restricted = True
-            structure = mid_level.get(nid)
-            if structure is not None and structure != level and not joins:
+            structure = mid_levels.get(nid)
+            if structure is not None and level not in structure and not joins:
                 nid = level_node_id(nid, level)
             final.append((nid, lon, lat))
         usable.append((final, tags, cut, restricted))
@@ -288,6 +407,7 @@ def build_graph(
     graph.graph["closed_areas"] = closed_polys
     graph.graph["water_areas"] = [a.geom for a in features.areas if rules.is_water_area(a.tags)]
     graph.graph["motor_blocked"] = {nid: sorted(levels) for nid, levels in motor_blocked.items()}
+    graph.graph["mid_structures"] = {nid: sorted(lvs) for nid, lvs in mid_levels.items()}
     graph.graph["rules_version"] = rules.RULES_VERSION
     for k, (seg, edge_attrs, _) in enumerate(segments):
         if in_closed[k]:

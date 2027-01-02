@@ -352,19 +352,21 @@ def enrich_graph_attributes(
 
 
 _GRAPH_AREAS = ("closed_areas", "water_areas")
+_GRAPH_NODE_LEVELS = ("motor_blocked", "mid_structures")  # node id -> levels
 
 
 def save_graph(graph: nx.MultiDiGraph, path: Path) -> None:
-    """Save as GraphML, keeping what the route checker reads (areas, motor nodes)."""
-    keep = {k: graph.graph[k] for k in (*_GRAPH_AREAS, "motor_blocked") if k in graph.graph}
+    """Save as GraphML, keeping what the route checker reads (areas, levels of nodes)."""
+    keep = {
+        k: graph.graph[k] for k in (*_GRAPH_AREAS, *_GRAPH_NODE_LEVELS) if k in graph.graph
+    }
     try:
         for key in _GRAPH_AREAS:
             if key in keep:
                 graph.graph[key] = shapely.GeometryCollection(list(keep[key])).wkt
-        if "motor_blocked" in keep:
-            graph.graph["motor_blocked"] = json.dumps(
-                {str(k): list(v) for k, v in keep["motor_blocked"].items()}
-            )
+        for key in _GRAPH_NODE_LEVELS:
+            if key in keep:
+                graph.graph[key] = json.dumps({str(k): list(v) for k, v in keep[key].items()})
         ox.save_graphml(graph, filepath=path)
     finally:
         graph.graph.update(keep)
@@ -383,14 +385,13 @@ def _restore_graph_rules(graph: nx.MultiDiGraph) -> None:
                 graph.graph[key] = list(shapely.from_wkt(areas).geoms)
             except (shapely.errors.ShapelyError, AttributeError):
                 graph.graph.pop(key)
-    blocked = graph.graph.get("motor_blocked")
-    if isinstance(blocked, str):
-        try:
-            graph.graph["motor_blocked"] = {
-                int(k): list(v) for k, v in json.loads(blocked).items()
-            }
-        except (ValueError, AttributeError):
-            graph.graph.pop("motor_blocked")
+    for key in _GRAPH_NODE_LEVELS:
+        levels = graph.graph.get(key)
+        if isinstance(levels, str):
+            try:
+                graph.graph[key] = {int(k): list(v) for k, v in json.loads(levels).items()}
+            except (ValueError, AttributeError):
+                graph.graph.pop(key)
     if "rules_version" in graph.graph:
         try:
             graph.graph["rules_version"] = int(graph.graph["rules_version"])

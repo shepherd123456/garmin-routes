@@ -448,6 +448,10 @@ RULE_SOURCES: dict[str, RuleSource] = {
         "Dva kusy mostu se v uzlu navazují (uzel je uprostřed mostu), když z něj vedou "
         "aspoň o 120° od sebe; ostřejší úhel znamená dva mosty z jednoho předmostí."
     ),
+    "rules.BENT_THROUGH_MAX_COS": own(
+        "Most se v uzlu smí i lomit, nejvýš do pravého úhlu: kusy jsou pak jeden most, když "
+        "jsou téže silnice (druh a název) a pod uzlem mezi nimi prochází jiná cesta."
+    ),
     "rules.WATER_LOOP_SHARE": RuleSource(
         ("owner_2026_12_16",),
         "Malé kolečko kolem rybníka nevadí, běžec ho pozná. Že voda musí krýt aspoň 30 % "

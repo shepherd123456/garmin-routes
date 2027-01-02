@@ -34,6 +34,7 @@ Vygenerováno z `src/garmin_routes/rule_sources.py` (`uv run python -m garmin_ro
 | `rules.GROUND_TUNNELS` | [OSM Wiki: Key:tunnel](https://wiki.openstreetmap.org/wiki/Key:tunnel) | building_passage (průchod domem), culvert, covered a flooded jsou v úrovni terénu. |
 | `rules.MAX_LEVEL` | [OSM Wiki: Key:layer](https://wiki.openstreetmap.org/wiki/Key:layer) | layer má smysl od -5 do 5; větší hodnoty jsou chyby mapy a ořežou se. |
 | `rules.THROUGH_MAX_COS` | **vlastní úsudek** | Dva kusy mostu se v uzlu navazují (uzel je uprostřed mostu), když z něj vedou aspoň o 120° od sebe; ostřejší úhel znamená dva mosty z jednoho předmostí. |
+| `rules.BENT_THROUGH_MAX_COS` | **vlastní úsudek** | Most se v uzlu smí i lomit, nejvýš do pravého úhlu: kusy jsou pak jeden most, když jsou téže silnice (druh a název) a pod uzlem mezi nimi prochází jiná cesta. |
 | `rules.WATER_LOOP_SHARE` | [Požadavek majitele (16. 12. 2026)](docs/NAPOTOM.md) | Malé kolečko kolem rybníka nevadí, běžec ho pozná. Že voda musí krýt aspoň 30 % plochy uvnitř kolečka, je náš úsudek. |
 | `rules.WATER_NATURAL` | [OSM Wiki: Tag:natural=water](https://wiki.openstreetmap.org/wiki/Tag:natural%3Dwater) | Stojatá voda, kterou běžec pozná ze břehu. |
 | `rules.WATER_LANDUSE` | [OSM Wiki: Key:water](https://wiki.openstreetmap.org/wiki/Key:water) | Nádrže (reservoir, basin) jsou také stojatá voda; výběr je náš. |

@@ -276,6 +276,9 @@ def test_barriers(tags: dict, blocks: bool) -> None:
         ({"tunnel": "building_passage"}, 0, False),
         ({"bridge": "yes", "layer": "inf"}, 1, True),
         ({"bridge": "yes", "layer": "nonsense"}, 1, True),
+        ({"bridge": "yes", "layer": "0"}, 1, True),  # a bridge is never on the ground
+        ({"tunnel": "yes", "layer": "0"}, -1, True),
+        ({"bridge": "boardwalk", "layer": "0"}, 0, False),
     ],
 )
 def test_levels(tags: dict, level: int, structure: bool) -> None:
@@ -401,6 +404,89 @@ def test_a_street_under_a_bridge_never_joins_it_in_the_middle() -> None:
         assert nx.shortest_path(graph, 4, 3, weight="length")[:2] in ([4, 1], [4, 5])
         assert nx.shortest_path_length(graph, 4, 3, weight="length") > 500.0
         assert graph.has_edge(1, 4) and graph.has_edge(3, 5)  # the ends still join the ground
+
+
+def _bridge_in_pieces(second: dict, bend_deg: float = 0.0) -> nx.MultiDiGraph:
+    """A bridge A(1) - M(2) - B(3) in two pieces over a street C(4) - M - D(5), ramp A - C."""
+    bend = math.radians(bend_deg)
+    return build_graph(
+        [
+            ([_pt(1, 0, -2), _pt(2, 0, 0)], BRIDGE_TAGS),
+            ([_pt(2, 0, 0), _pt(3, 2 * math.sin(bend), 2 * math.cos(bend))], second),
+            ([_pt(4, -2, 0), _pt(2, 0, 0), _pt(5, 2, 0)], {"highway": "residential"}),
+            ([_pt(1, 0, -2), _pt(6, -2, -2), _pt(4, -2, 0)], {"highway": "footway"}),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("second", "bend_deg"),
+    [
+        ({**BRIDGE_TAGS, "foot": "no"}, 0.0),
+        ({**BRIDGE_TAGS, "access": "private"}, 0.0),
+        ({**BRIDGE_TAGS, "layer": "2"}, 0.0),
+        (BRIDGE_TAGS, 70.0),
+        ({**BRIDGE_TAGS, "layer": "2"}, -60.0),
+    ],
+)
+def test_a_bridge_in_unlike_pieces_is_not_joined_in_the_middle(
+    second: dict, bend_deg: float
+) -> None:
+    graph = _bridge_in_pieces(second, bend_deg)
+    assert graph.has_edge(4, 5)  # the street runs on underneath
+    assert not graph.has_edge(4, 2) and not graph.has_edge(5, 2)
+    assert graph.has_edge(1, 2) and graph.has_edge(1, 4)  # the real end still joins the ground
+    if rules.way_access(second) == rules.OPEN:
+        assert graph.has_edge(2, 3)  # the pieces stay one bridge
+
+
+def test_a_bridge_closed_to_walkers_changes_nothing_on_the_ground() -> None:
+    # Nobody runs on the bridge, so the crossing underneath keeps its node and its joints.
+    closed = {**BRIDGE_TAGS, "foot": "no"}
+    graph = build_graph(
+        [
+            ([_pt(1, 0, -2), _pt(2, 0, 0), _pt(3, 0, 2)], closed),
+            ([_pt(4, -2, 0), _pt(2, 0, 0)], {"highway": "path"}),
+            ([_pt(2, 0, 0), _pt(5, 2, 0)], {"highway": "path", "layer": "-1"}),
+        ]
+    )
+    assert graph.has_edge(4, 2) and graph.has_edge(2, 5)
+
+
+@pytest.mark.parametrize("towards", [(1, 2), (1.2, 1)])
+def test_bridges_on_one_side_of_a_street_still_end_there(towards: tuple[float, float]) -> None:
+    # Two bridges leave a street on the bank, side by side or wide apart: both end there.
+    graph = build_graph(
+        [
+            ([_pt(2, 0, 0), _pt(1, *towards)], BRIDGE_TAGS),
+            ([_pt(2, 0, 0), _pt(3, -towards[0], towards[1])], BRIDGE_TAGS),
+            ([_pt(4, -2, 0), _pt(2, 0, 0), _pt(5, 2, 0)], {"highway": "residential"}),
+        ]
+    )
+    assert set(graph.successors(2)) == {1, 3, 4, 5}
+
+
+def test_a_bridge_that_runs_into_a_tunnel_still_joins_the_ground_between() -> None:
+    graph = build_graph(
+        [
+            ([_pt(1, 0, -2), _pt(2, 0, 0)], BRIDGE_TAGS),
+            ([_pt(2, 0, 0), _pt(3, 0, 2)], {"highway": "footway", "tunnel": "yes"}),
+            ([_pt(4, -2, 0), _pt(2, 0, 0)], {"highway": "footway"}),
+        ]
+    )
+    assert set(graph.successors(2)) == {1, 3, 4}
+
+
+def test_the_checker_knows_the_middle_of_a_bridge_from_the_map(tmp_path: Path) -> None:
+    # The piece that goes on is closed to walkers, so the graph holds only one: should a graph
+    # ever join the ground there, the checker must still see the jump.
+    graph = _bridge_in_pieces({**BRIDGE_TAGS, "foot": "no"})
+    graph.add_edge(4, 2, length=200.0, highway="residential")
+    graph.add_edge(2, 4, length=200.0, highway="residential")
+    osm.save_graph(graph, tmp_path / "map.graphml")
+    for g in (graph, osm.load_graph(tmp_path / "map.graphml")):
+        codes = {v.code for v in hard_violations(check_route(g, [4, 2, 1, 4]))}
+        assert codes == {route_check.LEVEL_JUMP}
 
 
 def test_steps_join_a_bridge_wherever_they_meet_it() -> None:

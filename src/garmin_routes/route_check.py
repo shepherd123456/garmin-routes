@@ -21,7 +21,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from garmin_routes import rules
-from garmin_routes.graph_build import _shares_inside
+from garmin_routes.graph_build import _shares_inside, osm_node_id
 from garmin_routes.models import Coordinate
 from garmin_routes.osm import edge_linestring
 
@@ -274,16 +274,23 @@ def check_route(
                 metres[BORDER_CROSSING] += float(d.get("length", 0.0))
 
     motor_blocked = graph.graph.get("motor_blocked") or {}
+    mid_structures = graph.graph.get("mid_structures") or {}
     for before, node, after in zip(edges, node_ids[1:], edges[1:], strict=False):
         if before is None or after is None:
             continue
         level_in, level_out = rules.way_level(before), rules.way_level(after)
-        blocked_levels = motor_blocked.get(node, ())
+        # A way on another level than the bridge at this node runs through the node's copy.
+        blocked_levels = motor_blocked.get(osm_node_id(node), ())
         if level_in in blocked_levels or level_out in blocked_levels:
             found[MOTOR_CROSSING] += 1
         if level_in == level_out or rules.joins_levels(before) or rules.joins_levels(after):
             continue
-        if _mid_structure(graph, node, {level_in, level_out}):
+        structure = mid_structures.get(osm_node_id(node))
+        if structure is not None:
+            # The map said so when the graph was built, also from pieces closed to walkers.
+            if level_in not in structure or level_out not in structure:
+                found[LEVEL_JUMP] += 1
+        elif _mid_structure(graph, node, {level_in, level_out}):
             found[LEVEL_JUMP] += 1
 
     if track is not None or NOT_AN_EDGE not in found:

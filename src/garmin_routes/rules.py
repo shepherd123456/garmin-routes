@@ -29,6 +29,9 @@ MAX_LEVEL = 15
 # middle of the structure) when they leave it this far apart: cosine of the angle at most this.
 # Pieces that leave side by side fork from one abutment, and the ground joins them there.
 THROUGH_MAX_COS = -0.5
+# A bridge may bend at the node, up to a right angle: cosine at most this, when the pieces are
+# the same road and a way on another level runs through the node between them.
+BENT_THROUGH_MAX_COS = 0.0
 
 # A small loop around a pond is fine: the runner recognises it (owner, 18. 12. 2026). It is
 # around the water when water covers at least this share of the area the loop encloses.
@@ -325,22 +328,26 @@ def border_control_open(tags: Mapping[str, Any]) -> bool:
 # ---------------------------------------------------------------- levels
 
 
+def structure_kind(tags: Mapping[str, Any]) -> str:
+    """"bridge" or "tunnel" for a real one; "" else (a boardwalk, a passage in a building)."""
+    if tag(tags, "bridge") not in ("", "no", *GROUND_BRIDGES):
+        return "bridge"
+    if tag(tags, "tunnel") not in ("", "no", *GROUND_TUNNELS):
+        return "tunnel"
+    return ""
+
+
 def is_structure(tags: Mapping[str, Any]) -> bool:
     """A real bridge or tunnel (not a boardwalk or a passage through a building)."""
-    return tag(tags, "bridge") not in ("", "no", *GROUND_BRIDGES) or tag(tags, "tunnel") not in (
-        "",
-        "no",
-        *GROUND_TUNNELS,
-    )
+    return structure_kind(tags) != ""
 
 
 def way_level(tags: Mapping[str, Any]) -> int:
-    """Vertical level: the layer, else 1 on a bridge, -1 in a tunnel, 0 on the ground."""
-    default = 0
-    if tag(tags, "bridge") not in ("", "no", *GROUND_BRIDGES):
-        default = 1
-    elif tag(tags, "tunnel") not in ("", "no", *GROUND_TUNNELS):
-        default = -1
+    """Vertical level: the layer, else 1 on a bridge, -1 in a tunnel, 0 on the ground.
+
+    layer=0 on a bridge or in a tunnel says nothing: it is not on the ground.
+    """
+    default = {"bridge": 1, "tunnel": -1, "": 0}[structure_kind(tags)]
     layer = tag(tags, "layer")
     if not layer:
         return default
@@ -348,7 +355,7 @@ def way_level(tags: Mapping[str, Any]) -> int:
         level = round(float(layer.replace(",", ".")))
     except (ValueError, OverflowError):
         return default
-    return max(-MAX_LEVEL, min(MAX_LEVEL, level))
+    return max(-MAX_LEVEL, min(MAX_LEVEL, level)) or default
 
 
 def joins_levels(tags: Mapping[str, Any]) -> bool:

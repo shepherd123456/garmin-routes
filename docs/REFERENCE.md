@@ -89,9 +89,13 @@ likely unwelcome stays and costs four times as much (`restricted`).
   gardens and customers-only areas are restricted. Forests, protected areas, housing estates,
   camp sites, car parks and buildings never count: their `access` is meant for vehicles.
 - **Levels.** Ways join only at shared OSM nodes. A bridge or a tunnel (level = `layer`, else 1
-  or -1) joins other ways at its ends. In its middle, also when it is drawn in several pieces
-  that continue each other, a way on another level gets its own copy of the node, so a loop
-  never jumps between the levels. Steps join anywhere; boardwalks, building passages
+  or -1, also with `layer=0`) joins other ways at its ends. In its middle, also when it is drawn
+  in several pieces that continue each other, a way on another level gets its own copy of the
+  node, so a loop never jumps between the levels. Pieces continue each other when they leave the
+  node at least 120° apart, or 90° when they are the same road (`highway` and `name`) and another
+  way runs through between them; a piece closed to walkers counts, and so do two bridges (or two
+  tunnels) of different levels. `graph.graph["mid_structures"]` keeps those nodes for the
+  checker. Steps join anywhere; boardwalks, building passages
   and culverts are ground level.
 - **Motor roads.** Loops never run along a motorway, a trunk road or their slip roads, nor
   along another road with `motorroad=yes` (crossing it is fine; tiles built before rules
