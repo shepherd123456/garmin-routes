@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ import shapely
 from learning_support import lonlat, make_grid, nid
 
 from garmin_routes import borders as borders_module
+from garmin_routes import loops as loops_module
 from garmin_routes import osm, rules
 from garmin_routes.api.schemas import JobCreateRequest, StartPoint
 from garmin_routes.api.storage import read_routes_geojson, read_status
@@ -373,6 +375,59 @@ def test_without_a_border_the_graph_is_left_alone() -> None:
     graph = _grid()
     assert apply_borders(graph, BorderLines(), "sk") is graph
     assert all(loop.crosses_border is None for loop in _loops(graph))
+
+
+# ---------------------------------------------------------------- less work, the same routes
+
+
+def test_taking_crossings_out_leaves_the_shared_map_alone() -> None:
+    plain = _grid()
+    before = {(u, v, k): dict(d) for u, v, k, d in plain.edges(keys=True, data=True)}
+    borders = BorderLines([_line("SK", "UA")], [_control(11)])
+    graph = apply_borders(plain, borders, "sk")
+    after = {(u, v, k): d for u, v, k, d in plain.edges(keys=True, data=True)}
+    assert after == before and "borders" not in plain.graph
+
+    over = {e for e in before if (e[0] // 100 > BORDER_ROW) != (e[1] // 100 > BORDER_ROW)}
+    gate = {(nid(12, 11), nid(13, 11), 0), (nid(13, 11), nid(12, 11), 0)}
+    expected = {e: d | ({"border": "SK-UA"} if e in gate else {}) for e, d in before.items()
+                if e not in over - gate}  # fmt: skip
+    assert {(u, v, k): d for u, v, k, d in graph.edges(keys=True, data=True)} == expected
+    # Both directions of the adjacency agree, also in a real copy.
+    assert {(u, v) for u, v in graph.in_edges()} == {e[:2] for e in expected}
+    assert set(graph.copy().edges(keys=True)) == set(expected)
+
+
+@pytest.mark.parametrize("land_behind", ["wide", "one row", "one street over"])
+def test_skipping_hopeless_turning_points_changes_no_route(
+    land_behind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = _grid()
+    rng = random.Random(4)  # winding paths and quick streets: the cheapest way is not the shortest
+    for u, v, data in graph.edges(data=True):
+        if u < v:
+            change = {"length": rng.uniform(100, 190), "highway": rng.choice(["path", "primary"])}
+            data.update(change)
+            graph[v][u][0].update(change)
+    if land_behind == "one row":
+        graph.remove_nodes_from([n for n in list(graph) if n // 100 > 13])
+    if land_behind == "one street over":
+        graph.remove_edges_from(
+            [(u, v) for u, v in graph.edges() if {u // 100, v // 100} == {12, 13} and u % 100 != 10]
+        )
+    graph = apply_borders(graph, BorderLines([_line("SK", "HU")]), "sk")
+    evaluate, calls = LoopPlanner._evaluate_leg_sequence, [0]
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls[0] += 1
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(LoopPlanner, "_evaluate_leg_sequence", counted)
+    quick = _loops(graph, LoopProfile.FAR)
+    used, calls[0] = calls[0], 0
+    monkeypatch.setattr(loops_module, "_longer", lambda *_: False)
+    assert _loops(graph, LoopProfile.FAR) == quick
+    assert any(loop.crosses_border for loop in quick) and used < calls[0]
 
 
 # ---------------------------------------------------------------- what the runner is told

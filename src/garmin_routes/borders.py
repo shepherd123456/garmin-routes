@@ -373,30 +373,51 @@ def apply_borders(
 ) -> nx.MultiDiGraph:
     """The graph without the forbidden crossings; the allowed ones carry `border` ("AA-BB").
 
-    Returns a copy (loaded graphs are shared through a cache), or the graph itself when there is
-    no border. The copy remembers the borders for the planner and the checker:
-    graph.graph["borders"] and graph.graph["border_home"] (the country of the start).
+    Returns a new graph (loaded graphs are shared through a cache), or the graph itself when there
+    is no border. Nodes and edges away from the borders are shared with the loaded graph: never
+    add edges to the result or take any away (the planner works on its own copy). It remembers
+    the borders for the planner and the checker: graph.graph["borders"] and
+    graph.graph["border_home"] (the country of the start).
     """
     if not borders:
         return graph
-    graph = graph.copy()
-    graph.graph["borders"] = borders
-    graph.graph["border_home"] = (home or "").strip().upper() or None
     edges = list(graph.edges(keys=True, data=True))
     geoms = [edge_linestring(graph, u, v, data) for u, v, _, data in edges]
     met = borders.crossed(geoms)
     forbidden = borders.forbidden(geoms, met)
+    graph = _copy_around(graph, {edges[i][:2] for i in met})
+    graph.graph["borders"] = borders
+    graph.graph["border_home"] = (home or "").strip().upper() or None
     removed = []
     for i, lines in met.items():
-        u, v, key, data = edges[i]
+        u, v, key, _ = edges[i]
         if forbidden[i]:
             removed.append((u, v, key))
             continue
         first = min(lines, key=lambda line, geom=geoms[i]: _distance_along(geom, line.geom))
-        data["border"] = first.label
+        graph[u][v][key]["border"] = first.label
     graph.remove_edges_from(removed)
     logger.info("Borders: %d crossing edge(s), %d forbidden removed", len(met), len(removed))
     return graph
+
+
+def _copy_around(graph: nx.MultiDiGraph, pairs: set[tuple[int, int]]) -> nx.MultiDiGraph:
+    """A graph whose edges between these pairs of nodes may be changed or removed.
+
+    Only what leads to them is copied, everything else is the same objects as in `graph` (copying
+    a whole map takes seconds, a border touches a few hundred edges of it).
+    """
+    new = graph.__class__()
+    new.graph.update(graph.graph)
+    succ, pred = dict(graph._succ), dict(graph._pred)
+    for u in {u for u, _ in pairs}:
+        succ[u] = dict(succ[u])
+    for v in {v for _, v in pairs}:
+        pred[v] = dict(pred[v])
+    for u, v in pairs:
+        succ[u][v] = pred[v][u] = {key: dict(data) for key, data in succ[u][v].items()}
+    new._node, new._adj, new._pred = dict(graph._node), succ, pred
+    return new
 
 
 def _distance_along(way: Any, line: Any) -> float:

@@ -167,7 +167,8 @@ def build_edge_graph(
         edge_head=heads.astype(np.int32),
         arc_src=arc_src.astype(np.int32),
         arc_dst=arc_dst.astype(np.int32),
-        arc_indptr=arc_indptr.astype(np.int64),
+        # The same type as arc_dst: otherwise every search converts all arcs first.
+        arc_indptr=arc_indptr.astype(np.int32),
         arc_penalty=penalty,
         in_ptr=in_ptr.astype(np.int64),
         in_idx=order.astype(np.int32),
