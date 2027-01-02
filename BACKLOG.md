@@ -15,7 +15,7 @@ hledání Haiku. Celé znění: SPOLUPRACE.md, oddíl „Rozpočet týdenního l
 1. **Nasadit velkou dávku z 2. 1. 2027** (větev `work/backend-libs`: knihovny, web-kit v0.23.0, pravidla tras, hranice,
    plánovač). Dvě slepé kontroly, celá sada testů, pak main a restart.
 2. **Mapy Polska a Německa** po nasazení (nový kód po stavbě smaže stažený výtah):
-   `heavy.ps1 -Big -MinFreeGB 4 -WaitMin 600 -Cmd "uv run --no-sync python -m garmin_routes.tools.prebuild pl de"`.
+   `heavy.ps1 -Big -MinFreeGB 4 -WaitMin 600 -Cmd "uv run --no-sync python -m garmin_routes.tools.prebuild pl"`, pak zvlášť `de`.
    Stavba drží naše jediné zaručené místo v zámku: nepouštět ji, když čekají testy. Stav „building“ po zabitém běhu
    se teď pozná sám.
 3. **Přestavět mapy Česka, Slovenska a Rakouska** (až bude klid): teprve pak na nich platí zákaz běhu po silnici pro
