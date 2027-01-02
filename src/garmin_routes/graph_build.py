@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -164,7 +164,9 @@ def _runs_between(under: tuple[_Arm, _Arm], a: _Arm, b: _Arm) -> bool:
     return sides[0] != sides[1]
 
 
-def _mid_structure_levels(ways: Sequence[Way]) -> dict[int, frozenset[int]]:
+def _mid_structure_levels(
+    ways: Sequence[Way], levels_at: Mapping[int, set[int]]
+) -> dict[int, frozenset[int]]:
     """Nodes in the middle of a bridge or tunnel -> the levels of that structure.
 
     A node is in the middle when a structure way passes through it, or when two structure ways
@@ -172,7 +174,8 @@ def _mid_structure_levels(ways: Sequence[Way]) -> dict[int, frozenset[int]]:
     also one closed to walkers). Two pieces continue each other when they leave the node about
     straight on, or when they bend, are the same road and another way runs through between
     them. The pieces may have different levels if both are bridges or both tunnels. Where
-    several structures meet, the one with most ends there wins.
+    several structures meet, the one with most ends there wins, but one walkers use (levels_at:
+    node -> levels of the open ways there) goes before one closed to them.
     """
     through: dict[int, Counter[int]] = defaultdict(Counter)
     ends: dict[int, list[_Arm]] = defaultdict(list)
@@ -190,11 +193,12 @@ def _mid_structure_levels(ways: Sequence[Way]) -> dict[int, frozenset[int]]:
     ends = {nid: arms for nid, arms in ends.items() if len(arms) > 1}
 
     # What else runs through those nodes: a way that passes, or two that continue each other.
+    # Closed ones count too: a bridge over a motorway is a bridge all the same.
     passing: dict[int, list[tuple[_Arm, _Arm]]] = defaultdict(list)
     ending: dict[int, list[_Arm]] = defaultdict(list)
     for nodes, tags in ways:
         last = len(nodes) - 1
-        if last < 1 or rules.joins_levels(tags) or rules.way_access(tags) == rules.CLOSED:
+        if last < 1 or rules.joins_levels(tags):
             continue
         for i, (nid, _, _) in enumerate(nodes):
             if nid not in ends:
@@ -244,7 +248,8 @@ def _mid_structure_levels(ways: Sequence[Way]) -> dict[int, frozenset[int]]:
 
     found: dict[int, frozenset[int]] = {}
     for nid, levels in through.items():
-        main = min(levels, key=lambda lv: (-levels[lv], lv))
+        walked = levels.keys() & levels_at.get(nid, set())
+        main = min(walked or levels, key=lambda lv: (-levels[lv], lv))
         group = {main}
         for pair in sorted(linked.get(nid, ())):
             if main in pair:
@@ -587,13 +592,16 @@ def build_graph(
     open_ways = [(nodes, tags) for nodes, tags in ways if rules.way_access(tags) != rules.CLOSED]
     # Closed ways count too: a bridge goes on where walkers may not. Only where some open way
     # is on the structure does anything need keeping apart.
-    levels_at: dict[int, set[int]] = defaultdict(set)
-    mid_levels = _mid_structure_levels(ways)
+    levels_at: dict[int, set[int]] = {
+        nid: set() for nodes, tags in ways if rules.is_structure(tags) for nid, _, _ in nodes
+    }
     for nodes, tags in open_ways:
         if not rules.joins_levels(tags):
+            level = rules.way_level(tags)
             for nid, _, _ in nodes:
-                if nid in mid_levels:
-                    levels_at[nid].add(rules.way_level(tags))
+                if nid in levels_at:
+                    levels_at[nid].add(level)
+    mid_levels = _mid_structure_levels(ways, levels_at)
     mid_levels = {nid: lvs for nid, lvs in mid_levels.items() if lvs & levels_at[nid]}
     for nodes, tags in open_ways:
         if len(nodes) < 2:

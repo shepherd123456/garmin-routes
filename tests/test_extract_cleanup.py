@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +14,9 @@ import pytest
 from osmium.osm.mutable import Node, Way
 from polite_fetch.testing import FakeSyncFetcher, reply
 
+from garmin_routes import extract as extract_module
 from garmin_routes import net
+from garmin_routes.api.locks import build_lock_free, country_build_lock
 from garmin_routes.api.worker import execute_data_build
 from garmin_routes.extract import (
     GeofabrikDownloader,
@@ -172,3 +176,78 @@ def test_a_failed_build_keeps_the_extract_for_the_next_try(
     monkeypatch.setattr(OsmTileStore, "build", broken)
     execute_data_build(SLUG, REGION, "1 MB", data_dir=tmp_path, tiles_dir=tmp_path / "tiles")
     assert _extract(tmp_path).exists()
+
+
+def _in_a_thread(work: Callable[[], Any]) -> tuple[threading.Thread, list[Any]]:
+    """Run work beside the test: the lock is the same between threads and processes."""
+    results: list[Any] = []
+
+    def run() -> None:
+        try:
+            results.append(work())
+        except Exception as exc:  # noqa: BLE001 - handed to the test
+            results.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, results
+
+
+def test_a_load_without_a_lock_of_its_own_holds_the_countrys_lock(
+    tmp_path: Path, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # garmin-loops takes no lock; from the download to the deletion the loader does.
+    free: list[bool] = []
+
+    def watched(name: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*args: Any, **kw: Any) -> Any:
+            thread, seen = _in_a_thread(lambda: build_lock_free(tmp_path / "tiles", SLUG))
+            thread.join(30)
+            free.extend(seen)
+            return real(*args, **kw)
+
+        return call
+
+    for owner, name in (
+        (GeofabrikDownloader, "ensure_extract"),
+        (OsmTileStore, "build"),
+        (extract_module, "discard_built_extract"),
+    ):
+        monkeypatch.setattr(owner, name, watched(name, getattr(owner, name)))
+    assert _load(tmp_path) > 0
+    assert free == [False, False, False]
+    assert build_lock_free(tmp_path / "tiles", SLUG)
+
+
+def test_a_load_waits_for_the_build_of_another_process_and_uses_its_tiles(
+    tmp_path: Path, server: Server
+) -> None:
+    waiting = threading.Event()
+
+    def progress(_phase: str, _share: float, message: str) -> None:
+        if "jiný běh" in message:
+            waiting.set()
+
+    with country_build_lock(tmp_path / "tiles", SLUG):
+        thread, results = _in_a_thread(lambda: _load(tmp_path, progress_cb=progress))
+        assert waiting.wait(30)
+        assert server.calls == [] and results == []
+        _build(tmp_path)  # holds the lock already: no deadlock
+    thread.join(60)
+    assert results and isinstance(results[0], int) and results[0] > 0
+    assert len(server.calls) == 1, "the other build's tiles, no second download"
+
+
+def test_a_downloaded_extract_named_by_hand_is_not_read_while_it_may_be_deleted(
+    tmp_path: Path, server: Server
+) -> None:
+    extract = GeofabrikDownloader(data_dir=tmp_path).ensure_extract(REGION)
+    waiting = threading.Event()
+    with country_build_lock(tmp_path / "tiles", SLUG):
+        thread, results = _in_a_thread(
+            lambda: _load(tmp_path, osm_file=extract, progress_cb=lambda *_: waiting.set())
+        )
+        assert waiting.wait(30)
+        extract.unlink()
+    thread.join(60)
+    assert isinstance(results[0], FileNotFoundError), "a plain answer, not a broken read"

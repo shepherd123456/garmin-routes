@@ -64,7 +64,8 @@ the watch's `GARMIN/NewFiles` folder keeps them.
 - The first loop in a country downloads its Geofabrik extract once and tiles it into 0.25°
   GeoParquet tiles under the user data directory. Later runs load only the tiles they need.
 - The extract is deleted once its tiles are complete; `tiles/<country>/manifest.json` keeps its
-  date, size and SHA-256. A file given with `--osm-file` or copied in by hand is never deleted.
+  date, size and SHA-256. Download, build and deletion run under the country's build lock, in
+  `garmin-loops` too: it waits for a build of the server and takes its tiles. A file given with `--osm-file` or copied in by hand is never deleted.
   Refreshing a country downloads the extract again.
 - Approximate extract sizes: `cz` ~950 MB, `sk` ~240 MB, `pl` ~1.9 GB, `at` ~730 MB, `de` ~4.4 GB.
 - Overpass endpoints can be overridden with `GARMIN_ROUTES_OVERPASS_ENDPOINTS` (comma-separated).
@@ -106,8 +107,9 @@ likely unwelcome stays and costs four times as much (`restricted`).
   in several pieces that continue each other, a way on another level gets its own copy of the
   node, so a loop never jumps between the levels. Pieces continue each other when they leave the
   node at least 120° apart, or 90° when they are the same road (`highway` and `name`) and another
-  way runs through between them; a piece closed to walkers counts, and so do two bridges (or two
-  tunnels) of different levels. `graph.graph["mid_structures"]` keeps those nodes for the
+  way (also one closed to walkers) runs through between them; a piece closed to walkers counts,
+  and so do two bridges (or two tunnels) of different levels. Where structures on several levels
+  share a node, one that walkers use decides. `graph.graph["mid_structures"]` keeps those nodes for the
   checker. Steps join anywhere; boardwalks, building passages
   and culverts are ground level.
 - **Motor roads.** Loops never run along a motorway, a trunk road or their slip roads, nor
@@ -147,7 +149,8 @@ likely unwelcome stays and costs four times as much (`restricted`).
 - **Small loops.** A small loop is a stretch after which the track comes back within 25 m of
   itself on the same level: always when shorter than 1 km, up to a quarter of the loop when it
   is thin (there and back along the same street or its other pavement). Coming near counts after
-  150 m; a shorter lap, from 50 m, counts when it ends at the very junction where it began. A bigger round lap
+  150 m; a shorter lap, from 50 m, counts when it ends at the very junction where it began
+  (also back over steps or a ramp, not the same place under a bridge). A bigger round lap
   around something stays; `far` loops keep their out-and-back. The planner puts via points
   only where a loop can pass through (never into a dead end), makes later legs pay for running
   alongside earlier ones, and cuts out spurs there and back. Each small loop left costs score;

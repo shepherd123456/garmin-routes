@@ -620,6 +620,24 @@ def test_a_bridge_in_unlike_pieces_is_not_joined_in_the_middle(
         assert graph.has_edge(2, 3)  # the pieces stay one bridge
 
 
+@pytest.mark.parametrize("bend_deg", [70.0, 89.0])
+@pytest.mark.parametrize(
+    "under", [{"highway": "motorway"}, {"highway": "path", "tunnel": "yes", "foot": "no"}]
+)
+def test_a_bridge_in_pieces_bends_over_a_closed_way_too(under: dict, bend_deg: float) -> None:
+    bend = math.radians(bend_deg)
+    graph = build_graph(
+        [
+            ([_pt(1, 0, -2), _pt(2, 0, 0)], BRIDGE_TAGS),
+            ([_pt(2, 0, 0), _pt(3, 2 * math.sin(bend), 2 * math.cos(bend))], BRIDGE_TAGS),
+            ([_pt(5, -2, 1), _pt(2, 0, 0), _pt(6, 2, -1)], under),
+            ([_pt(4, -1.5, -1.5), _pt(2, 0, 0)], {"highway": "footway"}),
+        ]
+    )
+    assert graph.graph["mid_structures"] == {2: [1]}
+    assert graph.has_edge(1, 2) and graph.has_edge(2, 3) and not graph.has_edge(4, 2)
+
+
 def test_a_bridge_closed_to_walkers_changes_nothing_on_the_ground() -> None:
     # Nobody runs on the bridge, so the crossing underneath keeps its node and its joints.
     closed = {**BRIDGE_TAGS, "foot": "no"}
@@ -631,6 +649,43 @@ def test_a_bridge_closed_to_walkers_changes_nothing_on_the_ground() -> None:
         ]
     )
     assert graph.has_edge(4, 2) and graph.has_edge(2, 5)
+
+
+@pytest.mark.parametrize("bend_deg", [0.0, 50.0, 90.0, 130.0, 160.0])
+@pytest.mark.parametrize(
+    "closed",
+    [
+        {"highway": "path", "tunnel": "yes", "foot": "no"},
+        {"highway": "service", "tunnel": "yes", "access": "private"},
+        {"highway": "motorway", "bridge": "yes", "layer": "1"},
+    ],
+    ids=["tunnel foot=no", "private tunnel", "lower motorway bridge"],
+)
+def test_a_closed_structure_below_does_not_join_a_footbridge_to_the_ground(
+    closed: dict, bend_deg: float
+) -> None:
+    # One node for all: the footbridge 1 - 2 - 3, a closed structure 5 - 2 - 6 on a lower level
+    # and a footway 4 - 2 that ends there on the ground.
+    bend = math.radians(bend_deg)
+    graph = build_graph(
+        [
+            (
+                [_pt(1, 0, -2), _pt(2, 0, 0), _pt(3, 2 * math.sin(bend), 2 * math.cos(bend))],
+                {**BRIDGE_TAGS, "layer": "2"},
+            ),
+            ([_pt(5, -2, 0.3), _pt(2, 0, 0), _pt(6, 2, -0.3)], closed),
+            ([_pt(4, -1.5, -1.5), _pt(2, 0, 0)], {"highway": "footway"}),
+        ]
+    )
+    assert graph.has_edge(1, 3) and not graph.has_edge(4, 2)
+    assert graph.graph["mid_structures"] == {2: [2]}
+    # Should a graph ever join them, the checker sees it however sharp the bend is.
+    for a, b, tags in ((1, 2, BRIDGE_TAGS), (2, 4, {"highway": "footway"})):
+        lon, lat = lonlat(0, 0)
+        graph.add_node(2, x=lon, y=lat)
+        graph.add_edge(a, b, length=200.0, **{**tags, "layer": "2" if a == 1 else "0"})
+    codes = {v.code for v in hard_violations(check_route(graph, [1, 2, 4]))}
+    assert codes == {route_check.LEVEL_JUMP}
 
 
 @pytest.mark.parametrize("towards", [(1, 2), (1.2, 1)])
@@ -1098,8 +1153,18 @@ def test_an_ordinary_crossing_is_no_short_lap() -> None:
     # Down a ramp and under the bridge, at the same place on another level.
     lap = [(2000, 500), (2025, 500), (2025, 525), (2000, 525), (2000, 500)]
     levels = np.zeros(len(_with(lap)), dtype=np.int64)
-    levels[2] = 1
+    levels[2:4] = 1  # over the bridge: on it before the shared place and after
     assert find_small_loops(_with(lap), levels=levels) == []
+
+
+@pytest.mark.parametrize("raised", [2, 6], ids=["comes up first", "comes back over them"])
+def test_a_short_lap_back_over_steps_is_seen(raised: int) -> None:
+    # The same junction, reached once along the street and once over raised steps.
+    lap = [(2000, 500), (2025, 500), (2025, 525), (2000, 525), (2000, 500)]
+    levels = np.zeros(len(_with(lap)), dtype=np.int64)
+    levels[raised] = 1
+    (found,) = find_small_loops(_with(lap), levels=levels)
+    assert found.length_m == pytest.approx(100.0)
 
 
 def test_a_spur_there_and_back_is_a_small_loop_except_on_far_loops() -> None:
