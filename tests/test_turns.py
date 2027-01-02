@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import math
 import random
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,9 @@ import networkx as nx
 import numpy as np
 import pytest
 import scipy.sparse.csgraph
+import shapely
 from click.testing import CliRunner
+from learning_support import lonlat, make_grid
 from test_width import (
     ALL_PROFILES,
     _job_request,
@@ -564,3 +567,59 @@ def test_vectorised_edge_costs_equal_the_per_edge_cost_bit_for_bit() -> None:
         )
         slow = [compute_edge_cost(e, profile) for e in edges]
         assert fast.tolist() == slow, profile
+
+
+# ---------------------------------------------------------------- geometry only where it is needed
+
+
+def _grid_start() -> Coordinate:
+    lon, lat = lonlat(3, 3)
+    return Coordinate(lat=lat, lon=lon)
+
+
+def _bent_graph() -> nx.MultiDiGraph:
+    """A grid whose streets bend: some drawn backwards, some with repeated points, some straight."""
+    rng = random.Random(7)
+    graph = make_grid(8)
+    for u, v, data in graph.edges(data=True):
+        a, b = ((graph.nodes[n]["x"], graph.nodes[n]["y"]) for n in (u, v))
+        kind = rng.randrange(5)
+        if kind == 0:
+            continue
+        points = [a]
+        for t in (0.3, 0.6)[: kind % 3]:
+            x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+            points.append((x + rng.uniform(-2e-4, 2e-4), y + rng.uniform(-2e-4, 2e-4)))
+        points.append(b)
+        if kind == 3:
+            points = [a, a, (a[0], b[1]), b, b]
+        data["geometry"] = shapely.LineString(points[:: rng.choice([1, -1])])
+    enrich_graph_attributes(graph)
+    return graph
+
+
+def test_headings_read_all_at_once_equal_those_of_each_street() -> None:
+    planner = LoopPlanner(_bent_graph())
+    planner._prepare_for_area(_grid_start(), None)
+    pg = planner._prepare_profile_graph(LoopProfile.MIXED)
+    first, last = planner._edge_bearings(pg)
+    assert planner._oriented_geometry == {}, "no street is laid out before a loop uses it"
+
+    def heading(a: Coordinate, b: Coordinate) -> float:
+        dx, dy = (b.lon - a.lon) * planner._kx, (b.lat - a.lat) * planner._ky
+        return math.degrees(math.atan2(dx, dy))
+
+    for (u, v), pos in pg.edge_idx_map.items():
+        line = planner._orient_geometry(u, pg.edge_data[pos])
+        line = line or [planner._node_coords[u], planner._node_coords[v]]
+        assert haversine(line[0], planner._node_coords[u]) < 0.01
+        line = [c for i, c in enumerate(line) if i == 0 or c != line[i - 1]]
+        assert first[pos] == pytest.approx(heading(*line[:2]), abs=1e-9)
+        assert last[pos] == pytest.approx(heading(*line[-2:]), abs=1e-9)
+
+
+def test_only_the_streets_of_the_loops_are_laid_out() -> None:
+    planner = LoopPlanner(_bent_graph())
+    loops = planner.build_loops(_grid_start(), [1.5], (LoopProfile.FAR,), tolerance=0.2)
+    assert loops
+    assert 0 < len(planner._oriented_geometry) < planner._graph.number_of_edges()

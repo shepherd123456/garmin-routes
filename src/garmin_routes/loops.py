@@ -17,6 +17,7 @@ import osmnx as ox
 import scipy.sparse
 import scipy.sparse.csgraph
 import scipy.spatial
+import shapely
 from sklearn.cluster import DBSCAN, KMeans
 
 from garmin_routes.borders import Abroad, find_abroad, start_component, start_node
@@ -202,7 +203,7 @@ class _ProfileGraph:
     edge_unpaved: np.ndarray
     edge_width: np.ndarray
     edge_width_estimated: np.ndarray
-    edge_geom_coords: list[list[Coordinate] | None]
+    edge_data: list[dict[str, Any]]  # the map's edge behind each CSR position
     edge_canonical: list[tuple[int, int]]
     # Learned data, applied at routing time only (never part of any graph cache key).
     edge_cost_arc: np.ndarray  # edge costs without the node stop costs, for arc routing
@@ -306,34 +307,6 @@ class _EdgeTable:
     unpaved: np.ndarray
     key_idx: np.ndarray  # index into keys: (highways, bare sidewalk), the highway weight's inputs
     keys: list[tuple[tuple[str, ...], bool]]
-
-
-def _end_bearings(
-    coords: Sequence[Coordinate], kx: float, ky: float
-) -> tuple[float, float] | None:
-    """Heading (degrees) of the first and of the last non-degenerate segment of a polyline."""
-
-    def bearing(a: Coordinate, b: Coordinate) -> float | None:
-        dx, dy = (b.lon - a.lon) * kx, (b.lat - a.lat) * ky
-        return None if dx == 0.0 and dy == 0.0 else math.degrees(math.atan2(dx, dy))
-
-    first = next(
-        (
-            br
-            for a, b in zip(coords, coords[1:], strict=False)
-            if (br := bearing(a, b)) is not None
-        ),
-        None,
-    )
-    last = next(
-        (
-            br
-            for a, b in zip(reversed(coords[:-1]), reversed(coords[1:]), strict=False)
-            if (br := bearing(a, b)) is not None
-        ),
-        None,
-    )
-    return None if first is None or last is None else (first, last)
 
 
 def _destination_point(origin: Coordinate, bearing_deg: float, distance_m: float) -> Coordinate:
@@ -735,7 +708,10 @@ class LoopPlanner:
         return self._node_ids[self._nearest_node_idx(coord)]
 
     def _orient_geometry(self, u_idx: int, data: dict[str, Any]) -> list[Coordinate] | None:
-        """Edge geometry running from node u_idx; shared by every profile of this area."""
+        """Edge geometry running from node u_idx; shared by every profile of this area.
+
+        Called only for edges a loop uses, a small part of the map.
+        """
         geom = data.get("geometry")
         if geom is None:
             return None
@@ -966,7 +942,7 @@ class LoopPlanner:
         edge_unpaved = np.empty(nnz, dtype=bool)
         edge_width = np.empty(nnz, dtype=np.float64)
         edge_width_estimated = np.empty(nnz, dtype=bool)
-        edge_geom_coords: list[list[Coordinate] | None] = [None] * nnz
+        edge_data: list[dict[str, Any]] = [{}] * nnz
         edge_canonical: list[tuple[int, int]] = [(0, 0)] * nnz
         edge_border: dict[int, str] = {}
         edge_abroad: dict[int, str] = {}
@@ -983,7 +959,7 @@ class LoopPlanner:
             edge_green_share[pos] = max(0.0, min(1.0, float(data.get("green_share", 0.0))))
             edge_unpaved[pos] = bool(data.get("unpaved", False))
             edge_width[pos], edge_width_estimated[pos] = _edge_width_info(data)
-            edge_geom_coords[pos] = self._orient_geometry(u_idx, data)
+            edge_data[pos] = data
             edge_canonical[pos] = _canonical_edge(u_idx, v_idx)
             if data.get("border"):
                 edge_border[pos] = data["border"]
@@ -999,7 +975,7 @@ class LoopPlanner:
             edge_unpaved=edge_unpaved,
             edge_width=edge_width,
             edge_width_estimated=edge_width_estimated,
-            edge_geom_coords=edge_geom_coords,
+            edge_data=edge_data,
             edge_canonical=edge_canonical,
             edge_cost_arc=edge_cost_arc,
             node_stop_cost=node_stop_cost,
@@ -1019,12 +995,51 @@ class LoopPlanner:
         delta = self._node_xy[csr.indices] - self._node_xy[tails]
         straight = np.degrees(np.arctan2(delta[:, 0], delta[:, 1]))
         first, last = straight.copy(), straight.copy()
-        for e_idx, coords in enumerate(pg.edge_geom_coords):
-            if coords is None or len(coords) < 3:
-                continue
-            ends = _end_bearings(coords, self._kx, self._ky)
-            if ends is not None:
-                first[e_idx], last[e_idx] = ends
+        bent = [
+            (e_idx, geom)
+            for e_idx, data in enumerate(pg.edge_data)
+            if isinstance(geom := data.get("geometry"), shapely.LineString)
+        ]
+        if not bent:
+            return first, last
+        edges = np.array([e_idx for e_idx, _ in bent], dtype=np.int64)
+        geoms = np.array([geom for _, geom in bent], dtype=object)
+        enough = shapely.get_num_coordinates(geoms) >= 3
+        edges, geoms = edges[enough], geoms[enough]
+        if not len(edges):
+            return first, last
+        xy = shapely.get_coordinates(geoms)
+        stop = np.cumsum(shapely.get_num_coordinates(geoms))
+        begin = stop - shapely.get_num_coordinates(geoms)
+
+        # Which end lies nearer to the tail node, compared as _orient_geometry does.
+        lon = np.array([c.lon for c in self._node_coords])[tails[edges]]
+        lat = np.array([c.lat for c in self._node_coords])[tails[edges]]
+
+        def dist_sq(at: np.ndarray) -> np.ndarray:
+            return ((xy[at, 0] - lon) * self._kx) ** 2 + ((xy[at, 1] - lat) * self._ky) ** 2
+
+        backwards = dist_sq(stop - 1) < dist_sq(begin)
+
+        # The first and the last segment of each line that has any length.
+        step = np.diff(xy, axis=0)
+        moves = (step[:, 0] * self._kx != 0.0) | (step[:, 1] * self._ky != 0.0)
+        moves[stop[:-1] - 1] = False  # from one line to the next
+        moving = np.flatnonzero(moves)
+        low, high = np.searchsorted(moving, begin), np.searchsorted(moving, stop - 1) - 1
+        some = low <= high
+        edges, backwards = edges[some], backwards[some]
+        at_first, at_last = moving[low[some]], moving[high[some]]
+        sign = np.where(backwards, -1.0, 1.0)
+        for target, at in (
+            (first, np.where(backwards, at_last, at_first)),
+            (last, np.where(backwards, at_first, at_last)),
+        ):
+            # Adding 0.0 turns -0.0 (south or west by nothing) into 0.0, which atan2 tells apart.
+            dx = step[at, 0] * sign * self._kx + 0.0
+            dy = step[at, 1] * sign * self._ky + 0.0
+            headings = map(math.atan2, dx.tolist(), dy.tolist())
+            target[edges] = [math.degrees(heading) for heading in headings]
         return first, last
 
     def _activate_edge_routing(
@@ -1314,7 +1329,7 @@ class LoopPlanner:
                 seg_len if bool(profile_graph.edge_width_estimated[e_idx]) else 0.0
             )
 
-            geom_coords = profile_graph.edge_geom_coords[e_idx]
+            geom_coords = self._orient_geometry(u_idx, profile_graph.edge_data[e_idx])
             seg_coords = (
                 geom_coords
                 if geom_coords is not None
