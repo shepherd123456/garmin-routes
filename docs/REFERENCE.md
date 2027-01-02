@@ -129,8 +129,11 @@ likely unwelcome stays and costs four times as much (`restricted`).
   ponds; an older tile cache is rebuilt once, about 20 minutes for `cz`) and to the Overpass
   fallback: it downloads raw OSM data around the start (`osm.overpass_map_query`: highways,
   closed, green and water areas, trail relations, every node with its barrier tags) and reads
-  it with the same `OsmExtractReader`. Its GraphML cache carries the rules version in its name
-  and keeps the closed and water areas and motor-road nodes for the checker.
+  it with the same `OsmExtractReader`. Its GraphML cache carries the rules version and
+  `_overpass` in its name and keeps the closed and water areas and motor-road nodes for the
+  checker. It never stands in for a country map that is ready. Cached tile graphs carry the
+  country in their key, because two countries share the tiles at their border; files named before
+  that are still used.
 
 ## Web app
 

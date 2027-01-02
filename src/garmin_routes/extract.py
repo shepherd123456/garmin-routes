@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import gc
 import hashlib
 import itertools
@@ -84,7 +85,7 @@ _GREEN_BUFFER_LIMIT = 40_000
 _ENRICHED_GRAPH_MEMORY_MAX = 2
 _ENRICHED_GRAPH_CACHE_LOCK = threading.Lock()
 _ENRICHED_GRAPH_MEMORY_CACHE: OrderedDict[
-    tuple[str, tuple[tuple[int, int], ...], int],
+    tuple[str, tuple[tuple[int, int], ...], int, str],
     tuple[int | None, nx.MultiDiGraph, gpd.GeoDataFrame],
 ] = OrderedDict()
 
@@ -470,11 +471,14 @@ def _extract_area_polygons(area_obj: Any) -> list[shapely.Polygon]:
 def _tile_set_cache_key(
     sorted_tile_ids: tuple[tuple[int, int], ...],
     enrichment_version: int = _GRAPH_VERSION,
+    source: str | None = None,
 ) -> str:
-    payload = json.dumps(
-        {"tiles": sorted_tile_ids, "v": enrichment_version},
-        separators=(",", ":"),
-    )
+    """Name of the cached graph of these tiles; `source` says whose tiles (a border runs through
+    some of them, and each country has its own). None: the name used before that was told."""
+    parts: dict[str, Any] = {"tiles": sorted_tile_ids, "v": enrichment_version}
+    if source is not None:
+        parts["source"] = source
+    payload = json.dumps(parts, separators=(",", ":"))
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
     return f"tiles_v{enrichment_version}_{digest}"
 
@@ -1399,8 +1403,9 @@ class LoopMapLoader:
     def _tile_graph_cache_path(
         self,
         sorted_tile_ids: tuple[tuple[int, int], ...],
+        source: str | None,
     ) -> Path:
-        key = _tile_set_cache_key(sorted_tile_ids, _GRAPH_VERSION)
+        key = _tile_set_cache_key(sorted_tile_ids, _GRAPH_VERSION, source)
         return self._cache_dir / f"{key}.pkl"
 
     @staticmethod
@@ -1414,16 +1419,22 @@ class LoopMapLoader:
     def _memory_cache_key(
         self,
         sorted_tile_ids: tuple[tuple[int, int], ...],
-    ) -> tuple[str, tuple[tuple[int, int], ...], int]:
-        return (str(self._cache_dir.resolve()), sorted_tile_ids, _GRAPH_VERSION)
+        source: str,
+    ) -> tuple[str, tuple[tuple[int, int], ...], int, str]:
+        return (str(self._cache_dir.resolve()), sorted_tile_ids, _GRAPH_VERSION, source)
 
     def _load_cached_tile_graph(
         self,
         tile_dir: Path,
         sorted_tile_ids: tuple[tuple[int, int], ...],
     ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame] | None:
-        disk_path = self._tile_graph_cache_path(sorted_tile_ids)
-        mem_key = self._memory_cache_key(sorted_tile_ids)
+        named_path = self._tile_graph_cache_path(sorted_tile_ids, tile_dir.name)
+        disk_path = named_path
+        if not disk_path.is_file():
+            # Saved before the country was in the name: the build time of its tiles says whose
+            # it is.
+            disk_path = self._tile_graph_cache_path(sorted_tile_ids, None)
+        mem_key = self._memory_cache_key(sorted_tile_ids, tile_dir.name)
         manifest_mtime_ns = self._manifest_mtime_ns(tile_dir)
 
         if not disk_path.is_file():
@@ -1465,6 +1476,9 @@ class LoopMapLoader:
         green_gdf = payload.get("green_gdf")
         if not isinstance(graph, nx.MultiDiGraph) or not isinstance(green_gdf, gpd.GeoDataFrame):
             return None
+        if disk_path != named_path:
+            with contextlib.suppress(OSError):  # it is found under the old name next time too
+                disk_path.replace(named_path)
 
         with _ENRICHED_GRAPH_CACHE_LOCK:
             _ENRICHED_GRAPH_MEMORY_CACHE[mem_key] = (manifest_mtime_ns, graph, green_gdf)
@@ -1488,8 +1502,8 @@ class LoopMapLoader:
         green_gdf: gpd.GeoDataFrame,
     ) -> None:
         self._cache_dir.mkdir(parents=True, exist_ok=True)
-        disk_path = self._tile_graph_cache_path(sorted_tile_ids)
-        mem_key = self._memory_cache_key(sorted_tile_ids)
+        disk_path = self._tile_graph_cache_path(sorted_tile_ids, tile_dir.name)
+        mem_key = self._memory_cache_key(sorted_tile_ids, tile_dir.name)
         manifest_mtime_ns = self._manifest_mtime_ns(tile_dir)
         payload = {
             "enrichment_version": _GRAPH_VERSION,
@@ -1515,14 +1529,56 @@ class LoopMapLoader:
 
     def _invalidate_cached_tile_graph(
         self,
+        tile_dir: Path,
         sorted_tile_ids: tuple[tuple[int, int], ...],
     ) -> None:
-        disk_path = self._tile_graph_cache_path(sorted_tile_ids)
-        mem_key = self._memory_cache_key(sorted_tile_ids)
+        disk_path = self._tile_graph_cache_path(sorted_tile_ids, tile_dir.name)
+        mem_key = self._memory_cache_key(sorted_tile_ids, tile_dir.name)
         with _ENRICHED_GRAPH_CACHE_LOCK:
             _ENRICHED_GRAPH_MEMORY_CACHE.pop(mem_key, None)
         if disk_path.exists():
             disk_path.unlink(missing_ok=True)
+
+    def _overpass_cache_paths(
+        self, center: Coordinate, radius_m: int, named: bool = True
+    ) -> tuple[Path, Path]:
+        """Files of a map from Overpass: (graph, green areas).
+
+        named=False: as they were called before the source was in the name. Only maps from
+        Overpass were ever saved this way.
+        """
+        # Graphs built under older routing rules are never reused.
+        key = f"{make_cache_key(center, radius_m)}_r{rules.RULES_VERSION}"
+        key += "_overpass" if named else ""
+        return self._cache_dir / f"{key}.graphml", self._cache_dir / f"{key}_green.geojson"
+
+    def _load_overpass_map(
+        self,
+        center: Coordinate,
+        radius_m: int,
+        progress_cb: Callable[[str, float, str], None] | None,
+    ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame] | None:
+        """The map Overpass gave for this start and radius before, or None."""
+        for named in (True, False):
+            graph_cache, green_cache = self._overpass_cache_paths(center, radius_m, named)
+            if graph_cache.exists() and green_cache.exists():
+                break
+        else:
+            return None
+        logger.info("Loading cached map: %s", graph_cache)
+        graph = load_graph(graph_cache)
+        green_gdf = load_green_geojson(green_cache)
+        if graph.number_of_edges() > 0:
+            sample_edge = next(iter(graph.edges(data=True)))[2]
+            if (
+                "green_share" not in sample_edge
+                or "unpaved" not in sample_edge
+                or "width_m" not in sample_edge
+            ):
+                enrich_graph_attributes(graph, green_gdf, progress_cb=progress_cb)
+        if progress_cb is not None:
+            progress_cb("graph", 1.0, "Mapa okolí byla už připravená")
+        return graph, green_gdf
 
     def load(
         self,
@@ -1536,30 +1592,10 @@ class LoopMapLoader:
         progress_cb: Callable[[str, float, str], None] | None = None,
     ) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame]:
         """Load and enrich graph + green areas according to the selected source strategy."""
-        # Graphs built under older routing rules are never reused.
-        key = f"{make_cache_key(center, radius_m)}_r{rules.RULES_VERSION}"
-        graph_cache = self._cache_dir / f"{key}.graphml"
-        green_cache = self._cache_dir / f"{key}_green.geojson"
-
-        cached = graph_cache.exists() and green_cache.exists()
-        if source in ("auto", "overpass") and not refresh_data and cached:
-            logger.info("Loading cached map: %s", graph_cache)
-            graph = load_graph(graph_cache)
-            green_gdf = load_green_geojson(green_cache)
-            if graph.number_of_edges() > 0:
-                sample_edge = next(iter(graph.edges(data=True)))[2]
-                if (
-                    "green_share" not in sample_edge
-                    or "unpaved" not in sample_edge
-                    or "width_m" not in sample_edge
-                ):
-                    if progress_cb is not None:
-                        enrich_graph_attributes(graph, green_gdf, progress_cb=progress_cb)
-                    else:
-                        enrich_graph_attributes(graph, green_gdf)
-            if progress_cb is not None:
-                progress_cb("graph", 1.0, "Mapa okolí byla už připravená")
-            return graph, green_gdf
+        if source == "overpass" and not refresh_data:
+            cached_map = self._load_overpass_map(center, radius_m, progress_cb)
+            if cached_map is not None:
+                return cached_map
 
         graph: nx.MultiDiGraph | None = None
         green_gdf: gpd.GeoDataFrame | None = None
@@ -1581,6 +1617,12 @@ class LoopMapLoader:
                         tile_dir = candidate_dir
                 except ValueError:
                     tile_dir = self._tile_store.find_tile_dir_for_area(center, radius_m)
+
+            if source == "auto" and tile_dir is None and extract_path is None and not refresh_data:
+                # No country map at hand: what Overpass once gave is better than a long build.
+                cached_map = self._load_overpass_map(center, radius_m, progress_cb)
+                if cached_map is not None:
+                    return cached_map
 
             if tile_dir is None and extract_path is None:
                 try:
@@ -1634,7 +1676,7 @@ class LoopMapLoader:
             if tile_dir is not None:
                 sorted_tile_ids = self._tile_store.tile_ids_for_area(center, radius_m)
                 if tiles_rebuilt:
-                    self._invalidate_cached_tile_graph(sorted_tile_ids)
+                    self._invalidate_cached_tile_graph(tile_dir, sorted_tile_ids)
                 else:
                     cached = self._load_cached_tile_graph(tile_dir, sorted_tile_ids)
                     if cached is not None:
@@ -1656,6 +1698,7 @@ class LoopMapLoader:
                 self._save_cached_tile_graph(tile_dir, sorted_tile_ids, graph, green_gdf)
                 return graph, green_gdf
 
+        from_overpass = graph is None
         if graph is None:
             if source == "extract":
                 raise OverpassError("No local OSM extract available for --source extract.")
@@ -1671,7 +1714,9 @@ class LoopMapLoader:
         else:
             enrich_graph_attributes(graph, green_gdf)
 
-        self._cache_dir.mkdir(parents=True, exist_ok=True)
-        save_graph(graph, graph_cache)
-        save_green_geojson(green_gdf, green_cache)
+        if from_overpass:
+            self._cache_dir.mkdir(parents=True, exist_ok=True)
+            graph_cache, green_cache = self._overpass_cache_paths(center, radius_m)
+            save_graph(graph, graph_cache)
+            save_green_geojson(green_gdf, green_cache)
         return graph, green_gdf
