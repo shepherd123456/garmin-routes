@@ -88,7 +88,8 @@ likely unwelcome stays and costs four times as much (`restricted`).
 - **Closed areas.** Zoos, theme parks, aquariums, water parks and military areas, and schools,
   gardens, industrial sites and the like with paid or private entry, are left out: an edge with
   more than half of its length inside (the outline shrunk by 5 m), or with a stretch of more
-  than 100 m inside however long it is, is dropped, unless the way
+  than 100 m inside however long it is, is dropped (when only neighbours on one way have such a
+  stretch together, the one with most of it), unless the way
   itself is open to walkers or is a public street. Loops run around them. Cemeteries, botanical
   gardens and customers-only areas are restricted. Forests, protected areas, housing estates,
   camp sites, car parks and buildings never count: their `access` is meant for vehicles.
@@ -98,6 +99,8 @@ likely unwelcome stays and costs four times as much (`restricted`).
   several streets between the same two junctions the shortest keeps the pair and every other
   one is split at an inner node (a real OSM node, so its id is stable), or, when it is straight,
   at a midpoint with an id made from the way (below -2^48; copies for levels lie above it).
+  Areas judge the whole street before the split, the parts inherit the result. The nodes of the
+  splits carry `split`, so the checker puts the parts together before it judges them.
 - **Levels.** Ways join only at shared OSM nodes. A bridge or a tunnel (level = `layer`, else 1
   or -1, also with `layer=0`) joins other ways at its ends. In its middle, also when it is drawn
   in several pieces that continue each other, a way on another level gets its own copy of the

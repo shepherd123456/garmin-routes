@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from typing import Any
 
-RULES_VERSION = 4
+RULES_VERSION = 5
 
 # Cost multiplier of a restricted edge (customers only, a cemetery, a garden with opening hours,
 # the mouth of a motorway slip road).
@@ -22,7 +22,8 @@ RESTRICTED_COST_FACTOR = 4.0
 # shrunk by AREA_INSET_M (outlines are often drawn along the middle of the street around them).
 AREA_INSIDE_SHARE = 0.5
 # A closed area also shuts an edge with a longer stretch inside than this (metres), however long
-# the edge is: cutting a corner is fine, running through a zoo is not.
+# the edge is, and a stretch goes on over the junctions of one way: cutting a corner is fine,
+# running through a zoo is not.
 AREA_INSIDE_MAX_M = 100.0
 AREA_INSET_M = 5.0
 # A motorway slip road may be crossed on the level only at a marked crossing or signals this near.
