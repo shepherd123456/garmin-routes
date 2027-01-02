@@ -36,7 +36,7 @@ def _auth(public: bool) -> dict[str, str]:
 def _client(tmp_path: Path, *, public: bool = False) -> TestClient:
     settings = Settings(
         data_dir=tmp_path,
-        public=public,
+        public_mode=public,
         public_password="secret-pass-1" if public else None,
         geocode_min_interval_s=0.0,
     )

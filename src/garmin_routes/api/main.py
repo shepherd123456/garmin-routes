@@ -37,7 +37,7 @@ def run() -> None:
         # the first job that needs it.
         runner.auto_build = True
         runner.warm()
-    if settings.public:
+    if settings.public_mode:
         uvicorn.run(app, host=settings.host, port=settings.port)
     else:
         # Refuses any host but this computer's.

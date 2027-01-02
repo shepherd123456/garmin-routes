@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 def _default_gate(settings: Settings) -> Gate | None:
     """The AI gate client, or None without an address (and always in public mode)."""
-    if settings.public or not settings.ai_gate_url.strip():
+    if settings.public_mode or not settings.ai_gate_url.strip():
         return None
     try:
         return Gate(
@@ -95,16 +95,16 @@ def create_app(
         description="Local web API for generating closed running loops from OpenStreetMap data.",
         lifespan=lifespan,
         # The API docs would show a stranger every endpoint, so public mode hides them.
-        docs_url=None if resolved_settings.public else "/docs",
-        redoc_url=None if resolved_settings.public else "/redoc",
-        openapi_url=None if resolved_settings.public else "/openapi.json",
+        docs_url=None if resolved_settings.public_mode else "/docs",
+        redoc_url=None if resolved_settings.public_mode else "/redoc",
+        openapi_url=None if resolved_settings.public_mode else "/openapi.json",
     )
     app.state.settings = resolved_settings
     app.state.job_runner = resolved_runner
     app.state.data_builder = resolved_builder
     app.state.analysis_runner = resolved_analysis
     gate = ai_gate if ai_gate is not None else _default_gate(resolved_settings)
-    if resolved_settings.public:
+    if resolved_settings.public_mode:
         # Public mode never spends the owner's AI quota on strangers.
         gate = None
     app.state.ai_gate = gate
@@ -125,7 +125,7 @@ def create_app(
         user_agent=geocode_user_agent(resolved_settings.contact),
     )
     app.state.geocode_limiter = SlidingWindowLimiter(GEOCODE_PER_MINUTE)
-    if resolved_settings.public and not resolved_settings.contact:
+    if resolved_settings.public_mode and not resolved_settings.contact:
         logger.warning(
             "GARMIN_CONTACT is not set; Nominatim's policy asks for a contact address "
             "in the User-Agent."
@@ -139,11 +139,11 @@ def create_app(
         allow_headers=["*"],
     )
 
-    if not resolved_settings.public:
+    if not resolved_settings.public_mode:
         # Host and Origin must be this computer (DNS rebinding, foreign pages posting to localhost).
         app.add_middleware(LocalOnly)
 
-    if resolved_settings.public:
+    if resolved_settings.public_mode:
         assert resolved_settings.public_password is not None
         app.add_middleware(
             BasicAuthMiddleware,
@@ -167,13 +167,13 @@ def create_app(
     def health_check() -> HealthResponse:
         return HealthResponse(
             status="ok",
-            public=resolved_settings.public,
+            public=resolved_settings.public_mode,
             llm=app.state.note_advisor is not None,
             ai_review=app.state.route_reviewer is not None,
             # Never in public mode: strangers would spend the owner's free quota.
             carto_key=(
                 resolved_settings.carto_key.get_secret_value()
-                if resolved_settings.carto_key and not resolved_settings.public
+                if resolved_settings.carto_key and not resolved_settings.public_mode
                 else None
             ),
         )

@@ -64,7 +64,7 @@ _CHUNK = 1024 * 1024
 
 def require_private(settings: Annotated[Settings, Depends(get_settings)]) -> None:
     """Run data is personal: in public mode every /api/runs endpoint answers 403."""
-    if settings.public:
+    if settings.public_mode:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Tato funkce je ve veřejném režimu vypnutá.",

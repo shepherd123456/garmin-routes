@@ -137,7 +137,7 @@ class ProcessJobRunner:
                 request.model_dump(),
                 str(job_dir),
                 str(self._settings.data_dir),
-                self._settings.public,
+                self._settings.public_mode,
             )
         except Exception as exc:
             # Never leave a job "queued" for ever when it could not even be scheduled.

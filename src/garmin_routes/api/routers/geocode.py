@@ -134,7 +134,7 @@ def geocode_search(
 ) -> list[GeocodeCandidate]:
     """Search up to 5 place candidates via Nominatim (on explicit submit only)."""
     settings = request.app.state.settings
-    if settings.public:
+    if settings.public_mode:
         limiter = request.app.state.geocode_limiter
         if not limiter.allow(request_ip(request, settings)):
             raise HTTPException(

@@ -93,7 +93,7 @@ def client_ip(headers: dict[str, str] | None, peer: str | None, public: bool) ->
 
 def request_ip(request: Request, settings: Settings) -> str:
     headers = {key.lower(): value for key, value in request.headers.items()}
-    return client_ip(headers, request.client.host if request.client else None, settings.public)
+    return client_ip(headers, request.client.host if request.client else None, settings.public_mode)
 
 
 # ---------------------------------------------------------------- job admission
@@ -165,7 +165,7 @@ def _reject(status_code: int, detail: str) -> HTTPException:
 
 def job_admission(settings: Settings) -> AbstractContextManager[object]:
     """Holds the lock that makes "count the queue, then add to it" one step in public mode."""
-    return _JOB_LOCK if settings.public else nullcontext()
+    return _JOB_LOCK if settings.public_mode else nullcontext()
 
 
 # ---------------------------------------------------------------- error text
@@ -176,7 +176,7 @@ _PATHLIKE = re.compile(r"[\\/]|Traceback|\.py\b")
 
 def safe_status(settings: Settings, job_status: JobStatus) -> JobStatus:
     """In public mode an error text that could show a path is replaced by a generic one."""
-    if not settings.public or job_status.state != "error":
+    if not settings.public_mode or job_status.state != "error":
         return job_status
     unsafe = any(
         text and _PATHLIKE.search(text) for text in (job_status.message, job_status.error)

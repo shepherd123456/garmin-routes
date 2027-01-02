@@ -1004,7 +1004,7 @@ class _BreakingOnce(ThreadPoolExecutor):
 def test_a_broken_worker_pool_is_replaced_and_the_job_says_public(tmp_path: Path) -> None:
     calls: list[tuple[Any, ...]] = []
     _BreakingOnce.made = 0
-    settings = Settings(data_dir=tmp_path, public=True, public_password="long-enough")
+    settings = Settings(data_dir=tmp_path, public_mode=True, public_password="long-enough")
     runner = ProcessJobRunner(
         settings=settings,
         executor_factory=_BreakingOnce,

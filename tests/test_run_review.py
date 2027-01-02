@@ -131,6 +131,6 @@ def test_busy_gate_and_public_mode(tmp_path: Path) -> None:
     busy = FakeResponse({"detail": {"kind": "unavailable", "retry_after_s": 12}}, 503)
     resp = _client(tmp_path, busy).post("/api/runs/run1/review", json={})
     assert resp.status_code == 503 and resp.headers["Retry-After"] == "12"
-    public = _client(tmp_path, public=True, public_password="long-enough-1")
+    public = _client(tmp_path, public_mode=True, public_password="long-enough-1")
     resp = public.post("/api/runs/run1/review", json={}, auth=("runner", "long-enough-1"))
     assert resp.status_code == 403

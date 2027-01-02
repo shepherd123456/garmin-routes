@@ -205,7 +205,7 @@ def test_the_gate_is_on_by_default_on_this_computer_but_never_in_public_mode(
     health = TestClient(on).get("/api/health").json()
     assert health["llm"] is True and health["ai_review"] is True
     off = create_app(
-        settings=Settings(data_dir=tmp_path, public=True, public_password="long-enough-1"),
+        settings=Settings(data_dir=tmp_path, public_mode=True, public_password="long-enough-1"),
         job_runner=NoopRunner(),  # type: ignore[arg-type]
     )
     assert off.state.note_advisor is None and off.state.route_reviewer is None

@@ -66,7 +66,7 @@ class BrokenGeocoder:
 def _settings(tmp_path: Path, **extra: object) -> Settings:
     values: dict[str, object] = {
         "data_dir": tmp_path,
-        "public": True,
+        "public_mode": True,
         "public_password": PASSWORD,
         "geocode_min_interval_s": 0.0,
     }
@@ -114,15 +114,15 @@ def _queue(tmp_path: Path, state: str, name: str) -> None:
 
 def test_public_mode_needs_a_long_enough_password(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="GARMIN_PUBLIC_PASSWORD"):
-        Settings(data_dir=tmp_path, public=True)
+        Settings(data_dir=tmp_path, public_mode=True)
     with pytest.raises(ValidationError, match="aspoň 8"):
-        Settings(data_dir=tmp_path, public=True, public_password="short")
-    ok = Settings(data_dir=tmp_path, public=True, public_password="long-enough")
+        Settings(data_dir=tmp_path, public_mode=True, public_password="short")
+    ok = Settings(data_dir=tmp_path, public_mode=True, public_password="long-enough")
     assert ok.public_user == "runner"
 
 
 def test_private_mode_needs_no_password(tmp_path: Path) -> None:
-    client, _ = _make(tmp_path, public=False, public_password=None)
+    client, _ = _make(tmp_path, public_mode=False, public_password=None)
     assert client.get("/api/routes").status_code == 200
 
 
@@ -136,6 +136,24 @@ def test_settings_read_user_password_and_contact_from_environment(
     settings = Settings(data_dir=tmp_path)
     assert (settings.public_user, settings.public_password) == ("pepa", "from-the-env-1")
     assert settings.contact == "me@example.com"
+
+
+@pytest.mark.parametrize("name", ["GARMIN_PUBLIC", "GARMIN_ROUTES_PUBLIC"])
+def test_the_public_switch_keeps_its_variable_and_the_library_method(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    assert Settings(data_dir=tmp_path).public_mode is False
+    monkeypatch.setenv(name, "1")
+    with pytest.raises(ValidationError, match="GARMIN_PUBLIC_PASSWORD"):
+        Settings(data_dir=tmp_path)
+    monkeypatch.setenv("GARMIN_PUBLIC_PASSWORD", PASSWORD)
+    settings = Settings(data_dir=tmp_path)
+    assert settings.public_mode is True
+    # AppSettings.public() is the settings without secrets; a field of that name used to hide it.
+    shown = settings.public()
+    assert shown["public_mode"] is True
+    assert PASSWORD not in str(shown)
+    assert "public" not in Settings.model_fields
 
 
 # ----------------------------------------------------------------- authentication

@@ -537,7 +537,7 @@ def _auth(public: bool) -> dict[str, str]:
 def _client(tmp_path: Path, *, public: bool = False) -> tuple[TestClient, InlineAnalysisRunner]:
     settings = Settings(
         data_dir=tmp_path,
-        public=public,
+        public_mode=public,
         public_password="secret-pass-1" if public else None,
         geocode_min_interval_s=0.0,
     )
@@ -695,9 +695,9 @@ def test_public_mode_blocks_every_runs_endpoint(tmp_path: Path) -> None:
 def test_public_flag_reads_the_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GARMIN_PUBLIC", "1")
     monkeypatch.setenv("GARMIN_PUBLIC_PASSWORD", "secret-pass-1")
-    assert Settings(data_dir=tmp_path).public is True
+    assert Settings(data_dir=tmp_path).public_mode is True
     monkeypatch.delenv("GARMIN_PUBLIC")
-    assert Settings(data_dir=tmp_path).public is False
+    assert Settings(data_dir=tmp_path).public_mode is False
 
 
 def test_cli_learn_prints_metrics_and_events_and_saves(

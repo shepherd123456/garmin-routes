@@ -28,7 +28,8 @@ class Settings(AppSettings):
     job_retention_days: int = Field(default=7, ge=1)
     web_dist_dir: Path | None = None
     # Public mode (GARMIN_PUBLIC=1) switches off everything that touches personal run data.
-    public: bool = Field(
+    # Not named `public`: that is a method of AppSettings (the settings without secrets).
+    public_mode: bool = Field(
         default=False,
         validation_alias=AliasChoices("GARMIN_PUBLIC", "GARMIN_ROUTES_PUBLIC"),
     )
@@ -75,7 +76,7 @@ class Settings(AppSettings):
 
     @model_validator(mode="after")
     def _require_a_password_in_public_mode(self) -> Settings:
-        if self.public and (self.public_password is None or len(self.public_password) < 8):
+        if self.public_mode and (self.public_password is None or len(self.public_password) < 8):
             raise ValueError(
                 "Veřejný režim (GARMIN_PUBLIC=1) vyžaduje heslo v GARMIN_PUBLIC_PASSWORD "
                 "o délce aspoň 8 znaků."

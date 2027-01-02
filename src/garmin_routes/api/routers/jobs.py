@@ -58,17 +58,17 @@ def create_job(
     runner: Annotated[JobRunner, Depends(get_job_runner)],
 ) -> JobCreatedResponse:
     """Create a job directory with initial status.json and schedule execution."""
-    if settings.public:
+    if settings.public_mode:
         # Personal data stays out of shared runs: no learned model, no hint waypoints.
         payload = payload.model_copy(update={"use_learning": False, "hints": False})
     with job_admission(settings):
-        if settings.public:
+        if settings.public_mode:
             check_job_request(settings, payload)
         job_id = uuid.uuid4().hex
         job_dir = resolve_job_dir(settings.jobs_dir, job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         (job_dir / "request.json").write_text(payload.model_dump_json(indent=2), encoding="utf-8")
-        if settings.public:
+        if settings.public_mode:
             (job_dir / PUBLIC_MARKER).touch()
 
         initial_status = JobStatus(
