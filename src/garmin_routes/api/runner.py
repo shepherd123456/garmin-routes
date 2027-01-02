@@ -9,6 +9,8 @@ from concurrent.futures import BrokenExecutor, Executor, Future, ProcessPoolExec
 from pathlib import Path
 from typing import Any
 
+from app_kit.console import utf8_console
+
 from garmin_routes.api.locks import resolve_country_region
 from garmin_routes.api.schemas import JobCreateRequest, JobStatus
 from garmin_routes.api.settings import Settings
@@ -24,7 +26,6 @@ from garmin_routes.api.worker import (
     run_job_task,
     warm_worker,
 )
-from garmin_routes.diagnostics import utf8_console
 from garmin_routes.learning.registry import RouteRegistry
 from garmin_routes.learning.store import LearningStore
 

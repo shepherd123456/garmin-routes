@@ -415,6 +415,7 @@ def test_security_headers_are_on_every_response(tmp_path: Path) -> None:
         assert resp.headers["x-content-type-options"] == "nosniff"
         assert resp.headers["referrer-policy"] == "strict-origin-when-cross-origin"
         assert resp.headers["x-frame-options"] == "DENY"
+        assert resp.headers["cache-control"] == "no-store"  # answers of the API are not kept
 
 
 def test_client_ip_trusts_the_forwarded_header_only_in_public_mode() -> None:

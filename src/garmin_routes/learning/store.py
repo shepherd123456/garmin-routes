@@ -8,9 +8,11 @@ import sqlite3
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from app_kit.clock import now_iso
+from app_kit.db import sqlite_connect
 
 from garmin_routes.learning.models import (
     MARK_KIND,
@@ -235,10 +237,6 @@ def _carry_answers(conn: sqlite3.Connection, run_id: str, answered: Sequence[sql
         )
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 class LearningStore:
     """Thread-safe by construction: every operation uses its own short-lived connection."""
 
@@ -249,9 +247,10 @@ class LearningStore:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
+        # wal=False: the file keeps its journal mode, so one file is still the whole database.
+        conn = sqlite_connect(
+            self.path, wal=False, busy_timeout_ms=30_000, row_factory=sqlite3.Row
+        )
         try:
             with conn:
                 yield conn
@@ -282,7 +281,7 @@ class LearningStore:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO runs (id, created_at, filename, route_id, state) VALUES (?,?,?,?,?)",
-                (run_id, _now(), filename, route_id, state),
+                (run_id, now_iso(), filename, route_id, state),
             )
         return run_id
 

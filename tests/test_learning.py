@@ -439,6 +439,29 @@ def test_store_migrations_are_idempotent_and_upgrade_old_files(tmp_path: Path) -
     assert LearningStore(old).schema_version == 4
 
 
+def test_a_database_written_before_app_kit_reads_the_same(tmp_path: Path) -> None:
+    path = tmp_path / "db.sqlite"
+    LearningStore(path)
+    stamp = "2026-12-18T07:30:05+00:00"  # as the app's own _now() wrote it
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO runs (id, created_at, filename, state) VALUES ('old', ?, 'a.gpx', 'done')",
+            (stamp,),
+        )
+    conn.close()
+    store = LearningStore(path)
+    new = store.create_run("b.gpx", None)
+    assert [r["id"] for r in store.list_runs()] == [new, "old"], "old and new times sort together"
+    assert store.get_run("old")["created_at"] == stamp
+    written = store.get_run(new)["created_at"]
+    assert len(written) == len(stamp) and written.endswith("+00:00")
+    with store._connect() as conn:  # noqa: SLF001
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"  # not switched to WAL
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30_000
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["db.sqlite"]
+
+
 # ---------------------------------------------------------------- worker, API, CLI
 
 

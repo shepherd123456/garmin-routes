@@ -188,6 +188,35 @@ def test_job_sse_emits_first_event(tmp_path: Path) -> None:
     assert events[0][1]["state"] == "done"
 
 
+def test_job_sse_sends_every_change_once_and_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _make_client(tmp_path, FakeJobRunner())
+    write_status(
+        tmp_path / "jobs" / "job1",
+        JobStatus(state="queued", phase="queued", progress=0.0, message="čeká"),
+    )
+    steps = [
+        ("queued", 0.0), ("queued", 0.0),  # the first read is the check before the answer
+        ("running", 0.5), ("running", 0.5), ("done", 1.0),
+    ]
+    reads = iter(steps)
+
+    def fake_read(_job_dir: Path, last_known: JobStatus | None = None) -> JobStatus:
+        state, progress = next(reads)
+        return JobStatus(state=state, phase=state, progress=progress, message="čeká")  # type: ignore[arg-type]
+
+    monkeypatch.setattr("garmin_routes.api.routers.jobs.read_status", fake_read)
+    resp = client.get("/api/jobs/job1/events")
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert resp.headers["cache-control"] == "no-store"
+    sent = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
+    assert [(s["state"], s["progress"]) for s in sent] == [
+        ("queued", 0.0), ("running", 0.5), ("done", 1.0)
+    ]
+    assert sent[0]["message"] == "čeká"
+
+
 def test_friendly_gpx_and_zip_filenames_for_all_profiles_and_diacritics(tmp_path: Path) -> None:
     runner = FakeJobRunner(complete_immediately=False)
     client = _make_client(tmp_path, runner)

@@ -5,12 +5,12 @@ import os
 import sys
 
 import uvicorn
+from app_kit.console import utf8_console
 from app_kit.web import run as run_local
 from pydantic import ValidationError
 
 from garmin_routes.api.app import create_app
 from garmin_routes.api.settings import Settings
-from garmin_routes.diagnostics import utf8_console
 
 
 def run() -> None:

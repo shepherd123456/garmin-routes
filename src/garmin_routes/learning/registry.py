@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from app_kit.clock import now_iso
 
 from garmin_routes.learning.store import LearningStore
 
@@ -23,10 +24,6 @@ class RouteNotFoundError(KeyError):
 
 class InvalidStatusError(ValueError):
     """The given status is not one of the known route statuses."""
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 @dataclass
@@ -126,7 +123,7 @@ class RouteRegistry:
                     start_label,
                     start_lat,
                     start_lon,
-                    created_at or _now(),
+                    created_at or now_iso(),
                     gpx_filename,
                     geojson_path,
                 ),
@@ -183,7 +180,7 @@ class RouteRegistry:
             if new_status == "chosen" and route.status != "chosen":
                 conn.execute(
                     "UPDATE routes SET status = ?, chosen_at = ? WHERE route_id = ?",
-                    (new_status, _now(), route_id),
+                    (new_status, now_iso(), route_id),
                 )
             else:
                 conn.execute(

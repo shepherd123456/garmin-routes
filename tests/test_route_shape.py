@@ -388,7 +388,7 @@ def test_the_overpass_fallback_keeps_the_same_rules(monkeypatch: pytest.MonkeyPa
     graph, _ = client.fetch_map(_coord(4.5, 4.5), 2000)
     _check_zoo_graph(graph)
     assert fake.urls == ["https://overpass.invalid/api/interpreter"]
-    assert 'way["highway"]' in fake.calls[0][2]["data"]["data"]
+    assert 'way["highway"]' in fake.calls[0].data["data"]
 
 
 def test_overpass_goes_on_with_the_next_address_after_a_failure(

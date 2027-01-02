@@ -6,7 +6,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from app_kit.web import LocalOnly, mount_spa
+from app_kit.web import LocalOnly, SecurityHeaders, mount_spa
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
@@ -26,7 +26,7 @@ from garmin_routes.api.runner_protocol import (
     RunAnalysisRunner,
 )
 from garmin_routes.api.schemas import HealthResponse
-from garmin_routes.api.security import BasicAuthMiddleware, SecurityHeadersMiddleware
+from garmin_routes.api.security import SECURITY_HEADERS, BasicAuthMiddleware
 from garmin_routes.api.settings import Settings
 from garmin_routes.learning.advisor import GateAdvisor
 
@@ -150,7 +150,7 @@ def create_app(
             username=resolved_settings.public_user,
             password=resolved_settings.public_password,
         )
-        app.add_middleware(SecurityHeadersMiddleware)
+        app.add_middleware(SecurityHeaders, headers=SECURITY_HEADERS)
 
         @app.exception_handler(Exception)
         async def hide_server_errors(request: Request, exc: Exception) -> JSONResponse:

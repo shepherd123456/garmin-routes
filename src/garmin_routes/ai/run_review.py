@@ -12,9 +12,10 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from app_kit.clock import now_iso
 
 from garmin_routes.ai.gate import Gate
 
@@ -211,7 +212,7 @@ class RunReviewer:
             review = {
                 "version": REVIEW_VERSION,
                 "fingerprint": key,
-                "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "created_at": now_iso(),
                 "model": answer.model,
                 "provider": answer.provider,
                 **parse_run_review(answer.data),

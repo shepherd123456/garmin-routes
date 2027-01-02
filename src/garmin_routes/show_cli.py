@@ -134,7 +134,7 @@ def main(out_dir: Path, port: int, verbose: bool) -> None:
 
 def run() -> None:
     """Console entry point: UTF-8 output first, then the click command."""
-    from garmin_routes.diagnostics import utf8_console
+    from app_kit.console import utf8_console
 
     utf8_console()
     main()

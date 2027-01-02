@@ -1,4 +1,4 @@
-"""Pure ASGI middleware for public mode: HTTP Basic auth, failure throttle, security headers."""
+"""Pure ASGI middleware for public mode: HTTP Basic auth and failure throttle."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import json
 import logging
 import secrets
 
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from garmin_routes.api.public import (
     MSG_TOO_MANY_LOGINS,
@@ -22,11 +22,8 @@ REALM = "garmin-routes"
 OPEN_PATHS = frozenset({"/api/health"})
 MAX_FAILURES_PER_MINUTE = 10
 
-SECURITY_HEADERS = (
-    (b"x-content-type-options", b"nosniff"),
-    (b"referrer-policy", b"strict-origin-when-cross-origin"),
-    (b"x-frame-options", b"DENY"),
-)
+# Over the defaults of app_kit.web.SecurityHeaders: map tile servers want to see a Referer.
+SECURITY_HEADERS = {"Referrer-Policy": "strict-origin-when-cross-origin"}
 
 
 def _headers(scope: Scope) -> dict[str, str]:
@@ -107,24 +104,3 @@ class BasicAuthMiddleware:
         user_ok = secrets.compare_digest(user.encode("utf-8"), self._user)
         password_ok = secrets.compare_digest(password.encode("utf-8"), self._password)
         return user_ok and password_ok
-
-
-class SecurityHeadersMiddleware:
-    """Adds the fixed security headers to every HTTP response, including auth failures."""
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        async def send_with_headers(message: Message) -> None:
-            if message["type"] == "http.response.start":
-                existing = {k.lower() for k, _ in message.get("headers", [])}
-                extra = [h for h in SECURITY_HEADERS if h[0] not in existing]
-                message = {**message, "headers": [*message.get("headers", []), *extra]}
-            await send(message)
-
-        await self.app(scope, receive, send_with_headers)

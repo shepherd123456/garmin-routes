@@ -13,7 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from garmin_routes.diagnostics import utf8_console
+from app_kit.console import utf8_console
 
 ROOT = Path(__file__).resolve().parents[3]
 DOC = ROOT / "docs" / "ACCEPTANCE.md"

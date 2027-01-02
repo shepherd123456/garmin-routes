@@ -1,12 +1,10 @@
 """Job submission, status polling, SSE streaming, and route download endpoints."""
 from __future__ import annotations
 
-import asyncio
-import json
 import uuid
-from collections.abc import AsyncIterator
 from typing import Annotated
 
+from app_kit.asgi import sse_poll
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
@@ -104,37 +102,25 @@ def get_job_status(
 )
 async def stream_job_events(
     job_id: str,
-    request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> EventSourceResponse:
     """Stream Server-Sent Events by polling status.json every 500 ms."""
     job_dir = resolve_job_dir(settings.jobs_dir, job_id)
     initial_status = safe_status(settings, read_status(job_dir))
 
-    async def event_generator() -> AsyncIterator[dict[str, str]]:
-        last_payload: str | None = None
-        last_status: JobStatus = initial_status
-        current: JobStatus | None = initial_status
-        while True:
-            if await request.is_disconnected():
-                break
+    last_known = initial_status
 
-            if current is None:
-                current = safe_status(settings, read_status(job_dir, last_known=last_status))
+    def read() -> JobStatus:
+        nonlocal last_known
+        last_known = safe_status(settings, read_status(job_dir, last_known=last_known))
+        return last_known
 
-            last_status = current
-            serialized = json.dumps(current.model_dump(), sort_keys=True)
-            if serialized != last_payload:
-                last_payload = serialized
-                yield {"event": "status", "data": current.model_dump_json()}
-
-            if current.state in ("done", "error"):
-                break
-
-            current = None
-            await asyncio.sleep(settings.sse_poll_interval_s)
-
-    return EventSourceResponse(event_generator())
+    events = sse_poll(
+        read, lambda job: job.state in ("done", "error"), settings.sse_poll_interval_s
+    )
+    # EventSourceResponse ends open streams when the server stops; a plain StreamingResponse
+    # would hold the shutdown until the job is done.
+    return EventSourceResponse(events)
 
 
 @router.get(

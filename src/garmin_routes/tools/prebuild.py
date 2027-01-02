@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import sys
 
+from app_kit.console import utf8_console
+
 from garmin_routes.api.locks import resolve_country_region
 from garmin_routes.api.settings import Settings
 from garmin_routes.api.worker import execute_data_build
-from garmin_routes.diagnostics import say, utf8_console
+from garmin_routes.diagnostics import say
 
 
 def main(countries: list[str]) -> int:

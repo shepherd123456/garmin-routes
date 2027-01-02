@@ -20,10 +20,11 @@ import re
 import statistics
 import threading
 from collections.abc import Iterable
-from datetime import UTC, datetime
 from pathlib import Path
 from string import ascii_uppercase
 from typing import Any
+
+from app_kit.clock import now_iso
 
 from garmin_routes.ai.gate import Gate, GateAnswer, GateError, GateUnavailable
 
@@ -496,7 +497,7 @@ class RouteReviewer:
             review = {
                 "version": REVIEW_VERSION,
                 "fingerprint": key,
-                "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "created_at": now_iso(),
                 "quality": quality,
                 **merge_opinions(opinions),
             }
