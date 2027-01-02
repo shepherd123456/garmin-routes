@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from typing import Any
 
-RULES_VERSION = 5
+RULES_VERSION = 6
 
 # Cost multiplier of a restricted edge (customers only, a cemetery, a garden with opening hours,
 # the mouth of a motorway slip road).
