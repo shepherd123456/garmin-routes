@@ -20,7 +20,7 @@ import scipy.spatial
 import shapely
 from sklearn.cluster import DBSCAN, KMeans
 
-from garmin_routes.borders import Abroad, find_abroad, start_component, start_node
+from garmin_routes.borders import Abroad, find_abroad, start_node
 from garmin_routes.config import (
     MARKED_TRAIL_COST_FACTOR,
     MAX_MIN_PATH_WIDTH_M,
@@ -77,6 +77,9 @@ _MAX_SHARED_EDGE_RATIO = 0.60
 _GREEN_SCORE_RADIUS_M = 400.0
 _START_NODES_TRIED = 200  # next to a border: how many nodes to look for one on this side
 _START_SNAP_MAX_M = 300.0
+# A separate part of the map is worth planning in when it has this many times more streets than the
+# shortest wanted loop is long (own judgement).
+_COMPONENT_STREETS = 2.0
 _TURN_SCORE_WEIGHT = 0.01  # score lost per (turn per km) and straightness level
 _SHARP_TURN_REJECT_PER_KM = 1.5  # straightness 3 rejects candidates above this
 _MAX_STRAIGHTNESS = 3
@@ -169,6 +172,7 @@ def width_limit_hint(min_path_width_m: float, avoid_soft_surfaces: bool) -> str:
     return "Žádná trasa nevyhovuje."
 
 
+NO_STREETS_HINT = "V okolí startu není na mapě žádná cesta. Zvol jiný start."
 TERRAIN_MISSED_HINT = "Výšková data nejsou k dispozici, trasy nejsou vybrané podle kopců."
 
 
@@ -472,6 +476,7 @@ class LoopPlanner:
         pad_m: float | None,
         min_path_width_m: float = 0.0,
         avoid_soft_surfaces: bool = False,
+        loop_m: float = 0.0,
     ) -> None:
         """Crop the cached graph to start +/- pad_m at routing time and build spatial indices.
 
@@ -497,8 +502,9 @@ class LoopPlanner:
                 + ((float(ndata["y"]) - start.lat) * 110_540.0) ** 2
                 <= pad_sq
             ]
-            if keep_nodes:
-                working_graph = self._raw_graph.subgraph(keep_nodes)
+            if not keep_nodes:
+                raise RoutingError(NO_STREETS_HINT)
+            working_graph = self._raw_graph.subgraph(keep_nodes)
 
         if min_path_width_m > 0.0 or avoid_soft_surfaces:
             working_graph = self._filter_graph_by_width(
@@ -506,7 +512,7 @@ class LoopPlanner:
             )
         if self._learned is not None and self._learned.edges:
             working_graph = self._filter_graph_by_learning(working_graph, self._learned)
-        self._graph = self._routing_component(working_graph, start)
+        self._graph = self._routing_component(working_graph, start, loop_m)
         if "crs" not in self._graph.graph:
             self._graph.graph["crs"] = "epsg:4326"
 
@@ -551,19 +557,52 @@ class LoopPlanner:
 
     @staticmethod
     def _routing_component(
-        graph: nx.MultiDiGraph | nx.Graph, start: Coordinate
+        graph: nx.MultiDiGraph | nx.Graph, start: Coordinate, loop_m: float
     ) -> nx.MultiDiGraph | nx.Graph:
+        """The connected part of the map the loops are planned in: the one the start is at.
+
+        The nearest part with enough streets for a loop of loop_m; when none such is at the start
+        (_START_SNAP_MAX_M), the largest that is. Parts behind a state border come last, because
+        the start never moves over it. A part further away is the caller's to refuse.
+        """
         if graph.is_directed():
             components = list(nx.strongly_connected_components(graph))
         else:
             components = list(nx.connected_components(graph))
         if not components:
             raise RoutingError("Graph has no connected components.")
-        if graph.graph.get("borders"):
-            # Next to a border the largest component may lie abroad.
-            return graph.subgraph(start_component(components, graph, start)).copy()
-        largest = max(components, key=len)
-        return graph.subgraph(largest).copy()
+        if len(components) == 1:
+            return graph.subgraph(components[0]).copy()
+
+        kx = 111_320.0 * max(0.01, math.cos(math.radians(start.lat)))
+        nearest: list[tuple[float, float, float]] = []  # distance, lon, lat of the nearest node
+        for part in components:
+            lonlat = np.array([(graph.nodes[v]["x"], graph.nodes[v]["y"]) for v in part], float)
+            dist = np.hypot((lonlat[:, 0] - start.lon) * kx, (lonlat[:, 1] - start.lat) * 110_540.0)
+            at = int(np.argmin(dist))
+            nearest.append((float(dist[at]), *lonlat[at].tolist()))
+        borders = graph.graph.get("borders")
+        ways = [shapely.LineString([(start.lon, start.lat), (x, y)]) for _, x, y in nearest]
+        behind = borders.crossed(ways) if borders else {}
+        enough_m = _COMPONENT_STREETS * loop_m * (2.0 if graph.is_directed() else 1.0)
+
+        def holds_a_loop(part: set[int]) -> bool:
+            total = 0.0
+            for *_, length in graph.edges(part, data="length", default=0.0):
+                total += float(length)
+                if total >= enough_m:
+                    return True
+            return False
+
+        def near(i: int) -> tuple[bool, bool]:
+            return i in behind, nearest[i][0] > _START_SNAP_MAX_M
+
+        order = sorted(range(len(components)), key=lambda i: (*near(i), nearest[i][0]))
+        first = [i for i in order if near(i) == near(order[0])]
+        best = next((i for i in first if holds_a_loop(components[i])), None)
+        if best is None:
+            best = max(first, key=lambda i: len(components[i]))
+        return graph.subgraph(components[best]).copy()
 
     def _border_crossed(
         self, pg: _ProfileGraph, route_nodes: Sequence[int], route_edges: Sequence[int]
@@ -2214,12 +2253,18 @@ class LoopPlanner:
             if targets_km
             else None
         )
-        self._prepare_for_area(start, pad_m, min_path_width_m, avoid_soft_surfaces)
+        loop_m = min((float(t) for t in targets_km), default=0.0) * 1000.0
+        self._prepare_for_area(start, pad_m, min_path_width_m, avoid_soft_surfaces, loop_m)
         start_idx = self._start_idx(start)
         start_coord = self._node_coords[start_idx]
         self._abroad = find_abroad(self._graph, self._node_ids, start_idx, start)
+        snap_m = haversine(start, start_coord)
+        if snap_m > _START_SNAP_MAX_M and not width_limited:
+            raise RoutingError(
+                f"Start je {snap_m:.0f} m od nejbližší cesty, ze které jde vést okruh "
+                f"(limit {_START_SNAP_MAX_M:.0f} m). Zvol start blíž k cestě."
+            )
         if width_limited:
-            snap_m = haversine(start, start_coord)
             if snap_m > _START_SNAP_MAX_M:
                 raise RoutingError(
                     f"Start je {snap_m:.0f} m od nejbližší cesty, která vyhovuje omezení šířky "

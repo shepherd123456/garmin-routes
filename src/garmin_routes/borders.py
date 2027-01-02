@@ -48,7 +48,6 @@ ABROAD_MIN_M = 15.0
 _TOUCH_DEG = 1e-9  # a line met this near to one of its corners may be crossed or only touched
 _DETOURS = (0.0, 0.003, -0.007, 0.019, -0.041)  # sideways bends of a line of sight, of its length
 _SAMPLE_DEG = 1e-4  # spacing (about 10 m) of the points that tell how far abroad a way gets
-_MIN_COMPONENT_NODES = 20
 _LAT_M = 110_540.0
 _LON_M = 111_320.0
 
@@ -533,38 +532,6 @@ def find_abroad(
                 data["abroad"] = reached
                 any_way = True
     return Abroad(beyond, country) if any_way or any(country) else None
-
-
-def start_component(
-    components: Sequence[set[int]], graph: nx.MultiDiGraph | nx.Graph, start: Coordinate
-) -> set[int]:
-    """The part of a graph cut by a border that the start is in.
-
-    The largest part reached from the start without crossing a line; the largest of all may lie
-    abroad. Crumbs of a few nodes count only when nothing else is on this side.
-    """
-    largest = max(len(part) for part in components)
-    big = [part for part in components if len(part) >= min(_MIN_COMPONENT_NODES, largest)]
-    kx = _LON_M * max(0.01, math.cos(math.radians(start.lat)))
-    borders: BorderLines | None = graph.graph.get("borders")
-
-    def nearest(part: set[int]) -> tuple[bool, int]:
-        def distance(node: int) -> float:
-            data = graph.nodes[node]
-            return math.hypot(
-                (float(data["x"]) - start.lon) * kx, (float(data["y"]) - start.lat) * _LAT_M
-            )
-
-        node = min(part, key=distance)
-        way = shapely.LineString(
-            [(start.lon, start.lat), (graph.nodes[node]["x"], graph.nodes[node]["y"])]
-        )
-        return bool(borders and borders.crossed([way])), -len(part)
-
-    best = min(big, key=nearest)
-    if nearest(best)[0]:  # only crumbs are left on this side: better those than the other side
-        best = min(components, key=nearest)
-    return best
 
 
 def start_node(
