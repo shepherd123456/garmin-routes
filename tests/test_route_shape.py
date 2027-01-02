@@ -391,6 +391,111 @@ def test_a_long_way_through_a_closed_area_is_closed() -> None:
     assert _past_an_area(LONG, _block(-1, 21), highway="residential") == (True, True)
 
 
+@pytest.mark.parametrize("parallel", [False, True])
+def test_a_split_street_is_judged_whole(parallel: bool) -> None:
+    # 150 m of the path lie in the zoo, 75 m on either side of the node where it is split.
+    path = [(-1, 0), (0, 0.6), (0, 2.0), (0, 2.3), (0, 2.6), (0, 4.0), (-1, 4.6)]
+    ids = [1, 10, 11, 12, 13, 14, 2]
+    ways = [([_pt(n, *ij) for n, ij in zip(ids, path, strict=True)],
+             {"highway": "path", "way_id": "5"})]
+    if parallel:
+        ways.append(([_pt(1, -1, 0), _pt(2, -1, 4.6)], {"highway": "path", "way_id": "6"}))
+    zoo = Area(shapely.Polygon([lonlat(*c) for c in _block(1.5, 3.1)]), {"tourism": "zoo"})
+    graph = build_graph(ways, features=MapFeatures(areas=[zoo]))
+    assert not [d for _, _, d in graph.edges(data=True) if d["way_id"] == 5]
+
+    free = build_graph(ways)
+    free.graph["closed_areas"] = [zoo.geom]
+    route = [1, 12, 2, 1] if parallel else [1, 2, 1]
+    assert route_check.CLOSED_AREA in {v.code for v in check_route(free, route)}
+
+
+def test_parts_of_a_split_street_inherit_that_it_is_open(tmp_path: Path) -> None:
+    # One half lies mostly in the zoo, the street as a whole does not: it stays, and the
+    # checker agrees, also when the loop turns back at the split.
+    path = ([_pt(1, 0, 0), _pt(10, 1, 0.1), _pt(11, 1, 0.7), _pt(12, 1, 1.4), _pt(2, 0, 1.4)],
+            {"highway": "path", "way_id": "5"})
+    road = ([_pt(1, 0, 0), _pt(2, 0, 1.4)], {"highway": "path", "way_id": "6"})
+    zoo = Area(
+        shapely.Polygon([lonlat(*c) for c in _block(1.0, 2.0, 0.35, 1.2)]), {"tourism": "zoo"}
+    )
+    graph = build_graph([path, road], features=MapFeatures(areas=[zoo]))
+    middle = next(n for n, d in graph.nodes(data=True) if d.get("split"))
+    osm.save_graph(graph, tmp_path / "map.graphml")
+    for g in (graph, osm.load_graph(tmp_path / "map.graphml")):
+        for route in ([1, middle, 2, 1], [middle, 2, 1, middle], [1, 2, middle, 2, 1]):
+            assert hard_violations(check_route(g, route)) == []
+
+
+@pytest.mark.parametrize("junction", [0, 10, 20])
+def test_a_ring_through_a_closed_area_is_cut_wherever_it_begins(junction: int) -> None:
+    ring, access = _ring_map(())
+    nodes = ring[0]
+    # The way begins at `junction`; the zoo covers about 150 m of it around node 110 (north).
+    turned = ([*nodes[junction:-1], *nodes[: junction + 1]], ring[1])
+    zoo = Area(
+        shapely.Polygon([lonlat(*c) for c in _block(-0.75, 0.75, 2.0, 4.0)]), {"tourism": "zoo"}
+    )
+    graph = build_graph([turned, access], features=MapFeatures(areas=[zoo]))
+    assert nx.is_forest(nx.Graph(graph.to_undirected()))  # nobody gets round it any more
+    # With a side path the zoo's stretch lies in the northern half only: the southern stays.
+    side = ([nodes[20], _pt(920, 0, -4)], {"highway": "path", "way_id": "3"})
+    graph = build_graph([turned, access, side], features=MapFeatures(areas=[zoo]))
+    kept = sum(d["length"] for _, _, d in graph.edges(data=True) if d["way_id"] == 1) / 2
+    assert 0.99 * math.pi * 300 < kept < 1.51 * math.pi * 300
+
+    free = build_graph([turned, access])
+    free.graph["closed_areas"] = [zoo.geom]
+    start = nodes[0][0]
+    route = nx.find_cycle(free.subgraph([n for n in free if n != 1]).to_undirected(), start)
+    walk = [route[0][0], *(step[1] for step in route)]
+    assert route_check.CLOSED_AREA in {v.code for v in check_route(free, walk)}
+
+
+def test_a_stretch_inside_goes_on_over_a_junction() -> None:
+    # Two edges of one way with 80 m each in the zoo, meeting at a junction inside it.
+    way = ([_pt(1, 0, 0), _pt(2, 0, 4), _pt(3, 0, 8.5)], {"highway": "path", "way_id": "5"})
+    side = ([_pt(2, 0, 4), _pt(4, 3, 4)], {"highway": "path", "foot": "yes", "way_id": "6"})
+    zoo = Area(shapely.Polygon([lonlat(*c) for c in _block(3.2, 4.9)]), {"tourism": "zoo"})
+    graph = build_graph([way, side], features=MapFeatures(areas=[zoo]))
+    assert graph.has_edge(1, 2) and not graph.has_edge(2, 3)  # the longer one inside goes
+    assert hard_violations(check_route(graph, [1, 2, 4, 2, 1])) == []
+
+    free = build_graph([way, side])
+    free.graph["closed_areas"] = [zoo.geom]
+    (broken,) = hard_violations(check_route(free, [1, 2, 3, 2, 1]))
+    assert broken.code == route_check.CLOSED_AREA and broken.count == 4
+    assert hard_violations(check_route(free, [1, 2, 4, 2, 1])) == []  # turns off inside
+
+
+def test_a_saved_map_of_older_rules_is_built_again(tmp_path: Path) -> None:
+    fresh = build_graph([([_pt(1, 0, 0), _pt(2, 0, 1)], {"highway": "path", "way_id": "1"})])
+
+    class Client:
+        calls = 0
+
+        def fetch_map(self, *_: object, **__: object) -> tuple[nx.MultiDiGraph, None]:
+            self.calls += 1
+            return fresh, None
+
+    client = Client()
+    path = tmp_path / "map.graphml"
+    loader = osm.OsmGraphLoader(client=client)  # type: ignore[arg-type]
+    old = fresh.copy()
+    old.graph["rules_version"] = rules.RULES_VERSION - 1
+    unnumbered = fresh.copy()
+    del unnumbered.graph["rules_version"]
+    for calls, stale in enumerate((old, unnumbered, "<graphml", ""), start=1):
+        if isinstance(stale, str):
+            path.write_text(stale, encoding="utf-8")
+        else:
+            osm.save_graph(stale, path)
+        for _ in range(2):  # built again once, then served from the file
+            graph = loader.load(_coord(0, 0), 1000, path)
+            assert graph.graph["rules_version"] == rules.RULES_VERSION
+        assert client.calls == calls
+
+
 def test_a_way_along_the_fence_or_across_corners_stays() -> None:
     # 1 km along a fence drawn up to 4 m on the wrong side of the path.
     fence = [(-0.04, 4.0), (-0.04, 14.0), (3.0, 14.0), (3.0, 4.0)]

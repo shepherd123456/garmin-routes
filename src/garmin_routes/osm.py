@@ -459,8 +459,24 @@ def load_green_geojson(path: Path) -> gpd.GeoDataFrame:
     return filter_polygon_gdf(gdf)
 
 
+def _load_current_graph(path: Path) -> nx.MultiDiGraph | None:
+    """A saved graph built under the rules of today, or None."""
+    try:
+        graph = load_graph(path)
+    except (OSError, SyntaxError, ValueError, KeyError, TypeError, nx.NetworkXException) as exc:
+        logger.warning("Ulozenou mapu %s nelze precist, stahne se znovu: %s", path, exc)
+        return None
+    if graph.graph.get("rules_version") != rules.RULES_VERSION:
+        logger.info("Ulozena mapa %s vznikla podle starsich pravidel, stahne se znovu", path)
+        return None
+    return graph
+
+
 class OsmGraphLoader:
-    """Loads the walkable graph (routing rules applied) with local GraphML caching."""
+    """Loads the walkable graph (routing rules applied) with local GraphML caching.
+
+    A file built under other rules, or one that cannot be read, is fetched again and replaced.
+    """
 
     def __init__(self, client: OverpassClient | None = None) -> None:
         self._client = client or OverpassClient()
@@ -474,11 +490,12 @@ class OsmGraphLoader:
     ) -> nx.MultiDiGraph:
         """Load the street graph from GraphML cache or fetch it via Overpass."""
         cache = Path(cache_path) if cache_path else None
-        if cache and cache.exists():
+        graph = _load_current_graph(cache) if cache and cache.exists() else None
+        if graph is not None:
             logger.info("Nacitam mapu z cache: %s", cache)
             if progress_cb is not None:
                 progress_cb("graph", 1.0, "Mapa okolí byla už připravená")
-            return load_graph(cache)
+            return graph
 
         logger.info("Stahuji pesi sit (okruh %d m), muze trvat az minutu...", radius_m)
         graph, _ = self._client.fetch_map(center, radius_m, progress_cb=progress_cb)

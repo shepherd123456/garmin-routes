@@ -10,7 +10,8 @@ Ways join only at shared OSM nodes. On top of that:
 
 The graph remembers what the route checker needs: graph.graph["closed_areas"],
 graph.graph["motor_blocked"], graph.graph["mid_structures"] (nodes in the middle of a bridge or
-tunnel and its levels) and graph.graph["water_areas"] (ponds a small loop may go around).
+tunnel and its levels), graph.graph["water_areas"] (ponds a small loop may go around) and the
+node attribute `split` (where a ring or a parallel street was split).
 """
 
 from __future__ import annotations
@@ -310,7 +311,7 @@ def _true_scale(geoms: np.ndarray) -> np.ndarray:
     return np.cos(np.radians((bounds[:, 1] + bounds[:, 3]) / 2.0))
 
 
-def _inside(lines: np.ndarray, polygons: Sequence[Any]) -> tuple[np.ndarray, np.ndarray]:
+def measure_inside(lines: np.ndarray, polygons: Sequence[Any]) -> tuple[np.ndarray, np.ndarray]:
     """(share of every line inside the polygons, its longest stretch inside in metres).
 
     The polygons are shrunk by the inset. Where they overlap, a line counts once; a stretch
@@ -386,10 +387,13 @@ def _measure_spans(spans: Sequence[tuple[float, float, int]]) -> tuple[float, fl
     return covered, max(longest, end - begin)
 
 
-def inside_closed_areas(lines: np.ndarray, polygons: Sequence[Any]) -> np.ndarray:
-    """True for every line (lon/lat) that closed areas shut: mostly inside, or far inside."""
-    shares, longest = _inside(lines, polygons)
-    return (shares > rules.AREA_INSIDE_SHARE) | (longest > rules.AREA_INSIDE_MAX_M)
+def outside_areas(points: Sequence[tuple[float, float]], polygons: Sequence[Any]) -> np.ndarray:
+    """True for every point (lon, lat) that lies in none of the polygons."""
+    outside = np.ones(len(points), dtype=bool)
+    if len(points) and len(polygons):
+        tree = shapely.STRtree(np.asarray(polygons, dtype=object))
+        outside[tree.query(shapely.points(points), predicate="intersects")[0]] = False
+    return outside
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +405,15 @@ class _Segment:
     through_areas: bool
     way_id: int
     at: int  # index of its first node on the way
+    way_no: int = 0  # the way among those the graph is built from (an id may be missing)
+
+    @property
+    def end(self) -> int:
+        return self.at + len(self.nodes) - 1
+
+    @property
+    def is_ring(self) -> bool:
+        return self.nodes[0][0] == self.nodes[-1][0]
 
     def part(self, first: int, last: int) -> _Segment:
         return replace(self, nodes=self.nodes[first : last + 1], at=self.at + first)
@@ -420,7 +433,76 @@ def _nearest_index(metres: Sequence[float], target: float, first: int, last: int
     return min(range(first, last + 1), key=lambda i: (abs(metres[i] - target), i))
 
 
-def _without_parallels(segments: Sequence[_Segment]) -> list[_Segment]:
+def _line(nodes: WayNodes) -> Any:
+    return shapely.LineString([(lon, lat) for _, lon, lat in nodes])
+
+
+def _outside_closed_areas(
+    segments: Sequence[_Segment], polygons: Sequence[Any]
+) -> list[_Segment]:
+    """The segments no closed area shuts: mostly inside, or with a long stretch inside.
+
+    A stretch goes on over a junction. Where neighbours on one way have only together more
+    inside than AREA_INSIDE_MAX_M, the one with most of it goes, until no long stretch is left.
+    """
+    judged = [k for k, s in enumerate(segments) if not s.through_areas]
+    if not judged or not polygons:
+        return list(segments)
+    shares, longest = measure_inside(
+        np.array([_line(segments[k].nodes) for k in judged], dtype=object), polygons
+    )
+    closed: set[int] = set()
+    inside_m: dict[int, float] = {}  # of what stays so far
+    for k, share, stretch in zip(judged, shares.tolist(), longest.tolist(), strict=True):
+        if share > rules.AREA_INSIDE_SHARE or stretch > rules.AREA_INSIDE_MAX_M:
+            closed.add(k)
+        elif share > 0.0:
+            inside_m[k] = share * segments[k].along()[-1]
+    by_way: dict[int, list[int]] = defaultdict(list)
+    for k in inside_m:
+        by_way[segments[k].way_no].append(k)
+    for on_way in by_way.values():
+        # Half the limit: a stretch also counts the gap between two areas that touch.
+        while sum(inside_m[k] for k in on_way) > rules.AREA_INSIDE_MAX_M / 2.0:
+            shut = _run_shut(segments, on_way, polygons)
+            if not shut:
+                break
+            worst = max(shut, key=lambda k: inside_m[k])
+            closed.add(worst)
+            on_way.remove(worst)
+    return [s for k, s in enumerate(segments) if k not in closed]
+
+
+def _run_shut(
+    segments: Sequence[_Segment], on_way: Sequence[int], polygons: Sequence[Any]
+) -> list[int]:
+    """Neighbouring segments of one way (in order) with a long stretch inside; [] if none."""
+    runs: list[list[int]] = []
+    for k in on_way:
+        if runs and segments[runs[-1][-1]].end == segments[k].at:
+            runs[-1].append(k)
+        else:
+            runs.append([k])
+    first, last = segments[runs[0][0]], segments[runs[-1][-1]]
+    if len(runs) > 1 and first.at == 0 and first.nodes[0][0] == last.nodes[-1][0]:
+        runs[0] = runs.pop() + runs[0]  # a closed way goes on over its first node
+    for run in runs:
+        nodes = list(segments[run[0]].nodes)
+        for k in run[1:]:
+            nodes += segments[k].nodes[1:]
+        if nodes[0][0] == nodes[-1][0]:  # a whole ring: measured from a node outside
+            free = np.flatnonzero(outside_areas([(x, y) for _, x, y in nodes], polygons))
+            at = int(free[0]) if len(free) else 0
+            nodes = [*nodes[at:-1], *nodes[: at + 1]]
+        elif len(run) == 1:
+            continue  # measured already
+        _, longest = measure_inside(np.array([_line(nodes)], dtype=object), polygons)
+        if longest[0] > rules.AREA_INSIDE_MAX_M:
+            return run
+    return []
+
+
+def _without_parallels(segments: Sequence[_Segment]) -> tuple[list[_Segment], set[int]]:
     """Split rings and parallel streets so that at most one segment joins two nodes.
 
     The planner and the run matcher know an edge by its two nodes: of two streets between the
@@ -428,12 +510,14 @@ def _without_parallels(segments: Sequence[_Segment]) -> list[_Segment]:
     The shorter street keeps its pair of nodes (what runs taught about the pair was learned on
     it); the others get one of their own OSM nodes in the middle as a graph node. Such a node
     lies on no other way, or the segment would end there. A straight street has none and gets a
-    midpoint, whose id comes from the way and the place on it.
+    midpoint, whose id comes from the way and the place on it. Returns the nodes of the splits
+    too: the checker puts the parts together again before it judges them.
     """
     opened: list[_Segment] = []
+    splits: set[int] = set()
     for seg in segments:
         last = len(seg.nodes) - 1
-        if seg.nodes[0][0] != seg.nodes[-1][0]:
+        if not seg.is_ring:
             opened.append(seg)
         elif last == 2:  # out to one node and back along the same line
             opened.append(seg.part(0, 1))
@@ -442,6 +526,7 @@ def _without_parallels(segments: Sequence[_Segment]) -> list[_Segment]:
             one = _nearest_index(metres, metres[-1] / 3.0, 1, last - 2)
             two = _nearest_index(metres, metres[-1] * 2.0 / 3.0, one + 1, last - 1)
             opened += [seg.part(0, one), seg.part(one, two), seg.part(two, last)]
+            splits |= {seg.nodes[one][0], seg.nodes[two][0]}
 
     by_pair: dict[tuple[int, int], list[_Segment]] = defaultdict(list)
     for seg in opened:
@@ -464,6 +549,7 @@ def _without_parallels(segments: Sequence[_Segment]) -> list[_Segment]:
             if last > 1:
                 mid = _nearest_index(metres, metres[-1] / 2.0, 1, last - 1)
                 result += [seg.part(0, mid), seg.part(mid, last)]
+                splits.add(seg.nodes[mid][0])
                 continue
             (_, lon, lat), (_, lon2, lat2) = seg.nodes
             node_id = -(_MIDPOINT_ID_BASE + seg.way_id * _MAX_WAY_NODES + seg.at)
@@ -475,7 +561,7 @@ def _without_parallels(segments: Sequence[_Segment]) -> list[_Segment]:
                 replace(seg, nodes=[seg.nodes[0], middle]),
                 replace(seg, nodes=[middle, seg.nodes[1]]),
             ]
-    return result
+    return result, splits | midpoints
 
 
 def build_graph(
@@ -534,7 +620,7 @@ def build_graph(
             node_counts[nid] += 2 if is_cut else 1
 
     segments: list[_Segment] = []
-    for nodes, tags, cut, mouth in usable:
+    for way_no, (nodes, tags, cut, mouth) in enumerate(usable):
         split_indices = [0]
         for idx in range(1, len(nodes) - 1):
             if node_counts[nodes[idx][0]] > 1:
@@ -562,20 +648,18 @@ def build_graph(
             # Only the stretch that touches the mouth, not the whole street.
             attrs = {**edge_attrs, "restricted": True} if any(mouth[i0 : i1 + 1]) else edge_attrs
             way_id = int(edge_attrs.get("way_id", 0))
-            segments.append(_Segment(seg, attrs, through_areas, way_id, i0))
-    segments = _without_parallels(segments)
+            segments.append(_Segment(seg, attrs, through_areas, way_id, i0, way_no))
 
-    lines = np.array(
-        [shapely.LineString([(lon, lat) for _, lon, lat in s.nodes]) for s in segments],
-        dtype=object,
-    )
+    # Areas judge whole streets; what is split after that inherits the result.
+    segments = _outside_closed_areas(segments, closed_polys)
     judged = np.array([not s.through_areas for s in segments], dtype=bool)
-    in_closed = np.zeros(len(segments), dtype=bool)
-    in_restricted = np.zeros(len(segments), dtype=bool)
-    if judged.any():
-        in_closed[judged] = inside_closed_areas(lines[judged], closed_polys)
-        shares, _ = _inside(lines[judged], restricted_polys)
-        in_restricted[judged] = shares > rules.AREA_INSIDE_SHARE
+    if restricted_polys and judged.any():
+        lines = np.array([_line(s.nodes) for s in segments], dtype=object)
+        shares, _ = measure_inside(lines[judged], restricted_polys)
+        for k in np.flatnonzero(judged)[shares > rules.AREA_INSIDE_SHARE].tolist():
+            attrs = {**segments[k].attrs, "restricted": True}
+            segments[k] = replace(segments[k], attrs=attrs)
+    segments, splits = _without_parallels(segments)
 
     graph = nx.MultiDiGraph(crs="epsg:4326")
     graph.graph["closed_areas"] = closed_polys
@@ -583,19 +667,17 @@ def build_graph(
     graph.graph["motor_blocked"] = {nid: sorted(levels) for nid, levels in motor_blocked.items()}
     graph.graph["mid_structures"] = {nid: sorted(lvs) for nid, lvs in mid_levels.items()}
     graph.graph["rules_version"] = rules.RULES_VERSION
-    for k, segment in enumerate(segments):
-        if in_closed[k]:
-            continue
+    for segment in segments:
         seg, attrs = segment.nodes, segment.attrs
-        if in_restricted[k]:
-            attrs = {**attrs, "restricted": True}
         u_id, u_lon, u_lat = seg[0]
         v_id, v_lon, v_lat = seg[-1]
         length_m = segment.along()[-1]
-        geom_fwd = lines[k]
-        geom_rev = shapely.LineString([(lon, lat) for _, lon, lat in reversed(seg)])
+        geom_fwd = _line(seg)
+        geom_rev = _line(seg[::-1])
         graph.add_node(u_id, x=u_lon, y=u_lat)
         graph.add_node(v_id, x=v_lon, y=v_lat)
         graph.add_edge(u_id, v_id, length=length_m, geometry=geom_fwd, **attrs)
         graph.add_edge(v_id, u_id, length=length_m, geometry=geom_rev, **attrs)
+    for node_id in splits:
+        graph.nodes[node_id]["split"] = "yes"
     return graph
