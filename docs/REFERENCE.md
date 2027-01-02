@@ -127,7 +127,8 @@ likely unwelcome stays and costs four times as much (`restricted`).
   be found out, the job goes on with a warning. `GARMIN_ROUTES_BORDERS=0` switches all this off.
 - **Small loops.** A small loop is a stretch after which the track comes back within 25 m of
   itself on the same level: always when shorter than 1 km, up to a quarter of the loop when it
-  is thin (there and back along the same street or its other pavement). A bigger round lap
+  is thin (there and back along the same street or its other pavement). Coming near counts after
+  150 m; a shorter lap, from 50 m, counts when it ends at the very junction where it began. A bigger round lap
   around something stays; `far` loops keep their out-and-back. The planner puts via points
   only where a loop can pass through (never into a dead end), makes later legs pay for running
   alongside earlier ones, and cuts out spurs there and back. Each small loop left costs score;

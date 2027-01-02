@@ -50,6 +50,7 @@ Vygenerováno z `src/garmin_routes/rule_sources.py` (`uv run python -m garmin_ro
 | `route_check.THIN_ROUNDNESS` | **vlastní úsudek** | Tenká smyčka: kruhovitost 4πA/L² pod 0,2 (kruh má 1, čtverec 0,79). |
 | `route_check.SELF_NEAR_M` | **vlastní úsudek** | Stopa se vrací k sobě, když je do 25 m od místa, kudy už vedla (šířka ulice). |
 | `route_check.SELF_MIN_GAP_M` | **vlastní úsudek** | Návrat se počítá až po 150 m, aby se nepočítala obyčejná zatáčka. |
+| `route_check.SHORT_LAP_MIN_M` | **vlastní úsudek** | Kratší kolečko (od 50 m) se počítá, jen když se stopa vrátí přesně do stejného bodu: blízko sebe jsou i ramena každé křižovatky. |
 | `config.MARKED_TRAIL_COST_FACTOR` | [Klub českých turistů (KČT)](https://www.kct.cz/), [OSM Wiki: Tag:route=hiking](https://wiki.openstreetmap.org/wiki/Tag:route%3Dhiking) | Cesty značené trasy jsou v profilu příroda o 20 % a ve smíšeném o 10 % levnější: běžec se drží značek. Výše slev je náš úsudek. |
 | `config.QUIET_HIGHWAY_WEIGHTS` | [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | Druhy cest podle wiki; váhy (pěšina levnější, hlavní silnice dražší) jsou náš úsudek. |
 | `config._NATURE_HIGHWAY_WEIGHTS` | [OSM Wiki: Key:highway](https://wiki.openstreetmap.org/wiki/Key:highway) | Profil příroda: váhy jsou náš úsudek. |

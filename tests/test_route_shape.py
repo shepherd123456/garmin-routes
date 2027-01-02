@@ -970,6 +970,33 @@ def test_a_lap_around_a_block_is_a_small_loop() -> None:
     assert 300 <= found[0].length_m <= 600 and not found[0].thin
 
 
+def test_a_short_lap_is_seen_when_it_ends_where_it_began() -> None:
+    lap = [(2000, 500), (2025, 500), (2025, 525), (2000, 525), (2000, 500)]  # 100 m
+    for far in (False, True):
+        (found,) = find_small_loops(_with(lap), allow_out_and_back=far)
+        assert found.length_m == pytest.approx(100.0) and not found.thin
+    spur = [(2000, 500), (2040, 500), (2000, 500)]
+    assert [s.thin for s in find_small_loops(_with(spur))] == [True]
+    assert find_small_loops(_with(spur), allow_out_and_back=True) == []
+    # A longer lap with the same point twice is still one small loop.
+    longer = [(2000, 500), (2045, 500), (2045, 545), (2000, 545), (2000, 500)]
+    assert len(find_small_loops(_with(longer))) == 1
+
+
+def test_an_ordinary_crossing_is_no_short_lap() -> None:
+    # Round three corners of a crossing with a path along every side, never twice at one point.
+    corners = [(2000, 500), (2020, 500), (2020, 520), (2000, 520.5)]
+    assert find_small_loops(_with(corners)) == []
+    # Round the corner of a triangle of 30 m, to its first point again: too short to matter.
+    island = [(2000, 500), (2010, 500), (2010, 510), (2000, 500)]
+    assert find_small_loops(_with(island)) == []
+    # Down a ramp and under the bridge, at the same place on another level.
+    lap = [(2000, 500), (2025, 500), (2025, 525), (2000, 525), (2000, 500)]
+    levels = np.zeros(len(_with(lap)), dtype=np.int64)
+    levels[2] = 1
+    assert find_small_loops(_with(lap), levels=levels) == []
+
+
 def test_a_spur_there_and_back_is_a_small_loop_except_on_far_loops() -> None:
     spur = [(2000, 500), (2400, 500), (2000, 500)]
     found = find_small_loops(_with(spur))

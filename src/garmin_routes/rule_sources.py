@@ -514,6 +514,10 @@ RULE_SOURCES: dict[str, RuleSource] = {
     "route_check.SELF_MIN_GAP_M": own(
         "Návrat se počítá až po 150 m, aby se nepočítala obyčejná zatáčka."
     ),
+    "route_check.SHORT_LAP_MIN_M": own(
+        "Kratší kolečko (od 50 m) se počítá, jen když se stopa vrátí přesně do stejného bodu: "
+        "blízko sebe jsou i ramena každé křižovatky."
+    ),
     # ------------------------------------------------------------ config.py: suitability
     "config.MARKED_TRAIL_COST_FACTOR": RuleSource(
         ("kct", "osm_route_hiking"),
